@@ -4,6 +4,29 @@ import upath from 'path';
 import { resolveConfiguredDir } from '../resolve-configured-dir.js';
 
 /**
+ * Writes one log entry as a line: its time, level and message.
+ *
+ * Every logger Butler SOS sets up writes its lines this way.
+ *
+ * @param {{timestamp?: unknown, level: string, message?: unknown}} info - The entry, as winston
+ *     hands it over.
+ * @returns {string} The line.
+ */
+function logLine(info) {
+    return `${asText(info.timestamp)} ${info.level}: ${asText(info.message)}`;
+}
+
+/**
+ * A log entry's field as text: a string as it is, anything else as JSON.
+ *
+ * @param {unknown} value - The field.
+ * @returns {string} The text.
+ */
+function asText(value) {
+    return typeof value === 'string' ? value : String(JSON.stringify(value));
+}
+
+/**
  * Initializes the logger and its transports.
  *
  * @param {object} settings - The settings object to populate
@@ -21,7 +44,7 @@ export function initLogging(settings) {
                 winston.format.timestamp(),
                 winston.format.colorize(),
                 winston.format.simple(),
-                winston.format.printf((info) => `${info.timestamp} ${info.level}: ${info.message}`)
+                winston.format.printf(logLine)
             ),
         })
     );
@@ -89,10 +112,7 @@ export function initLogging(settings) {
 
     settings.logger = winston.createLogger({
         transports: settings.logTransports,
-        format: winston.format.combine(
-            winston.format.timestamp(),
-            winston.format.printf((info) => `${info.timestamp} ${info.level}: ${info.message}`)
-        ),
+        format: winston.format.combine(winston.format.timestamp(), winston.format.printf(logLine)),
     });
 
     // Show contents of environment variables controlling config file location and name
@@ -129,7 +149,7 @@ export function initFallbackLogging(settings) {
             format: winston.format.combine(
                 winston.format.timestamp(),
                 winston.format.colorize(),
-                winston.format.printf((info) => `${info.timestamp} ${info.level}: ${info.message}`)
+                winston.format.printf(logLine)
             ),
         }),
     ];
