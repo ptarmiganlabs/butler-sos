@@ -84,8 +84,8 @@ jest.unstable_mockModule('../../sea-wrapper.js', () => ({
     default: { isSea: () => false, initialize: () => {} },
 }));
 jest.unstable_mockModule('../../config-file-verify.js', () => ({
-    verifyConfigFileSchema: jest.fn().mockResolvedValue(true),
-    verifyAppConfig: jest.fn().mockResolvedValue(true),
+    verifyConfigFileSchema: jest.fn().mockResolvedValue({ valid: true, errors: [] }),
+    verifyAppConfig: jest.fn().mockResolvedValue({ valid: true, errors: [] }),
 }));
 
 const { initConfig } = await import('../config-loader.js');
@@ -105,6 +105,14 @@ function makeSettings() {
         checkFileExistsSync: () => true,
     };
 }
+
+/** A problem as the config checks return it. */
+const problem = {
+    path: 'Butler-SOS.influxdbConfig.port',
+    line: 12,
+    column: 9,
+    message: 'is "8086a", but must be a number.',
+};
 
 describe('initConfig config normalisation wiring', () => {
     let originalTree;
@@ -219,12 +227,11 @@ describe('initConfig config normalisation wiring', () => {
         expect(settings.config['Butler-SOS'].logEvents.tags).toEqual([]);
     });
 
-    test('exits with code 1 when the config file check fails, printing nothing on top of its report', async () => {
-        // The check prints its own report with a closing line. A second "verification failed"
-        // line used to follow it; the exit is all that is left here.
+    test('prints the report once and exits with code 1 when the config file check fails', async () => {
+        // The check returns its problems and prints nothing; they are printed here, once.
         const settings = makeSettings();
         settings.options.skipConfigVerification = false;
-        verifyConfigFileSchema.mockResolvedValueOnce(false);
+        verifyConfigFileSchema.mockResolvedValueOnce({ valid: false, errors: [problem] });
         const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
         const exitSpy = jest.spyOn(process, 'exit').mockImplementation((code) => {
             throw new Error(`process.exit(${code})`);
@@ -234,7 +241,8 @@ describe('initConfig config normalisation wiring', () => {
             await expect(initConfig(settings)).rejects.toThrow('process.exit(1)');
             expect(verifyConfigFileSchema).toHaveBeenCalledWith(settings.configFile);
             expect(verifyAppConfig).not.toHaveBeenCalled();
-            expect(errorSpy).not.toHaveBeenCalled();
+            expect(errorSpy).toHaveBeenCalledTimes(1);
+            expect(errorSpy.mock.calls[0][0]).toContain('Butler-SOS.influxdbConfig.port');
         } finally {
             errorSpy.mockRestore();
             exitSpy.mockRestore();
@@ -245,7 +253,7 @@ describe('initConfig config normalisation wiring', () => {
         // The file is passed so that its problems can be given line numbers.
         const settings = makeSettings();
         settings.options.skipConfigVerification = false;
-        verifyAppConfig.mockResolvedValueOnce(false);
+        verifyAppConfig.mockResolvedValueOnce({ valid: false, errors: [problem] });
         const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
         const exitSpy = jest.spyOn(process, 'exit').mockImplementation((code) => {
             throw new Error(`process.exit(${code})`);
@@ -256,7 +264,7 @@ describe('initConfig config normalisation wiring', () => {
             expect(verifyAppConfig).toHaveBeenCalledWith(settings.config, {
                 configFile: settings.configFile,
             });
-            expect(errorSpy).not.toHaveBeenCalled();
+            expect(errorSpy).toHaveBeenCalledTimes(1);
         } finally {
             errorSpy.mockRestore();
             exitSpy.mockRestore();

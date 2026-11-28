@@ -3,6 +3,7 @@ import fs from 'fs-extra';
 import { fileURLToPath } from 'url';
 import sea from '../sea-wrapper.js';
 import { verifyConfigFileSchema, verifyAppConfig } from '../config-file-verify.js';
+import { renderConfigReport } from '../config-error-format.js';
 import configFileSchema from '../config-file-schema.js';
 import { extensions } from '#extensions';
 import { applyConfigSchema } from '../extensions/apply.js';
@@ -90,13 +91,18 @@ export async function initConfig(settings) {
     if (settings.options.skipConfigVerification) {
         console.warn('MAIN: Skipping config file verification');
     } else {
-        const configFileVerify = await verifyConfigFileSchema(settings.configFile);
+        const fileCheck = await verifyConfigFileSchema(settings.configFile);
 
-        // verifyConfigFileSchema has already printed every problem, with a closing line of its
-        // own. This is the one place a failed check ends the process.
-        if (!configFileVerify) {
+        // The check returns its problems and prints nothing. This is the one place they are
+        // printed, and the one place a failed check ends the process.
+        if (!fileCheck.valid) {
+            console.error(renderConfigReport(settings.configFile, fileCheck.errors));
             process.exit(1);
         }
+
+        console.info(
+            `VERIFY CONFIG FILE: Your config file at ${settings.configFile} is correctly formatted, good work!`
+        );
     }
 
     // Set config strict mode if we're running in SEA mode
@@ -159,12 +165,13 @@ export async function initConfig(settings) {
     if (settings.options.skipConfigVerification) {
         console.warn('MAIN: Skipping application specific config verification');
     } else {
-        const appConfigVerify = await verifyAppConfig(settings.config, {
+        const appCheck = await verifyAppConfig(settings.config, {
             configFile: settings.configFile,
         });
 
-        // As above: the problems have been printed already.
-        if (!appConfigVerify) {
+        // As above.
+        if (!appCheck.valid) {
+            console.error(renderConfigReport(settings.configFile, appCheck.errors));
             process.exit(1);
         }
     }

@@ -10,7 +10,6 @@ import { getConfigArray } from './util/config-utils.js';
 import {
     createPositionLocator,
     formatAjvErrors,
-    renderConfigReport,
     settingProblem,
     sortConfigProblems,
     yamlSyntaxProblem,
@@ -198,28 +197,28 @@ async function findConfigFileProblems(configFile) {
 }
 
 /**
+ * The outcome of a config check.
+ *
+ * @typedef {object} ConfigCheckResult
+ * @property {boolean} valid - True when no problem was found.
+ * @property {import('./config-error-format.js').ConfigProblem[]} errors - Every problem found,
+ *     sorted by line. Empty when `valid` is true.
+ */
+
+/**
  * Verifies that the config file has the correct format.
  *
- * Every problem found is printed once, as a plain-language report naming the setting, its line and
- * column, and what is allowed. This function never exits the process: it returns `false` and
- * leaves that to the caller.
+ * Prints nothing and never exits the process. The caller decides what to do with the problems:
+ * print them and exit, print them and wait, or report them from `--check-config`. Each problem
+ * names the setting, its line and column, and what is allowed, and `renderConfigReport` writes
+ * them as text.
  *
  * @param {string} configFile path to the config file to verify
- * @returns {Promise<boolean>} true if the config file is valid, false otherwise
+ * @returns {Promise<ConfigCheckResult>} Whether the file is valid, and its problems.
  */
 export async function verifyConfigFileSchema(configFile) {
-    const problems = await findConfigFileProblems(configFile);
-
-    if (problems.length > 0) {
-        console.error(renderConfigReport(configFile, problems));
-        return false;
-    }
-
-    console.info(
-        `VERIFY CONFIG FILE: Your config file at ${configFile} is correctly formatted, good work!`
-    );
-
-    return true;
+    const errors = await findConfigFileProblems(configFile);
+    return { valid: errors.length === 0, errors };
 }
 
 /**
@@ -533,14 +532,15 @@ async function locatorFor(configFile) {
  *    - All tags defined in serverTagsDefinition must be set for each server
  *    - All tags specified for each server must be present in serverTagsDefinition
  *
- * Every problem found is collected and printed once, in the same report format as the schema
- * check, so the administrator sees all of them at once. This function never exits the process.
+ * Every problem found is collected, rather than stopping at the first, so the administrator sees all
+ * of them at once. Like {@link verifyConfigFileSchema}, it never prints the problems and never exits
+ * the process. Warnings that are not problems, such as an unreachable host, are still printed here.
  *
  * @param {object} cfg - The configuration object to verify
  * @param {object} [options] - Options.
  * @param {string} [options.configFile] - Path to the config file, used only to give each problem
  *     its line and column.
- * @returns {Promise<boolean>} A promise that resolves to true if all checks pass, false otherwise
+ * @returns {Promise<ConfigCheckResult>} Whether every check passed, and the problems found.
  */
 export async function verifyAppConfig(cfg, { configFile } = {}) {
     const problems = [];
@@ -561,10 +561,5 @@ export async function verifyAppConfig(cfg, { configFile } = {}) {
     warnEmptyNewRelicAccounts(cfg);
     checkServerTags(cfg, fail);
 
-    if (problems.length > 0) {
-        console.error(renderConfigReport(configFile ?? null, sortConfigProblems(problems)));
-        return false;
-    }
-
-    return true;
+    return { valid: problems.length === 0, errors: sortConfigProblems(problems) };
 }
