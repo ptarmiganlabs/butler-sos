@@ -45,7 +45,8 @@ jest.unstable_mockModule('winston', () => ({
 }));
 jest.unstable_mockModule('winston-daily-rotate-file', () => ({ default: {} }));
 
-const { initLogging } = await import('../logging.js');
+const { initFallbackLogging, initLogging } = await import('../logging.js');
+const winston = (await import('winston')).default;
 
 const LOG_DIRECTORY_LINE = 'Log file directory: ';
 
@@ -231,6 +232,43 @@ describe('initLogging log file directory', () => {
                     'folder, use a relative path such as "log".',
                 cause,
             })
+        );
+    });
+});
+
+describe('initFallbackLogging', () => {
+    test('logs to the console only, without reading the config', () => {
+        // The config is not valid when this runs, so its log level and log folder cannot be
+        // trusted, and node-config may hold nothing at all.
+        winston.transports.Console.mockClear();
+        mockDailyRotateFile.mockClear();
+        const settings = {
+            options: {},
+            config: {
+                get: () => {
+                    throw new Error('read the config');
+                },
+            },
+        };
+
+        initFallbackLogging(settings);
+
+        expect(winston.transports.Console).toHaveBeenCalledTimes(1);
+        expect(winston.transports.Console).toHaveBeenCalledWith(
+            expect.objectContaining({ level: 'info' })
+        );
+        expect(mockDailyRotateFile).not.toHaveBeenCalled();
+        expect(settings.logger).toBeDefined();
+    });
+
+    test('uses the --loglevel given on the command line', () => {
+        winston.transports.Console.mockClear();
+        const settings = { options: { loglevel: 'debug' } };
+
+        initFallbackLogging(settings);
+
+        expect(winston.transports.Console).toHaveBeenCalledWith(
+            expect.objectContaining({ level: 'debug' })
         );
     });
 });

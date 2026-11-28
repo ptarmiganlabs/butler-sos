@@ -71,7 +71,23 @@ Configuration File:
         )
         .option('--new-relic-api-key <key...>', 'insert API key to use with New Relic')
         .option('--new-relic-account-id <id...>', 'New Relic account ID')
-        .option('--skip-config-verification', 'Disable config file verification', false);
+        .option('--skip-config-verification', 'Disable config file verification', false)
+        .addOption(
+            new Option(
+                '--check-config',
+                'check the config file and exit, without starting anything: exit code 0 when it is valid, 1 when it is not'
+            )
+                .default(false)
+                .conflicts('skipConfigVerification')
+        )
+        .addOption(
+            new Option(
+                '--on-invalid-config <action>',
+                'what to do when the config file is not valid: exit, or wait without starting any service'
+            )
+                .choices(['exit', 'wait'])
+                .default('exit')
+        );
 
     applyOptions(program, extensions);
 

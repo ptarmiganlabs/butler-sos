@@ -42,6 +42,7 @@ import {
     runAfterStart,
 } from './lib/extensions/apply.js';
 import { createExtensionWriters } from './lib/extension-writers.js';
+import { waitWithInvalidConfig } from './lib/invalid-config-wait.js';
 import { redactSensitivePatterns } from './lib/secret-patterns.js';
 
 // Suppress experimental warnings
@@ -112,6 +113,12 @@ async function mainScript() {
     // Hand globals to the process-level safety net so uncaught errors and unhandled
     // rejections are logged through the real logger rather than console.error.
     setGlobalsRef(globals);
+
+    // A config that is not valid, under --on-invalid-config wait: start nothing, and stay up.
+    if (globals.configValid === false) {
+        waitWithInvalidConfig(globals);
+        return;
+    }
 
     globals.logger.verbose(`START: Globals init done: ${globals.initialised}`);
 

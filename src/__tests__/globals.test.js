@@ -155,6 +155,8 @@ jest.unstable_mockModule('commander', () => ({
     })),
     Option: jest.fn().mockImplementation(() => ({
         choices: jest.fn().mockReturnThis(),
+        default: jest.fn().mockReturnThis(),
+        conflicts: jest.fn().mockReturnThis(),
     })),
 }));
 

@@ -110,3 +110,36 @@ export function initLogging(settings) {
     settings.getLoggingLevel = () =>
         settings.logTransports.find((transport) => transport.name === 'console').level;
 }
+
+/**
+ * Sets up a console-only logger, for when the config is not valid.
+ *
+ * Under `--on-invalid-config wait` Butler SOS stays up on a config it cannot use, so the config's
+ * own logging settings cannot be trusted either: a log level or log folder may be among what is
+ * wrong. This logger writes to the console only, which is where a service manager or Docker
+ * collects output from, at the level `--loglevel` gives, or `info`.
+ *
+ * @param {object} settings - The settings object to populate
+ */
+export function initFallbackLogging(settings) {
+    settings.logTransports = [
+        new winston.transports.Console({
+            name: 'console',
+            level: settings.options?.loglevel || 'info',
+            format: winston.format.combine(
+                winston.format.timestamp(),
+                winston.format.colorize(),
+                winston.format.printf((info) => `${info.timestamp} ${info.level}: ${info.message}`)
+            ),
+        }),
+    ];
+
+    settings.logger = winston.createLogger({ transports: settings.logTransports });
+
+    /**
+     * Returns the current logging level.
+     *
+     * @returns {string} The current logging level.
+     */
+    settings.getLoggingLevel = () => settings.logTransports[0].level;
+}

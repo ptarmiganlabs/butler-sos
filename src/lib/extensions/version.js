@@ -5,8 +5,13 @@
  * changed signature, a property becoming required, or a hook core already calls gaining a new call
  * site. Adding an optional hook or an optional property costs nothing, because core ignores what it
  * does not recognise.
+ *
+ * - 1: the first contract.
+ * - 2: `beforeStart` is also called on a config that is not valid, under
+ *   `--on-invalid-config wait`, and its context gains `configValid` and `configErrors`. A hook
+ *   written for 1 would read such a config as usable.
  */
-export const SEAM_VERSION = 1;
+export const SEAM_VERSION = 2;
 
 /**
  * Fail a build whose extensions module targets a different contract version.
