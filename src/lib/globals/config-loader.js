@@ -357,6 +357,8 @@ export async function initConfig(settings) {
     } else {
         const appCheck = await verifyAppConfig(settings.config, {
             configFile: settings.configFile,
+            // A config check may run where the Qlik Sense host cannot be looked up, e.g. in CI.
+            unresolvedHostIsWarning: settings.options.checkConfig === true,
         });
 
         if (!appCheck.valid) {

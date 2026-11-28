@@ -25,12 +25,18 @@ Butler SOS runs every check a normal start runs, on the file given with `-c`: th
 must fit together (server tags, InfluxDB version, telemetry and so on). Then it exits. It opens
 no ports, starts no services, and writes no log files.
 
-One of those checks needs the network. With app name extraction on
+One of those checks uses the network. With app name extraction on
 (`Butler-SOS.appNames.enableAppNameExtract: true`), Butler SOS looks up
-`Butler-SOS.appNames.hostIP` and tries to reach it on port 4242, as it does at a normal start. A
-host name that does not resolve where the check runs is reported as a problem, and the check
-exits with code 1. Run `--check-config` somewhere that can resolve your Qlik Sense host, such as
-the Butler SOS server itself, or use an IP address for that setting.
+`Butler-SOS.appNames.hostIP` and tries to reach it on port 4242, as it does at a normal start.
+A config check may run where your Qlik Sense host's name cannot be looked up, such as a CI
+runner, so there a host name that does not resolve is a warning, not a problem, and does not
+change the exit code:
+
+```text
+VERIFY CONFIG FILE WARNING: Butler-SOS.appNames.hostIP="qlik.corp.local" does not resolve to an IPv4 address from here. That is not counted as a problem in a config check, but Butler SOS will not start if it does not resolve on the server it runs on.
+```
+
+At a normal start the same host name is a problem, and Butler SOS does not start.
 
 ### When the file is valid
 

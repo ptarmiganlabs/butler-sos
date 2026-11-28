@@ -475,6 +475,27 @@ describe('config-file-verify', () => {
             );
         });
 
+        test('only warns about an app name host that does not resolve, when asked to', async () => {
+            // --check-config may run in CI, where an internal Qlik Sense host cannot be looked up.
+            mockVerifyHost.mockResolvedValueOnce({ resolvesToIp: false, tcpReachable: null });
+            mockCfg.get.mockImplementation((key) => {
+                if (key === 'Butler-SOS.appNames.enableAppNameExtract') return true;
+                if (key === 'Butler-SOS.appNames.hostIP') return 'qlik.corp.local';
+                if (key === 'Butler-SOS.influxdbConfig.enable') return false;
+                if (key === 'Butler-SOS.anonTelemetry') return false;
+                if (key === 'Butler-SOS.systemInfo.enable') return false;
+                return null;
+            });
+
+            const result = await verifyAppConfig(mockCfg, { unresolvedHostIsWarning: true });
+            expect(result).toEqual({ valid: true, errors: [] });
+            expect(mockConsoleWarn).toHaveBeenCalledWith(
+                expect.stringContaining(
+                    'Butler-SOS.appNames.hostIP="qlik.corp.local" does not resolve to an IPv4 address from here.'
+                )
+            );
+        });
+
         test('warns when app name host resolves to IPv4 but is not reachable during startup', async () => {
             mockVerifyHost.mockResolvedValueOnce({ resolvesToIp: true, tcpReachable: false });
             mockCfg.get.mockImplementation((key) => {

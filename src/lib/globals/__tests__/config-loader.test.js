@@ -264,6 +264,7 @@ describe('initConfig on a config that is not valid', () => {
 
         expect(verifyAppConfig).toHaveBeenCalledWith(settings.config, {
             configFile: settings.configFile,
+            unresolvedHostIsWarning: false,
         });
         expect(errorSpy).toHaveBeenCalledTimes(1);
         expect(errorSpy.mock.calls[0][0]).toContain('Butler-SOS.influxdbConfig.port');
@@ -353,7 +354,11 @@ describe('initConfig on a config that is not valid', () => {
             await expect(initConfig(settings)).rejects.toThrow('process.exit(0)');
 
             expect(verifyConfigFileSchema).toHaveBeenCalled();
-            expect(verifyAppConfig).toHaveBeenCalled();
+            // A host the check cannot look up is a warning there, not a problem.
+            expect(verifyAppConfig).toHaveBeenCalledWith(settings.config, {
+                configFile: settings.configFile,
+                unresolvedHostIsWarning: true,
+            });
             expect(console.info).toHaveBeenCalledWith(
                 `CHECK CONFIG: The config file ${settings.configFile} is valid.`
             );

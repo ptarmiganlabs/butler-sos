@@ -235,15 +235,22 @@ export async function verifyConfigFileSchema(configFile) {
  *
  * @param {object} cfg - The configuration object.
  * @param {Fail} fail - Records a problem.
+ * @param {boolean} [unresolvedIsWarning] - Warn, rather than record a problem, when the host does
+ *     not resolve. `--check-config` may run where the Qlik Sense host's name cannot be looked up,
+ *     such as a CI runner, so there a lookup failure says nothing about the file.
  * @returns {Promise<void>}
  */
-async function checkAppNamesHost(cfg, fail) {
+async function checkAppNamesHost(cfg, fail, unresolvedIsWarning = false) {
     if (cfg.get('Butler-SOS.appNames.enableAppNameExtract') !== true) return;
 
     const appNamesHost = cfg.get('Butler-SOS.appNames.hostIP');
     const { resolvesToIp, tcpReachable } = await verifyHost(appNamesHost, 4242);
 
-    if (!resolvesToIp) {
+    if (!resolvesToIp && unresolvedIsWarning) {
+        console.warn(
+            `VERIFY CONFIG FILE WARNING: Butler-SOS.appNames.hostIP="${appNamesHost}" does not resolve to an IPv4 address from here. That is not counted as a problem in a config check, but Butler SOS will not start if it does not resolve on the server it runs on.`
+        );
+    } else if (!resolvesToIp) {
         fail(
             ['Butler-SOS', 'appNames', 'hostIP'],
             `is "${appNamesHost}", which is not an IPv4 address and does not resolve to one. Use an IPv4 address, or a host name that resolves to one.`
@@ -540,9 +547,11 @@ async function locatorFor(configFile) {
  * @param {object} [options] - Options.
  * @param {string} [options.configFile] - Path to the config file, used only to give each problem
  *     its line and column.
+ * @param {boolean} [options.unresolvedHostIsWarning] - Report an app names host that does not
+ *     resolve as a warning rather than a problem, for `--check-config`.
  * @returns {Promise<ConfigCheckResult>} Whether every check passed, and the problems found.
  */
-export async function verifyAppConfig(cfg, { configFile } = {}) {
+export async function verifyAppConfig(cfg, { configFile, unresolvedHostIsWarning = false } = {}) {
     const problems = [];
     const locate = await locatorFor(configFile);
     /**
@@ -554,7 +563,7 @@ export async function verifyAppConfig(cfg, { configFile } = {}) {
         problems.push(settingProblem(segments, message, locate));
     };
 
-    await checkAppNamesHost(cfg, fail);
+    await checkAppNamesHost(cfg, fail, unresolvedHostIsWarning);
     checkInfluxdbVersion(cfg, fail);
     checkTelemetry(cfg, fail);
     reportEmptyServers(cfg);
