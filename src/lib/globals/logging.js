@@ -17,15 +17,15 @@ function logLine(info) {
 }
 
 /**
- * A log entry's field as text: a string as it is, a value with its own `toString` (an Error, a
- * Buffer, a URL) as that gives it, and anything else as JSON.
+ * A log entry's field as text: a string as it is, an Error, Buffer or URL as its own `toString`
+ * gives it (for an Error, the message without the stack), and anything else as JSON.
  *
  * @param {unknown} value - The field.
  * @returns {string} The text.
  */
 function asText(value) {
     if (typeof value === 'string') return value;
-    if (value && typeof value === 'object' && value.toString !== Object.prototype.toString) {
+    if (value instanceof Error || value instanceof URL || Buffer.isBuffer(value)) {
         return value.toString();
     }
     return String(JSON.stringify(value));
