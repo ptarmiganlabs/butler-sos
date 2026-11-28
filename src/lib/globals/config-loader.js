@@ -77,6 +77,34 @@ function setRunLocation(settings) {
 }
 
 /**
+ * Ends the process once what was written to stdout and stderr has gone out.
+ *
+ * `--check-config` is meant to be piped into other programs, and on macOS Node writes to a pipe
+ * asynchronously: a `process.exit()` straight after a long report can cut it off. The returned
+ * promise never resolves, so nothing after it runs while the output drains.
+ *
+ * @param {number} code - The exit code.
+ * @returns {Promise<never>} Settles only if `process.exit` returns, which it does in tests.
+ */
+function exitAfterOutput(code) {
+    return new Promise((_resolve, reject) => {
+        let pending = 2;
+        /** Exits once both streams have drained. */
+        const drained = () => {
+            pending -= 1;
+            if (pending > 0) return;
+            try {
+                process.exit(code);
+            } catch (err) {
+                reject(err);
+            }
+        };
+        process.stdout.write('', drained);
+        process.stderr.write('', drained);
+    });
+}
+
+/**
  * The report's closing line under `--check-config`.
  *
  * @param {number} count - How many problems the report lists.
@@ -119,7 +147,7 @@ function restartLine(count) {
 async function configNotValid(settings, errors, { tryLoad = false } = {}) {
     if (settings.options.checkConfig) {
         console.error(renderConfigReport(settings.configFile, errors, { closing: checkAgainLine }));
-        process.exit(1);
+        await exitAfterOutput(1);
         return;
     }
 
@@ -340,7 +368,7 @@ export async function initConfig(settings) {
     // --check-config: every check has passed, and nothing is to be started.
     if (settings.options.checkConfig) {
         console.info(`CHECK CONFIG: The config file ${settings.configFile} is valid.`);
-        process.exit(0);
+        await exitAfterOutput(0);
         return;
     }
 

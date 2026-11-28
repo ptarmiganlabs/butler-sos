@@ -17,13 +17,18 @@ function logLine(info) {
 }
 
 /**
- * A log entry's field as text: a string as it is, anything else as JSON.
+ * A log entry's field as text: a string as it is, a value with its own `toString` (an Error, a
+ * Buffer, a URL) as that gives it, and anything else as JSON.
  *
  * @param {unknown} value - The field.
  * @returns {string} The text.
  */
 function asText(value) {
-    return typeof value === 'string' ? value : String(JSON.stringify(value));
+    if (typeof value === 'string') return value;
+    if (value && typeof value === 'object' && value.toString !== Object.prototype.toString) {
+        return value.toString();
+    }
+    return String(JSON.stringify(value));
 }
 
 /**

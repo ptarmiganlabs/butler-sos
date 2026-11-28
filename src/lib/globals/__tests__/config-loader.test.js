@@ -303,14 +303,17 @@ describe('initConfig on a config that is not valid', () => {
         jest.unstable_mockModule('config', () => {
             throw cause;
         });
-        const { initConfig: freshInitConfig } = await import('../config-loader.js');
+        try {
+            const { initConfig: freshInitConfig } = await import('../config-loader.js');
 
-        await expect(freshInitConfig(settings)).rejects.toThrow('process.exit(1)');
+            await expect(freshInitConfig(settings)).rejects.toThrow('process.exit(1)');
 
-        expect(errorSpy.mock.calls[0][0]).toContain(
-            'The config could not be loaded: Cannot parse config file'
-        );
-        jest.unstable_mockModule('config', () => ({ default: configTree }));
+            expect(errorSpy.mock.calls[0][0]).toContain(
+                'The config could not be loaded: Cannot parse config file'
+            );
+        } finally {
+            jest.unstable_mockModule('config', () => ({ default: configTree }));
+        }
     });
 
     test('in a packaged build, reports a YAML syntax error with its line and column', async () => {

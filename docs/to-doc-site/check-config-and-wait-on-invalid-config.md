@@ -23,7 +23,14 @@ butler-sos -c /opt/butler-sos/config/production.yaml --check-config
 Butler SOS runs every check a normal start runs, on the file given with `-c`: the file check
 (YAML syntax, setting names, types and allowed values) and then the checks of settings that
 must fit together (server tags, InfluxDB version, telemetry and so on). Then it exits. It opens
-no ports, connects to nothing, and writes no log files.
+no ports, starts no services, and writes no log files.
+
+One of those checks needs the network. With app name extraction on
+(`Butler-SOS.appNames.enableAppNameExtract: true`), Butler SOS looks up
+`Butler-SOS.appNames.hostIP` and tries to reach it on port 4242, as it does at a normal start. A
+host name that does not resolve where the check runs is reported as a problem, and the check
+exits with code 1. Run `--check-config` somewhere that can resolve your Qlik Sense host, such as
+the Butler SOS server itself, or use an IP address for that setting.
 
 ### When the file is valid
 
@@ -211,7 +218,7 @@ The problem text in each case:
 | `Error: Config file extension must be yaml`          | `The file name must end in .yaml.`                                |
 | `Error: Config file does not exist: <path>`          | `There is no config file at <path>.`                              |
 | `MAIN: Failed to load config file: <reason>`         | `The config could not be loaded: <reason>`                        |
-| `SEA: Failed to load or parse config file: <reason>` | `The file is not valid YAML: <reason>.`, with its line and column |
+| `SEA: Failed to load or parse config file: <reason>` | `The file is not valid YAML: <reason>.`, with its line and column, or `The file could not be read: <reason>` when the file cannot be read |
 
 The last row is for the standalone Butler SOS executables. A YAML syntax error there is now
 reported with its line, its column and the lines around it, as it already was when Butler SOS

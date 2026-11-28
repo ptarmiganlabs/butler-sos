@@ -14,13 +14,16 @@
  * @param {object} env - Environment variables, normally process.env. systemd sets
  *     `INVOCATION_ID` for the processes of a service it starts.
  * @param {boolean} inDocker - Whether Butler SOS runs in a Docker container.
+ * @param {boolean} [stdinIsTTY] - Whether standard input is a terminal. A service has none, while
+ *     a shell in a terminal emulator that runs as a systemd user service inherits `INVOCATION_ID`
+ *     from it, so a terminal means Butler SOS was started by hand.
  * @returns {string} One sentence.
  */
-export function howToStop(env, inDocker) {
+export function howToStop(env, inDocker, stdinIsTTY = process.stdin.isTTY === true) {
     if (inDocker) {
         return 'To stop it, stop its container, for example with "docker stop <container name>".';
     }
-    if (env.INVOCATION_ID) {
+    if (env.INVOCATION_ID && !stdinIsTTY) {
         return 'To stop it, stop its systemd service, for example with "systemctl stop <service name>".';
     }
     return 'To stop it, press Ctrl+C, or stop the service that started it.';
@@ -38,11 +41,16 @@ export function howToStop(env, inDocker) {
  * @param {object} [options] - Options, for tests.
  * @param {object} [options.env] - Environment variables, normally process.env.
  * @param {boolean} [options.inDocker] - Whether Butler SOS runs in Docker.
+ * @param {boolean} [options.stdinIsTTY] - Whether standard input is a terminal.
  * @returns {ReturnType<typeof setInterval>} The keep-alive timer.
  */
 export function waitWithInvalidConfig(
     globals,
-    { env = process.env, inDocker = globals.isRunningInDocker?.() === true } = {}
+    {
+        env = process.env,
+        inDocker = globals.isRunningInDocker?.() === true,
+        stdinIsTTY = process.stdin.isTTY === true,
+    } = {}
 ) {
     const count = globals.configErrors?.length ?? 0;
     const problems = count === 1 ? '1 problem' : `${count} problems`;
@@ -53,7 +61,7 @@ export function waitWithInvalidConfig(
     globals.logger.warn(
         'MAIN: Butler SOS is staying up instead of exiting, because --on-invalid-config is set to wait. Fix the config file, then restart Butler SOS.'
     );
-    globals.logger.warn(`MAIN: ${howToStop(env, inDocker)}`);
+    globals.logger.warn(`MAIN: ${howToStop(env, inDocker, stdinIsTTY)}`);
 
     // The longest delay setInterval takes. The timer only holds the event loop open.
     return setInterval(() => {}, 2_147_483_647);
