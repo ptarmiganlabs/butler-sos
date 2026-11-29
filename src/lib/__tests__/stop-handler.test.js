@@ -109,10 +109,14 @@ describe('registerStopHandler', () => {
                 file.emit('finish');
             }, 20);
         const consoleTransport = new EventEmitter();
+        const removed = [];
         handler.useLogger({
             ...logger,
             transports: [consoleTransport, file],
-            close: () => file.close(),
+            remove: (transport) => {
+                removed.push(transport);
+                transport.close();
+            },
         });
         proc.exit.mockImplementation(() => expect(fileClosed).toBe(true));
 
@@ -120,20 +124,35 @@ describe('registerStopHandler', () => {
         await exited(proc);
 
         expect(proc.exit).toHaveBeenCalledWith(0);
+        // The console stays, so a line logged in the moment before the exit still has somewhere
+        // to go, rather than making winston warn that it has no transports.
+        expect(removed).toEqual([file]);
     });
 
-    test('logs to the console until it is given the real logger', async () => {
-        const proc = fakeProcess();
-        const handler = registerStopHandler({ proc });
-        handlers.push(handler);
-        const log = jest.spyOn(console, 'info').mockImplementation(() => {});
+    test.each([
+        ['SIGINT', 130],
+        ['SIGTERM', 143],
+    ])(
+        'counts a %s before startup has finished as an interruption, and exits %i, so an interrupted --check-config never exits 0',
+        async (signal, code) => {
+            const proc = fakeProcess();
+            const handler = registerStopHandler({ proc });
+            handlers.push(handler);
+            const info = jest.spyOn(console, 'info').mockImplementation(() => {});
+            const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
 
-        proc.emit('SIGINT', 'SIGINT');
-        await exited(proc);
+            proc.emit(signal, signal);
+            await exited(proc);
 
-        expect(log).toHaveBeenCalledWith('MAIN: Received SIGINT. Butler SOS is stopping.');
-        log.mockRestore();
-    });
+            expect(info).toHaveBeenCalledWith(`MAIN: Received ${signal}. Butler SOS is stopping.`);
+            expect(warn).toHaveBeenCalledWith(
+                'MAIN: Butler SOS stopped before it had finished starting.'
+            );
+            expect(proc.exit).toHaveBeenCalledWith(code);
+            info.mockRestore();
+            warn.mockRestore();
+        }
+    );
 
     test('runs the stop steps in the order they were added, before the clean stop', async () => {
         const { proc, logger } = setUp();

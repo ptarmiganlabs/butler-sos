@@ -21,6 +21,12 @@ a second.
 It works the same when Butler SOS is waiting with a config file it cannot use
 (`--on-invalid-config wait`).
 
+A stop that comes before Butler SOS has finished starting is an interruption, not a clean stop.
+Butler SOS logs `MAIN: Butler SOS stopped before it had finished starting.` and exits with code
+130 after Ctrl+C, or 143 after SIGTERM, as an interrupted command does. This matters most for
+`--check-config`: an interrupted check never exits 0, so a script can't mistake it for a config
+that passed.
+
 ---
 
 ## What changes for you

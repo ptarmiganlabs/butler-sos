@@ -115,7 +115,9 @@ async function mainScript() {
     // rejections are logged through the real logger rather than console.error.
     setGlobalsRef(globals);
 
-    // Stop messages go to the real logger from here on, in the "config not valid" state too.
+    // Stop messages go to the real logger from here on, in the "config not valid" state too, and a
+    // stop from here on exits 0. Before this point (a --check-config run, say), a stop is an
+    // interruption and exits 130 or 143.
     stopHandler.useLogger(globals.logger);
 
     // A config that is not valid, under --on-invalid-config wait: start nothing, and stay up.
