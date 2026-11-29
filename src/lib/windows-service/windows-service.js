@@ -268,14 +268,29 @@ export function installService({ configFile, args, refused = [] }, system) {
     if (install.status !== 0) {
         removeFiles(system, [files.wrapper, files.xml]);
         system.err(
-            `The service could not be registered${install.error ? `: ${install.error.message}` : ''}. The wrapper's output above says why. Its two files were removed again.`
+            `The service could not be registered${errorSuffix(install)}. The wrapper's output above says why. Its two files were removed again.`
         );
         return 1;
     }
 
-    const start = system.show(files.wrapper, ['start']);
-    const started = start.status === 0;
+    const started = system.show(files.wrapper, ['start']).status === 0;
+    printInstallSummary(system, { started, serviceArgs, args, configDir, logs: files.logs });
+    return started ? 0 : 1;
+}
 
+/**
+ * Says what the install did: whether the service started, what it runs, where its output goes,
+ * and how to remove it.
+ *
+ * @param {ServiceSystem} system - The system.
+ * @param {object} summary - What was installed.
+ * @param {boolean} summary.started - Whether the service started.
+ * @param {string[]} summary.serviceArgs - The arguments the service runs Butler SOS with.
+ * @param {string[]} summary.args - Butler SOS's own options among them.
+ * @param {string} summary.configDir - The folder the service runs in.
+ * @param {string} summary.logs - The folder its output goes to.
+ */
+function printInstallSummary(system, { started, serviceArgs, args, configDir, logs }) {
     const commandLine = `${quoteWindowsArgument(system.executable)} ${joinWindowsArguments(serviceArgs)}`;
     const removeCommand = `${quoteWindowsArgument(system.executable)} ${joinWindowsArguments([
         ...system.prefixArgs,
@@ -290,7 +305,7 @@ export function installService({ configFile, args, refused = [] }, system) {
     );
     system.out(`  It runs:         ${commandLine}`);
     system.out(`  In the folder:   ${configDir}`);
-    system.out(`  Its output goes: ${files.logs}`);
+    system.out(`  Its output goes: ${logs}`);
     system.out('  It starts by itself when Windows starts, and is restarted when it fails.');
     system.out(
         '  It runs as LocalSystem. To use another account, change it in services.msc. That account needs to read the config file, the certificates and the log folder.'
@@ -303,8 +318,16 @@ export function installService({ configFile, args, refused = [] }, system) {
     }
     system.out('');
     system.out(`To remove it, from an elevated prompt: ${removeCommand}`);
+}
 
-    return started ? 0 : 1;
+/**
+ * The end of a message about a command that failed: why it did not run, if it did not.
+ *
+ * @param {CommandResult} result - How the command ended.
+ * @returns {string} `: <reason>`, or nothing when the command ran.
+ */
+function errorSuffix(result) {
+    return result.error ? `: ${result.error.message}` : '';
 }
 
 /**
@@ -384,7 +407,7 @@ export function uninstallService({ configFile }, system) {
     const uninstall = system.show(files.wrapper, ['uninstall']);
     if (uninstall.status !== 0) {
         system.err(
-            `The service could not be removed${uninstall.error ? `: ${uninstall.error.message}` : ''}. The wrapper's output above says why. Its files in ${files.serviceDir} were kept.`
+            `The service could not be removed${errorSuffix(uninstall)}. The wrapper's output above says why. Its files in ${files.serviceDir} were kept.`
         );
         return 1;
     }

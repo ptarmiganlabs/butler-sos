@@ -38,8 +38,9 @@ const PATH_VALUE_WORD = /file|path|dir|folder/i;
  * @returns {boolean} True when the value's name says it is a file or folder.
  */
 function takesPath(flags) {
-    const placeholder = /<([^>]*)>/.exec(flags);
-    return placeholder !== null && PATH_VALUE_WORD.test(placeholder[1]);
+    const start = flags.indexOf('<');
+    const end = flags.indexOf('>', start + 1);
+    return start !== -1 && end !== -1 && PATH_VALUE_WORD.test(flags.slice(start + 1, end));
 }
 
 /**
@@ -222,7 +223,7 @@ export function buildServiceXml({ executable, args, workingDirectory }) {
   <onfailure action="restart" delay="5 min"/>
   <resetfailure>1 hour</resetfailure>
   <stoptimeout>15 sec</stoptimeout>
-  <logpath>%BASE%\\logs</logpath>
+  <logpath>${String.raw`%BASE%\logs`}</logpath>
   <log mode="roll-by-size">
     <sizeThreshold>10240</sizeThreshold>
     <keepFiles>8</keepFiles>
