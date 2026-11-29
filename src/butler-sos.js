@@ -44,6 +44,7 @@ import {
 import { createExtensionWriters } from './lib/extension-writers.js';
 import { waitWithInvalidConfig } from './lib/invalid-config-wait.js';
 import { redactSensitivePatterns } from './lib/secret-patterns.js';
+import { registerStopHandler } from './lib/stop-handler.js';
 
 // Suppress experimental warnings
 // https://stackoverflow.com/questions/55778283/how-to-disable-warnings-when-node-is-launched-via-a-global-shell-script
@@ -113,6 +114,9 @@ async function mainScript() {
     // Hand globals to the process-level safety net so uncaught errors and unhandled
     // rejections are logged through the real logger rather than console.error.
     setGlobalsRef(globals);
+
+    // Stop messages go to the real logger from here on, in the "config not valid" state too.
+    stopHandler.useLogger(globals.logger);
 
     // A config that is not valid, under --on-invalid-config wait: start nothing, and stay up.
     if (globals.configValid === false) {
@@ -411,6 +415,11 @@ async function mainScript() {
 // Registered before mainScript() so failures during startup are captured too.
 // ---------------------------------------------------------------------------
 registerProcessSafetyNet();
+
+// Ctrl+C and SIGTERM stop Butler SOS cleanly: it logs that it is stopping and that it stopped, and
+// exits 0. The Windows service wrapper stops it with Ctrl+C, and docker stop and systemd with
+// SIGTERM. Registered before mainScript() so that a stop during startup is handled too.
+const stopHandler = registerStopHandler();
 
 // A startup failure must exit non-zero. Without this catch the rejection falls through to
 // the unhandledRejection handler, which by design logs and keeps running — so nothing is
