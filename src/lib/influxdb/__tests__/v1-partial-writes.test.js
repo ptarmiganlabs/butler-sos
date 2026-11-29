@@ -219,6 +219,25 @@ describe('writeBatchToInfluxV1 and partial writes', () => {
 
 describe('v1PartialWrite', () => {
     test.each([
+        // As InfluxDB 1.12.2 answers, captured from a real server
+        [
+            partialWrite(
+                'partial write: points beyond retention policy or outside permissible write window dropped=3 for database: pw for retention policy: rp1h'
+            ),
+            {
+                dropped: 3,
+                reason: 'points beyond retention policy or outside permissible write window',
+            },
+        ],
+        [
+            partialWrite(
+                'partial write: field type conflict: input field "v" on measurement "m" is type string, already exists as type float dropped=1 for database: pw for retention policy: rp1h'
+            ),
+            {
+                dropped: 1,
+                reason: 'field type conflict: input field "v" on measurement "m" is type string, already exists as type float',
+            },
+        ],
         [
             partialWrite('partial write: points beyond retention policy dropped=101'),
             { dropped: 101, reason: 'points beyond retention policy' },

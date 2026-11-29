@@ -878,7 +878,9 @@ async function writeInProgressiveBatches(
  *
  * The v1 client reports any 3xx or 4xx as a RequestError, with the response on `res` and the
  * body in the message: `A 400 Bad Request error occurred: {"error":"partial write: points
- * beyond retention policy dropped=101"}`.
+ * beyond retention policy dropped=101"}`. InfluxDB 1.12 words it as `partial write: points beyond
+ * retention policy or outside permissible write window dropped=3 for database: x for retention
+ * policy: y`.
  *
  * @param {Error} err - The error a v1 write failed with
  *
@@ -914,7 +916,9 @@ export function v1PartialWrite(err) {
     const reason =
         text
             .replace(/^\s*partial write:?\s*/i, '')
-            .replace(/\s*dropped=\d+\s*$/i, '')
+            // InfluxDB 1.12 goes on after the count: "dropped=3 for database: x for retention
+            // policy: y". What comes after is not part of the reason.
+            .replace(/\s*dropped=\d+.*$/is, '')
             .trim()
             .slice(0, 300) || 'partial write';
 
