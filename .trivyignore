@@ -3,3 +3,16 @@
 # Every entry carries a reason and an expiry date. An expired entry is reported again, so the
 # release scan fails and someone has to look, instead of an exception outliving its reason.
 # Delete an entry as soon as the image no longer contains the vulnerable version.
+
+# The PAM packages libpam0g, libpam-modules, libpam-modules-bin and libpam-runtime at
+# 1.5.2-6+deb12u2, fixed in 1.5.2-6+deb12u3; and libzstd1 1.5.4+dfsg2-5, fixed in
+# 1.5.4+dfsg2-5+deb12u1. Debian has released both fixes in bookworm-security only. No
+# bookworm-slim image contains them yet, up to and including bookworm-20261123-slim, because
+# those images are built from the main archive, which takes security fixes in at a point release.
+#
+# Butler SOS reaches neither: the container runs node directly, so nothing in it logs in through
+# PAM, and libzstd1 is there for apt and dpkg, which never run in the container. Node.js carries
+# its own zstd. Once Dependabot offers a dated bookworm-slim tag that contains both fixes, these
+# entries match nothing and go.
+CVE-2025-6020 exp:2027-01-31
+CVE-2026-124851 exp:2027-01-31
