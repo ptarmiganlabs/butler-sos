@@ -1,5 +1,72 @@
 # Changelog
 
+## [15.4.0](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.3.0...butler-sos-v15.4.0) (2026-11-29)
+
+
+### Features
+
+* check a config without starting, and wait on an invalid one ([23c49f0](https://github.com/ptarmiganlabs/butler-sos/commit/23c49f06087d2e263f0e49c9a81ca917f2bac7d8)), closes [#1657](https://github.com/ptarmiganlabs/butler-sos/issues/1657)
+* install and uninstall Butler SOS as a Windows service ([a3d05df](https://github.com/ptarmiganlabs/butler-sos/commit/a3d05dfe3b4f6e9046e41a8b7d62bdc610c46f89)), closes [#1664](https://github.com/ptarmiganlabs/butler-sos/issues/1664)
+* report config file errors in plain language with setting, line and fix ([35189b0](https://github.com/ptarmiganlabs/butler-sos/commit/35189b0e604e2b576b29baa99d98bdc6e2711e5b)), closes [#1656](https://github.com/ptarmiganlabs/butler-sos/issues/1656)
+* stop cleanly on Ctrl+C and SIGTERM ([80f60f1](https://github.com/ptarmiganlabs/butler-sos/commit/80f60f19540e75873554a8316e5b73bb7bb9ee31))
+
+
+### Bug Fixes
+
+* add the settings the docker-compose example configs were missing ([69bb752](https://github.com/ptarmiganlabs/butler-sos/commit/69bb752e1487ea8e9f31d8a39049b71dc7bc7fc1))
+* address review findings on the config check and wait state ([1036e79](https://github.com/ptarmiganlabs/butler-sos/commit/1036e79067310c3d7dc8e5487cf61a79333f21f2))
+* keep secret values out of the config error report ([6fdc125](https://github.com/ptarmiganlabs/butler-sos/commit/6fdc125458bfd47e3012aa10a817ad0901680578)), closes [#1656](https://github.com/ptarmiganlabs/butler-sos/issues/1656)
+* let the Docker image start without a volume for its log folder ([1e4fae7](https://github.com/ptarmiganlabs/butler-sos/commit/1e4fae7d92f7301bc8aca5fdeb6dbc1e66c0d88b)), closes [#1600](https://github.com/ptarmiganlabs/butler-sos/issues/1600)
+* list every bundled package in the third-party notices ([fb3453e](https://github.com/ptarmiganlabs/butler-sos/commit/fb3453e7ded7e63aa7c55f655b76c9e6b51a2e52)), closes [#1662](https://github.com/ptarmiganlabs/butler-sos/issues/1662)
+* make the Docker healthcheck follow the config's healthcheck settings ([c8999c8](https://github.com/ptarmiganlabs/butler-sos/commit/c8999c8eb2618ffb4a49768a5863ec03b63b1717)), closes [#1553](https://github.com/ptarmiganlabs/butler-sos/issues/1553)
+* make the service install and uninstall safe when a step fails ([b17ad0c](https://github.com/ptarmiganlabs/butler-sos/commit/b17ad0cabdd5efd93cbcc93e57fc4eeaf81040ac))
+* only warn about an unresolvable app names host in a config check ([aadb49d](https://github.com/ptarmiganlabs/butler-sos/commit/aadb49d0f79b3a954c7e5cd2ee74bccd4237b52a))
+* put the server tags back on InfluxDB v2 user session points ([a248d47](https://github.com/ptarmiganlabs/butler-sos/commit/a248d473ddf7f6724a3ba222d9a20deda65fc357)), closes [#1538](https://github.com/ptarmiganlabs/butler-sos/issues/1538)
+* read the partial-write reason the way InfluxDB 1.12 words it ([7cc3315](https://github.com/ptarmiganlabs/butler-sos/commit/7cc331500694ec1f709e08e21c8919ce4e501cf5)), closes [#1663](https://github.com/ptarmiganlabs/butler-sos/issues/1663)
+* refuse --uninstall-service together with --check-config ([d2d0d8a](https://github.com/ptarmiganlabs/butler-sos/commit/d2d0d8afffaca8820632f8d217528316a104da96))
+* refuse interval settings that would run their timer every millisecond ([2ab957f](https://github.com/ptarmiganlabs/butler-sos/commit/2ab957fe93f657a2061797ee6ff7bfedcf490e32)), closes [#1556](https://github.com/ptarmiganlabs/butler-sos/issues/1556)
+* report an app names host that does not resolve instead of crashing ([f7db54a](https://github.com/ptarmiganlabs/butler-sos/commit/f7db54ab46730f6f64a75cb6338f57a67f73c420))
+* tell a stop during startup from a clean stop ([cc9b43e](https://github.com/ptarmiganlabs/butler-sos/commit/cc9b43ec2f209a101dbbfb534a9596f2a7af8a18))
+* treat an InfluxDB v1 partial write as written, and log it once ([a49c439](https://github.com/ptarmiganlabs/butler-sos/commit/a49c43916d16ff28adc5b4085647c0d481d8b723)), closes [#1663](https://github.com/ptarmiganlabs/butler-sos/issues/1663)
+* use documentation addresses in config error examples ([338a34c](https://github.com/ptarmiganlabs/butler-sos/commit/338a34c25d7403977313fa39709fac26571247a5)), closes [#1656](https://github.com/ptarmiganlabs/butler-sos/issues/1656)
+* write one flag of a --x/--no-x pair on the service command line ([f4f6e38](https://github.com/ptarmiganlabs/butler-sos/commit/f4f6e389a26c287651236d72a4215ccfa91f8a9f))
+
+
+### Miscellaneous
+
+* check the shipped config files against the config schema ([7ecb2db](https://github.com/ptarmiganlabs/butler-sos/commit/7ecb2db09429ff98ce390fcea876110d00295ddd)), closes [#1569](https://github.com/ptarmiganlabs/butler-sos/issues/1569)
+* **ci:** remove the Copilot coding agent setup workflow ([b1d3988](https://github.com/ptarmiganlabs/butler-sos/commit/b1d398879af07bf9d1d61056e9579a1bf63b6695))
+* match the new config error report in the extensions canary ([ac05727](https://github.com/ptarmiganlabs/butler-sos/commit/ac0572739aa172139eda092cc664ec5eb78de816)), closes [#1656](https://github.com/ptarmiganlabs/butler-sos/issues/1656)
+
+
+### Refactoring
+
+* clear SonarCloud findings in the config error formatter ([c35c733](https://github.com/ptarmiganlabs/butler-sos/commit/c35c73394cc2531dee01d4b5245dc59fdeb81c3a)), closes [#1656](https://github.com/ptarmiganlabs/butler-sos/issues/1656)
+* clear SonarCloud's new complexity findings on the service code ([63cc531](https://github.com/ptarmiganlabs/butler-sos/commit/63cc53167f693e0cc7b4fa6ed6ba07c0d435dc96))
+* clear SonarCloud's reliability findings on the service code ([8272908](https://github.com/ptarmiganlabs/butler-sos/commit/82729084dda199d9572fd5293ebae7afe0c0d9f9))
+* clear SonarCloud's remaining findings on the service code ([68dcb15](https://github.com/ptarmiganlabs/butler-sos/commit/68dcb157cdd5dab2e3b7df66f1547a89ae05a9f7))
+* cut the partial-write count from the reason without a backtracking regex ([08e1981](https://github.com/ptarmiganlabs/butler-sos/commit/08e198111b3e235557d83c8ec1770c49a8fb518e)), closes [#1663](https://github.com/ptarmiganlabs/butler-sos/issues/1663)
+* define the queue metrics schema once for all three queues ([e732085](https://github.com/ptarmiganlabs/butler-sos/commit/e732085f1ff9646860c46d8c8ff30ed7ee604532)), closes [#1556](https://github.com/ptarmiganlabs/butler-sos/issues/1556)
+* move the healthcheck's default-port plan to module scope ([6f52b01](https://github.com/ptarmiganlabs/butler-sos/commit/6f52b0180f83df87ab00f03073c267c71fb9f17b)), closes [#1553](https://github.com/ptarmiganlabs/butler-sos/issues/1553)
+* name the log field types that keep their own text form ([e469211](https://github.com/ptarmiganlabs/butler-sos/commit/e4692111f13cb7f5d2adcf81d90d012bae7804ec))
+* return config check results instead of printing them ([4ff2fca](https://github.com/ptarmiganlabs/butler-sos/commit/4ff2fca3461605936f565b85ae9e6417c177e220))
+* split verifyAppConfig into one function per check ([d830ee1](https://github.com/ptarmiganlabs/butler-sos/commit/d830ee16f9a3bc66cda21347aaa7d2064d3aeed6)), closes [#1656](https://github.com/ptarmiganlabs/butler-sos/issues/1656)
+* write every log line through one formatter ([3eadef1](https://github.com/ptarmiganlabs/butler-sos/commit/3eadef1ea3d1cd0fdd59085efa78eecfdf5790d2))
+
+
+### Documentation
+
+* add WinSW's MIT notice to the third-party notices ([a8f1d31](https://github.com/ptarmiganlabs/butler-sos/commit/a8f1d313fc6de2b0c4d613559a2f190327cd30af))
+* explain --check-config and --on-invalid-config ([42965a0](https://github.com/ptarmiganlabs/butler-sos/commit/42965a0ffba676eb3834af847a03378b87784937))
+* explain how InfluxDB v1 partial writes are logged ([163d5b6](https://github.com/ptarmiganlabs/butler-sos/commit/163d5b651f84933ae51f529358c00dca000f91c9))
+* explain how to read a config file error ([33ae5be](https://github.com/ptarmiganlabs/butler-sos/commit/33ae5be4d4b6a566fe4bfd05b02d8436f2d65fd1)), closes [#1656](https://github.com/ptarmiganlabs/butler-sos/issues/1656)
+* explain the bounds on interval settings ([c9c1706](https://github.com/ptarmiganlabs/butler-sos/commit/c9c1706cb52e1f2e6c08e294c82553568e69317f))
+* explain the complete third-party notices ([e7207f9](https://github.com/ptarmiganlabs/butler-sos/commit/e7207f9fd76bae803e17abaf48d7de4bb2ae1552))
+* explain the Docker log folder and the healthcheck that follows the config ([ca4394c](https://github.com/ptarmiganlabs/butler-sos/commit/ca4394c7ad41ddabe69e8514c9c14567b9b6da96))
+* explain the fixed docker-compose example configs ([48c2434](https://github.com/ptarmiganlabs/butler-sos/commit/48c2434e51396606f5f8e146292bb6a18787797a))
+* explain the restored server tags on InfluxDB v2 session data ([2b44e15](https://github.com/ptarmiganlabs/butler-sos/commit/2b44e15c47a9f117ef43d9a835c774538f22a8fd))
+* show the InfluxDB 1.12 wording of a partial write ([beccf6f](https://github.com/ptarmiganlabs/butler-sos/commit/beccf6fbc81004c4edd2afff58b7e33fd2593813))
+
 ## [15.3.0](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.2.0...butler-sos-v15.3.0) (2026-11-21)
 
 
