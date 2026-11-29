@@ -1,3 +1,4 @@
+import { intervalSetting } from './timer-settings.js';
 /**
  * Schema definition for Butler SOS log events configuration.
  *
@@ -55,7 +56,7 @@ export const logEventsSchema = {
                                 type: 'object',
                                 properties: {
                                     enable: { type: 'boolean', default: false },
-                                    writeFrequency: { type: 'number', default: 20000 },
+                                    writeFrequency: intervalSetting({ default: 20000 }),
                                     measurementName: {
                                         type: 'string',
                                         default: 'log_events_queue',

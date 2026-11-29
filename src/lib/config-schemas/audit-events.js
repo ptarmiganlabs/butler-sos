@@ -1,3 +1,4 @@
+import { intervalSetting, MAX_TIMER_DELAY_MS } from './timer-settings.js';
 /**
  * Schema definition for Butler SOS audit events API.
  *
@@ -39,6 +40,7 @@ function objectdataSubSchema(overrides = {}, options = {}) {
                           type: 'number',
                           default: 20000,
                           minimum: 0,
+                          maximum: MAX_TIMER_DELAY_MS,
                       },
                   }
                 : {}),
@@ -105,6 +107,7 @@ export const auditEventsSchema = {
                                         type: 'number',
                                         default: 20000,
                                         minimum: 0,
+                                        maximum: MAX_TIMER_DELAY_MS,
                                     },
                                     measurementName: {
                                         type: 'string',
@@ -251,6 +254,7 @@ export const auditEventsSchema = {
                                         type: 'number',
                                         default: 20000,
                                         minimum: 0,
+                                        maximum: MAX_TIMER_DELAY_MS,
                                     },
                                     staticTags: {
                                         type: ['array', 'null'],
@@ -293,6 +297,7 @@ export const auditEventsSchema = {
                                         type: 'number',
                                         default: 20000,
                                         minimum: 0,
+                                        maximum: MAX_TIMER_DELAY_MS,
                                     },
                                     staticTags: {
                                         type: ['array', 'null'],
@@ -631,7 +636,7 @@ export const auditEventsSchema = {
                                 type: 'object',
                                 properties: {
                                     enable: { type: 'boolean', default: false },
-                                    writeFrequency: { type: 'number', default: 20000 },
+                                    writeFrequency: intervalSetting({ default: 20000 }),
                                     measurementName: {
                                         type: 'string',
                                         default: 'audit_events_queue',

@@ -1,3 +1,4 @@
+import { intervalSetting } from './timer-settings.js';
 /**
  * Schema definition for Butler SOS user events configuration.
  *
@@ -67,7 +68,7 @@ export const userEventsSchema = {
                                 type: 'object',
                                 properties: {
                                     enable: { type: 'boolean', default: false },
-                                    writeFrequency: { type: 'number', default: 20000 },
+                                    writeFrequency: intervalSetting({ default: 20000 }),
                                     measurementName: {
                                         type: 'string',
                                         default: 'user_events_queue',
