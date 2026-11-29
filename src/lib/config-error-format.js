@@ -902,11 +902,18 @@ export function yamlSyntaxProblem(err, text) {
  * Fix these and start Butler SOS again. Run with --help for the command-line options.
  * ```
  *
+ * The closing line says what to do once the problems are fixed. It depends on how Butler SOS was
+ * started, so a caller may give its own with `closing`: a function of the problem count, so that it
+ * can say "this" or "these".
+ *
  * @param {string|null} configFile - Path of the config file, or `null` when not known.
  * @param {ConfigProblem[]} problems - The problems; at least one.
+ * @param {object} [options] - Options.
+ * @param {(count: number) => string} [options.closing] - The closing line, in place of the one
+ *     that says to start Butler SOS again.
  * @returns {string} The report, as lines joined with newlines.
  */
-export function renderConfigReport(configFile, problems) {
+export function renderConfigReport(configFile, problems, { closing = startAgainLine } = {}) {
     const count = problems.length;
     const noun = count === 1 ? 'problem' : 'problems';
     const subject = configFile ? `Config file ${configFile}` : 'The config';
@@ -930,8 +937,16 @@ export function renderConfigReport(configFile, problems) {
         lines.push(...snippetLines.map((snippetLine) => `${indent}${snippetLine}`), '');
     });
 
-    lines.push(
-        `Fix ${count === 1 ? 'this' : 'these'} and start Butler SOS again. Run with --help for the command-line options.`
-    );
+    lines.push(closing(count));
     return lines.join('\n');
+}
+
+/**
+ * The report's usual closing line, for a start that ends on an invalid config.
+ *
+ * @param {number} count - How many problems the report lists.
+ * @returns {string} The line.
+ */
+function startAgainLine(count) {
+    return `Fix ${count === 1 ? 'this' : 'these'} and start Butler SOS again. Run with --help for the command-line options.`;
 }

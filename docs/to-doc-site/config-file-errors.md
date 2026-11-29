@@ -259,6 +259,11 @@ Other syntax errors you may see:
 - **The exit code is 1.** Docker, systemd and scripts can tell from it that Butler SOS did not
   start. Under an automatic restart policy, a config error therefore shows up as a container or
   service that keeps restarting. Read the first report in the log, fix the file, and restart.
+  To have Butler SOS report the problems once and stay up instead, without starting any of its
+  services, start it with `--on-invalid-config wait`.
+- **You can check a file without starting Butler SOS.** `--check-config` runs the same checks,
+  prints the same report, and exits with code 0 when the file is valid and 1 when it is not. Its
+  report ends with `Fix this and run the check again.` instead.
 - **`--skip-config-verification` still exists.** It skips these checks completely, and Butler
   SOS then starts on whatever the file contains. That can mean services running with wrong
   settings, or failing later with less helpful errors. Use it only to get past a check you have

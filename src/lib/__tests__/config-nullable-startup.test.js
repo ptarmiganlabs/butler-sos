@@ -182,7 +182,10 @@ describe('nullable config settings at startup', () => {
     test('verifyAppConfig accepts the shipped template unchanged', async () => {
         // The headline #1450 reproduction: a fresh copy of the template, with the nullable
         // settings exactly as shipped, must pass verification.
-        await expect(verifyAppConfig(asConfig(loadTemplate()))).resolves.toBe(true);
+        await expect(verifyAppConfig(asConfig(loadTemplate()))).resolves.toEqual({
+            valid: true,
+            errors: [],
+        });
     });
 
     test.each(nullablePaths)(
@@ -197,7 +200,9 @@ describe('nullable config settings at startup', () => {
             // the unmodified template.
             expect(writePath(tree, nullablePath, null)).toBe(true);
 
-            await expect(verifyAppConfig(asConfig(tree))).resolves.toEqual(expect.any(Boolean));
+            await expect(verifyAppConfig(asConfig(tree))).resolves.toEqual(
+                expect.objectContaining({ valid: expect.any(Boolean) })
+            );
         }
     );
 
@@ -208,7 +213,10 @@ describe('nullable config settings at startup', () => {
             expect(writePath(tree, nullablePath, null)).toBe(true);
             normalizeNullableArrays(tree, configFileSchema);
 
-            await expect(verifyAppConfig(asConfig(tree))).resolves.toBe(true);
+            await expect(verifyAppConfig(asConfig(tree))).resolves.toEqual({
+                valid: true,
+                errors: [],
+            });
         }
     );
 
@@ -222,7 +230,7 @@ describe('nullable config settings at startup', () => {
         const cfg = asConfig(tree);
         cfg.set = jest.fn();
 
-        await expect(verifyAppConfig(cfg)).resolves.toBe(true);
+        await expect(verifyAppConfig(cfg)).resolves.toMatchObject({ valid: true });
         expect(cfg.set).not.toHaveBeenCalled();
     });
 });
@@ -260,7 +268,7 @@ describe('server tag verification', () => {
             verifyAppConfig(
                 tagConfig(['isProd'], [{ serverName: 'S1', serverTags: { isProd: false } }])
             )
-        ).resolves.toBe(true);
+        ).resolves.toMatchObject({ valid: true });
     });
 
     test.each([
@@ -270,7 +278,7 @@ describe('server tag verification', () => {
     ])('accepts a tag value of %s', async (_label, value) => {
         await expect(
             verifyAppConfig(tagConfig(['t'], [{ serverName: 'S1', serverTags: { t: value } }]))
-        ).resolves.toBe(true);
+        ).resolves.toMatchObject({ valid: true });
     });
 
     test.each(['constructor', 'toString', 'valueOf', 'hasOwnProperty', '__proto__'])(
@@ -281,7 +289,7 @@ describe('server tag verification', () => {
             // tag would be declared, silently accepted, and then absent from every data point.
             await expect(
                 verifyAppConfig(tagConfig([tag], [{ serverName: 'S1', serverTags: {} }]))
-            ).resolves.toBe(false);
+            ).resolves.toMatchObject({ valid: false });
         }
     );
 
@@ -290,7 +298,7 @@ describe('server tag verification', () => {
             verifyAppConfig(
                 tagConfig(['toString'], [{ serverName: 'S1', serverTags: { toString: 'x' } }])
             )
-        ).resolves.toBe(true);
+        ).resolves.toMatchObject({ valid: true });
     });
 
     test('rejects a tag key present with no value', async () => {
@@ -298,32 +306,32 @@ describe('server tag verification', () => {
         // string "null" while v2 and v3 drop the tag, so the data would differ by version.
         await expect(
             verifyAppConfig(tagConfig(['t'], [{ serverName: 'S1', serverTags: { t: null } }]))
-        ).resolves.toBe(false);
+        ).resolves.toMatchObject({ valid: false });
     });
 
     test('still rejects a tag that is genuinely missing from a server', async () => {
         await expect(
             verifyAppConfig(tagConfig(['isProd'], [{ serverName: 'S1', serverTags: {} }]))
-        ).resolves.toBe(false);
+        ).resolves.toMatchObject({ valid: false });
     });
 
     test('still rejects a server tag that is not in the definition list', async () => {
         await expect(
             verifyAppConfig(tagConfig([], [{ serverName: 'S1', serverTags: { rogue: 'x' } }]))
-        ).resolves.toBe(false);
+        ).resolves.toMatchObject({ valid: false });
     });
 
     test('survives a server with no serverTags key at all', async () => {
-        await expect(verifyAppConfig(tagConfig(['isProd'], [{ serverName: 'S1' }]))).resolves.toBe(
-            false
-        );
+        await expect(
+            verifyAppConfig(tagConfig(['isProd'], [{ serverName: 'S1' }]))
+        ).resolves.toMatchObject({ valid: false });
     });
 
     test('accepts a null serverTagsDefinition with servers present', async () => {
         // The exact shape the shipped template produces.
         await expect(
             verifyAppConfig(tagConfig(null, [{ serverName: 'S1', serverTags: {} }]))
-        ).resolves.toBe(true);
+        ).resolves.toMatchObject({ valid: true });
     });
 });
 

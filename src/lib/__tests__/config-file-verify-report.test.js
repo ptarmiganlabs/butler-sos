@@ -10,7 +10,7 @@ import { fileURLToPath } from 'url';
 
 jest.unstable_mockModule('#extensions', () => ({
     extensions: {
-        seamVersion: 1,
+        seamVersion: 2,
         options: [],
         configSchema: {
             exampleSetting: {
@@ -28,6 +28,7 @@ jest.unstable_mockModule('#extensions', () => ({
 }));
 
 const { verifyConfigFileSchema } = await import('../config-file-verify.js');
+const { renderConfigReport } = await import('../config-error-format.js');
 
 const templatePath = path.resolve(
     path.dirname(fileURLToPath(import.meta.url)),
@@ -79,15 +80,18 @@ describe('verifyConfigFileSchema report', () => {
      *
      * @param {string} name - File name.
      * @param {string} text - File contents.
-     * @returns {Promise<{result: boolean, report: string}>} The result, and the report printed.
+     * @returns {Promise<{result: object, report: string, file: string}>} The result, the report
+     *     startup would print for it, and the file's path.
      */
     async function run(name, text) {
         const file = path.join(dir, name);
         fs.writeFileSync(file, text);
         const result = await verifyConfigFileSchema(file);
         expect(exitSpy).not.toHaveBeenCalled();
-        expect(errorSpy.mock.calls.length).toBeLessThanOrEqual(1);
-        return { result, report: errorSpy.mock.calls[0]?.[0] ?? '', file };
+        // The check itself prints nothing; startup prints the report.
+        expect(errorSpy).not.toHaveBeenCalled();
+        const report = result.valid ? '' : renderConfigReport(file, result.errors);
+        return { result, report, file };
     }
 
     test('reports the common mistakes in a real config file, each with its line', async () => {
@@ -113,7 +117,7 @@ describe('verifyConfigFileSchema report', () => {
         );
 
         const { result, report, file } = await run('broken.yaml', text);
-        expect(result).toBe(false);
+        expect(result.valid).toBe(false);
 
         const at = (pattern) => lineOf(text, pattern);
         expect(report).toMatch(new RegExp(`^Config file ${file} has \\d+ problems:\\n`));
@@ -150,7 +154,7 @@ describe('verifyConfigFileSchema report', () => {
             'syntax.yaml',
             'Butler-SOS:\n    logLevel: info\n   fileLogging: true\n'
         );
-        expect(result).toBe(false);
+        expect(result.valid).toBe(false);
         expect(report).toContain(`Config file ${file} has 1 problem:`);
         expect(report).toContain(
             'line 3, col 4  The file is not valid YAML: bad indentation of a mapping entry.'

@@ -29,6 +29,7 @@ jest.unstable_mockModule('../host-utils.js', () => ({
 const fs = (await import('fs/promises')).default;
 const { load } = await import('js-yaml');
 const { verifyConfigFileSchema, verifyAppConfig } = await import('../config-file-verify.js');
+const { renderConfigReport } = await import('../config-error-format.js');
 
 describe('config-file-verify', () => {
     beforeEach(() => {
@@ -55,9 +56,12 @@ describe('config-file-verify', () => {
             });
 
             const result = await verifyConfigFileSchema('config.yaml');
-            expect(result).toBe(false);
-            expect(mockConsoleError).toHaveBeenCalledTimes(1);
-            const report = mockConsoleError.mock.calls[0][0];
+            expect(result.valid).toBe(false);
+            expect(result.errors).toHaveLength(1);
+            expect(result.errors[0]).toMatchObject({ path: null, line: 3, column: 2 });
+            // The check prints nothing: what to do with the problems is the caller's call.
+            expect(mockConsoleError).not.toHaveBeenCalled();
+            const report = renderConfigReport('config.yaml', result.errors);
             expect(report).toContain('Config file config.yaml has 1 problem:');
             expect(report).toContain(
                 'line 3, col 2  The file is not valid YAML: bad indentation of a mapping entry.'
@@ -65,7 +69,7 @@ describe('config-file-verify', () => {
             expect(report).toContain('Fix this and start Butler SOS again.');
         });
 
-        test('returns false and prints one report on a schema violation, without exiting', async () => {
+        test('returns the problems of a schema violation, without printing or exiting', async () => {
             // The exit belongs to the caller, so that a check can report its result instead of
             // ending the process.
             fs.readFile.mockResolvedValue('Butler-SOS: {}\n');
@@ -74,10 +78,13 @@ describe('config-file-verify', () => {
             // This will fail because it tries to validate against the real schema
             // which has many required fields.
             const result = await verifyConfigFileSchema('config.yaml');
-            expect(result).toBe(false);
+            expect(result.valid).toBe(false);
             expect(mockExit).not.toHaveBeenCalled();
-            expect(mockConsoleError).toHaveBeenCalledTimes(1);
-            const report = mockConsoleError.mock.calls[0][0];
+            expect(mockConsoleError).not.toHaveBeenCalled();
+            expect(result.errors).toContainEqual(
+                expect.objectContaining({ path: 'Butler-SOS.logLevel' })
+            );
+            const report = renderConfigReport('config.yaml', result.errors);
             expect(report).toMatch(/^Config file config\.yaml has \d+ problems:/);
             expect(report).toContain('Butler-SOS.logLevel');
             expect(report).toContain('is missing. Add it under Butler-SOS.');
@@ -88,11 +95,15 @@ describe('config-file-verify', () => {
             fs.readFile.mockRejectedValue(new Error('ENOENT: no such file or directory'));
 
             const result = await verifyConfigFileSchema('config.yaml');
-            expect(result).toBe(false);
-            expect(mockConsoleError).toHaveBeenCalledTimes(1);
-            expect(mockConsoleError.mock.calls[0][0]).toContain(
-                'The file could not be read: ENOENT: no such file or directory'
-            );
+            expect(result.valid).toBe(false);
+            expect(result.errors).toEqual([
+                {
+                    path: null,
+                    line: null,
+                    column: null,
+                    message: 'The file could not be read: ENOENT: no such file or directory',
+                },
+            ]);
         });
     });
 
@@ -123,7 +134,7 @@ describe('config-file-verify', () => {
             });
 
             const result = await verifyAppConfig(mockCfg);
-            expect(result).toBe(true);
+            expect(result.valid).toBe(true);
         });
 
         test('validates InfluxDB version', async () => {
@@ -135,7 +146,7 @@ describe('config-file-verify', () => {
             });
 
             const result = await verifyAppConfig(mockCfg);
-            expect(result).toBe(false);
+            expect(result.valid).toBe(false);
         });
 
         test('warns when server polling is on but no servers are configured', async () => {
@@ -155,7 +166,7 @@ describe('config-file-verify', () => {
 
             const result = await verifyAppConfig(mockCfg);
 
-            expect(result).toBe(true);
+            expect(result.valid).toBe(true);
             expect(mockConsoleWarn).toHaveBeenCalledWith(
                 expect.stringContaining('Butler-SOS.serversToMonitor.servers is empty')
             );
@@ -238,7 +249,7 @@ describe('config-file-verify', () => {
 
             const result = await verifyAppConfig(mockCfg);
 
-            expect(result).toBe(true);
+            expect(result.valid).toBe(true);
             expect(mockConsoleWarn).toHaveBeenCalledWith(
                 expect.stringContaining(`${prefix}.destinationAccount is empty`)
             );
@@ -283,7 +294,7 @@ describe('config-file-verify', () => {
 
             const result = await verifyAppConfig(mockCfg);
 
-            expect(result).toBe(true);
+            expect(result.valid).toBe(true);
             expect(mockCfg.set).not.toHaveBeenCalled();
         });
 
@@ -297,7 +308,7 @@ describe('config-file-verify', () => {
             });
 
             const result = await verifyAppConfig(mockCfg);
-            expect(result).toBe(false);
+            expect(result.valid).toBe(false);
         });
 
         test('validates server tags - missing tag on server', async () => {
@@ -313,8 +324,8 @@ describe('config-file-verify', () => {
             });
 
             const result = await verifyAppConfig(mockCfg);
-            expect(result).toBe(false);
-            expect(mockConsoleError).toHaveBeenCalledWith(
+            expect(result.valid).toBe(false);
+            expect(renderConfigReport(null, result.errors)).toEqual(
                 expect.stringMatching(
                     /Butler-SOS\.serversToMonitor\.servers\[0\]\.serverTags\n\s+has no tag "tag1" \(server "S1"\)\./
                 )
@@ -334,8 +345,8 @@ describe('config-file-verify', () => {
             });
 
             const result = await verifyAppConfig(mockCfg);
-            expect(result).toBe(false);
-            expect(mockConsoleError).toHaveBeenCalledWith(
+            expect(result.valid).toBe(false);
+            expect(renderConfigReport(null, result.errors)).toEqual(
                 expect.stringMatching(
                     /Butler-SOS\.serversToMonitor\.servers\[0\]\.serverTags\.tag2\n\s+is not listed in Butler-SOS\.serversToMonitor\.serverTagsDefinition \(server "S1"\)\./
                 )
@@ -376,11 +387,18 @@ describe('config-file-verify', () => {
             });
 
             const result = await verifyAppConfig(mockCfg, { configFile: 'production.yaml' });
-            expect(result).toBe(false);
+            expect(result.valid).toBe(false);
             expect(fs.readFile).toHaveBeenCalledWith('production.yaml', 'utf8');
-            expect(mockConsoleError).toHaveBeenCalledTimes(1);
+            expect(mockConsoleError).not.toHaveBeenCalled();
+            expect(result.errors).toHaveLength(4);
+            expect(result.errors[0]).toEqual({
+                path: 'Butler-SOS.anonTelemetry',
+                line: 2,
+                column: 3,
+                message: expect.any(String),
+            });
 
-            const report = mockConsoleError.mock.calls[0][0];
+            const report = renderConfigReport('production.yaml', result.errors);
             expect(report).toContain('Config file production.yaml has 4 problems:');
             expect(report).toMatch(/line 2, col 3 +Butler-SOS\.anonTelemetry\n/);
             expect(report).toMatch(/line 5, col 5 +Butler-SOS\.influxdbConfig\.version\n/);
@@ -409,7 +427,7 @@ describe('config-file-verify', () => {
             });
 
             const result = await verifyAppConfig(mockCfg);
-            expect(result).toBe(false);
+            expect(result.valid).toBe(false);
         });
 
         test('accepts app name host values that resolve to an IP address', async () => {
@@ -426,7 +444,7 @@ describe('config-file-verify', () => {
             });
 
             const result = await verifyAppConfig(mockCfg);
-            expect(result).toBe(true);
+            expect(result.valid).toBe(true);
             expect(mockVerifyHost).toHaveBeenCalledWith('127.0.0.1', 4242);
             // Scoped to the appNames warning this test is about. A blanket "no warnings at
             // all" assertion also covered every unrelated warning verifyAppConfig may emit —
@@ -448,11 +466,32 @@ describe('config-file-verify', () => {
             });
 
             const result = await verifyAppConfig(mockCfg);
-            expect(result).toBe(false);
+            expect(result.valid).toBe(false);
             expect(mockVerifyHost).toHaveBeenCalledTimes(1);
-            expect(mockConsoleError).toHaveBeenCalledWith(
+            expect(renderConfigReport(null, result.errors)).toEqual(
                 expect.stringMatching(
                     /Butler-SOS\.appNames\.hostIP\n\s+is "invalid host name", which is not an IPv4 address and does not resolve to one\./
+                )
+            );
+        });
+
+        test('only warns about an app name host that does not resolve, when asked to', async () => {
+            // --check-config may run in CI, where an internal Qlik Sense host cannot be looked up.
+            mockVerifyHost.mockResolvedValueOnce({ resolvesToIp: false, tcpReachable: null });
+            mockCfg.get.mockImplementation((key) => {
+                if (key === 'Butler-SOS.appNames.enableAppNameExtract') return true;
+                if (key === 'Butler-SOS.appNames.hostIP') return 'qlik.corp.local';
+                if (key === 'Butler-SOS.influxdbConfig.enable') return false;
+                if (key === 'Butler-SOS.anonTelemetry') return false;
+                if (key === 'Butler-SOS.systemInfo.enable') return false;
+                return null;
+            });
+
+            const result = await verifyAppConfig(mockCfg, { unresolvedHostIsWarning: true });
+            expect(result).toEqual({ valid: true, errors: [] });
+            expect(mockConsoleWarn).toHaveBeenCalledWith(
+                expect.stringContaining(
+                    'Butler-SOS.appNames.hostIP="qlik.corp.local" does not resolve to an IPv4 address from here.'
                 )
             );
         });
@@ -471,7 +510,7 @@ describe('config-file-verify', () => {
             });
 
             const result = await verifyAppConfig(mockCfg);
-            expect(result).toBe(true);
+            expect(result.valid).toBe(true);
             expect(mockVerifyHost).toHaveBeenCalledWith('127.0.0.1', 4242);
             expect(mockConsoleWarn).toHaveBeenCalledWith(
                 expect.stringContaining('could not reach 127.0.0.1:4242 during startup')

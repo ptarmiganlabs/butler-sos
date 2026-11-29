@@ -4,6 +4,34 @@ import upath from 'path';
 import { resolveConfiguredDir } from '../resolve-configured-dir.js';
 
 /**
+ * Writes one log entry as a line: its time, level and message.
+ *
+ * Every logger Butler SOS sets up writes its lines this way.
+ *
+ * @param {{timestamp?: unknown, level: string, message?: unknown}} info - The entry, as winston
+ *     hands it over.
+ * @returns {string} The line.
+ */
+function logLine(info) {
+    return `${asText(info.timestamp)} ${info.level}: ${asText(info.message)}`;
+}
+
+/**
+ * A log entry's field as text: a string as it is, an Error, Buffer or URL as its own `toString`
+ * gives it (for an Error, the message without the stack), and anything else as JSON.
+ *
+ * @param {unknown} value - The field.
+ * @returns {string} The text.
+ */
+function asText(value) {
+    if (typeof value === 'string') return value;
+    if (value instanceof Error || value instanceof URL || Buffer.isBuffer(value)) {
+        return value.toString();
+    }
+    return String(JSON.stringify(value));
+}
+
+/**
  * Initializes the logger and its transports.
  *
  * @param {object} settings - The settings object to populate
@@ -21,7 +49,7 @@ export function initLogging(settings) {
                 winston.format.timestamp(),
                 winston.format.colorize(),
                 winston.format.simple(),
-                winston.format.printf((info) => `${info.timestamp} ${info.level}: ${info.message}`)
+                winston.format.printf(logLine)
             ),
         })
     );
@@ -89,10 +117,7 @@ export function initLogging(settings) {
 
     settings.logger = winston.createLogger({
         transports: settings.logTransports,
-        format: winston.format.combine(
-            winston.format.timestamp(),
-            winston.format.printf((info) => `${info.timestamp} ${info.level}: ${info.message}`)
-        ),
+        format: winston.format.combine(winston.format.timestamp(), winston.format.printf(logLine)),
     });
 
     // Show contents of environment variables controlling config file location and name
@@ -109,4 +134,37 @@ export function initLogging(settings) {
      */
     settings.getLoggingLevel = () =>
         settings.logTransports.find((transport) => transport.name === 'console').level;
+}
+
+/**
+ * Sets up a console-only logger, for when the config is not valid.
+ *
+ * Under `--on-invalid-config wait` Butler SOS stays up on a config it cannot use, so the config's
+ * own logging settings cannot be trusted either: a log level or log folder may be among what is
+ * wrong. This logger writes to the console only, which is where a service manager or Docker
+ * collects output from, at the level `--loglevel` gives, or `info`.
+ *
+ * @param {object} settings - The settings object to populate
+ */
+export function initFallbackLogging(settings) {
+    settings.logTransports = [
+        new winston.transports.Console({
+            name: 'console',
+            level: settings.options?.loglevel || 'info',
+            format: winston.format.combine(
+                winston.format.timestamp(),
+                winston.format.colorize(),
+                winston.format.printf(logLine)
+            ),
+        }),
+    ];
+
+    settings.logger = winston.createLogger({ transports: settings.logTransports });
+
+    /**
+     * Returns the current logging level.
+     *
+     * @returns {string} The current logging level.
+     */
+    settings.getLoggingLevel = () => settings.logTransports[0].level;
 }

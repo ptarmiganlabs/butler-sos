@@ -229,4 +229,56 @@ describe('initCommandLine', () => {
 
         expect(settings.versionReport).toBe('1.2.3');
     });
+
+    test('starts and exits as it always has unless told otherwise', () => {
+        process.argv = ['node', 'butler-sos.js', '-c', 'production.yaml'];
+        const settings = { appVersion: '1.2.3' };
+
+        initCommandLine(settings);
+
+        expect(settings.options.checkConfig).toBe(false);
+        expect(settings.options.onInvalidConfig).toBe('exit');
+    });
+
+    test('takes --check-config and --on-invalid-config wait', () => {
+        process.argv = [
+            'node',
+            'butler-sos.js',
+            '-c',
+            'production.yaml',
+            '--check-config',
+            '--on-invalid-config',
+            'wait',
+        ];
+        const settings = { appVersion: '1.2.3' };
+
+        initCommandLine(settings);
+
+        expect(settings.options.checkConfig).toBe(true);
+        expect(settings.options.onInvalidConfig).toBe('wait');
+    });
+
+    test('refuses an --on-invalid-config action it does not know', () => {
+        process.argv = ['node', 'butler-sos.js', '-c', 'p.yaml', '--on-invalid-config', 'retry'];
+
+        expect(() => initCommandLine({ appVersion: '1.2.3' })).toThrow('process.exit(1)');
+        const stderr = stderrSpy.mock.calls.map((call) => call[0]).join('');
+        expect(stderr).toContain('Allowed choices are exit, wait.');
+    });
+
+    test('refuses --check-config together with --skip-config-verification', () => {
+        // A check that skips the checks would always say the config is valid.
+        process.argv = [
+            'node',
+            'butler-sos.js',
+            '-c',
+            'p.yaml',
+            '--check-config',
+            '--skip-config-verification',
+        ];
+
+        expect(() => initCommandLine({ appVersion: '1.2.3' })).toThrow('process.exit(1)');
+        const stderr = stderrSpy.mock.calls.map((call) => call[0]).join('');
+        expect(stderr).toMatch(/--check-config.*cannot be used with.*--skip-config-verification/);
+    });
 });

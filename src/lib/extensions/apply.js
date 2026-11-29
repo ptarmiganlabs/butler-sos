@@ -14,6 +14,9 @@
  * 3. **Startup.** {@link runBeforeStart} awaits its `beforeStart` hook once the config is loaded and
  *    logging is up, and before Butler SOS opens a UDP port, connects to InfluxDB or MQTT, or starts
  *    any service. The hook gets the settings core already resolved ({@link createStartContext}).
+ *    It also runs when the config is not valid and Butler SOS was told to wait rather than exit
+ *    (`--on-invalid-config wait`): then `configValid` is false, `configErrors` lists the problems,
+ *    and core starts none of its services afterwards.
  * 4. **After startup.** {@link runAfterStart} awaits its `afterStart` hook once core's own services
  *    have started, with core's InfluxDB and MQTT outputs to write through
  *    ({@link createAfterStartContext}). A failure there is reported, and Butler SOS keeps running.
@@ -46,7 +49,9 @@
 /**
  * @typedef {object} SeamHooks
  * @property {BeforeStart} [beforeStart] - Runs once at startup, after the config is loaded and
- *     before any service starts. It must be idempotent.
+ *     before any service starts, including on a config that is not valid when Butler SOS waits
+ *     instead of exiting. It must be idempotent, and it must read `configValid` before trusting
+ *     the config.
  * @property {AfterStart} [afterStart] - Runs once, after core's own services have started.
  */
 
@@ -55,6 +60,10 @@
  *
  * A throw stops startup. An error carrying `expected: true` is reported as its message alone, as an
  * ordinary failure with exit code 1; any other error is reported as a crash.
+ *
+ * When `context.configValid` is false, the config is not usable: it may be empty, partly loaded or
+ * wrong, and core will start none of its services. The hook may report `context.configErrors`
+ * somewhere other than the console, but must not act on the config as if it were valid.
  *
  * @callback BeforeStart
  * @param {StartContext} context - The settings core has resolved.
@@ -84,6 +93,10 @@
  * @property {object} options - As in {@link StartContext}.
  * @property {string} appVersion - As in {@link StartContext}.
  * @property {boolean} isSea - As in {@link StartContext}.
+ * @property {boolean} configValid - As in {@link StartContext}. Always true here: `afterStart`
+ *     does not run on a config that is not valid.
+ * @property {ConfigError[]} configErrors - As in {@link StartContext}. Always empty
+ *     here.
  * @property {{writePoints: (points: object[]) => Promise<void>}|undefined} influxdb - Writes points
  *     given as `{measurement, tags, fields, timestamp}` to the configured InfluxDB, whichever
  *     version, with core's batching and retries. See `src/lib/extension-writers.js`.
@@ -98,15 +111,33 @@
  *
  * @typedef {object} StartContext
  * @property {ReadOnlyConfig} config - The whole loaded config: the file as verified, with defaults
- *     applied and command-line overrides folded in, including any contributed settings.
+ *     applied and command-line overrides folded in, including any contributed settings. When
+ *     `configValid` is false, it is what could be loaded of a config that failed its checks,
+ *     without defaults or overrides, or nothing at all: every `has` is then false.
  * @property {{clientCert: string, clientCertKey: string, clientCertCA: string}} certificates - The
  *     absolute paths core resolved for the client certificates, so an extension does not repeat
- *     the path rules for source, SEA and Docker runs.
+ *     the path rules for source, SEA and Docker runs. Each is undefined when `configValid` is
+ *     false.
  * @property {object} logger - Core's winston logger, so an extension's lines share its format,
  *     level and destinations.
  * @property {object} options - The parsed command line, including contributed options.
  * @property {string} appVersion - Butler SOS's version.
  * @property {boolean} isSea - Whether this is a packaged single-executable build.
+ * @property {boolean} configValid - Whether the config passed its checks. False only under
+ *     `--on-invalid-config wait`, as otherwise Butler SOS exits on a config that is not valid.
+ * @property {ConfigError[]} configErrors - What is wrong with the config, in the order of the
+ *     file, frozen. Empty when `configValid` is true.
+ */
+
+/**
+ * One problem with the config, as the startup report prints it.
+ *
+ * @typedef {object} ConfigError
+ * @property {string|null} path - The setting, as a dotted path such as
+ *     `Butler-SOS.influxdbConfig.port`, or null when the problem is with the file as a whole.
+ * @property {number|null} line - 1-based line in the config file, or null when not known.
+ * @property {number|null} column - 1-based column in the config file, or null when not known.
+ * @property {string} message - What is wrong and what is allowed.
  */
 
 /**
@@ -132,6 +163,8 @@ export const START_CONTEXT_KEYS = Object.freeze([
     'options',
     'appVersion',
     'isSea',
+    'configValid',
+    'configErrors',
 ]);
 
 /**
@@ -272,7 +305,8 @@ export const readOnlyConfig = (config) =>
  * Build the context `beforeStart` gets, from the settings singleton as it stands at that point.
  *
  * @param {object} settings - The globals singleton, part way through `init()`: config loaded,
- *     logging up, certificate paths resolved.
+ *     logging up, certificate paths resolved - or, on a config that is not valid, only the first
+ *     two, with `configValid` false and `configErrors` set.
  *
  * @returns {StartContext} The context, frozen.
  */
@@ -288,6 +322,12 @@ export const createStartContext = (settings) =>
         options: Object.freeze({ ...settings.options }),
         appVersion: settings.appVersion,
         isSea: settings.isSea === true,
+        configValid: settings.configValid !== false,
+        configErrors: Object.freeze(
+            (settings.configErrors ?? []).map(({ path, line, column, message }) =>
+                Object.freeze({ path, line, column, message })
+            )
+        ),
     });
 
 /**
