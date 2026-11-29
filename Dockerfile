@@ -55,6 +55,12 @@ WORKDIR /nodeapp
 COPY --from=build --chown=node:node /nodeapp/node_modules ./node_modules
 COPY --chown=node:node . .
 
+# The default log folder and crash dump folder, owned by the user Butler SOS runs as. /nodeapp
+# itself belongs to root, so Butler SOS could not create them, and stopped at startup unless a
+# volume was mounted at /nodeapp/log. A volume mounted at either path still replaces the folder.
+RUN mkdir -p /nodeapp/log /nodeapp/crash_dumps \
+    && chown node:node /nodeapp/log /nodeapp/crash_dumps
+
 # Use the non-root user created above
 USER node
 

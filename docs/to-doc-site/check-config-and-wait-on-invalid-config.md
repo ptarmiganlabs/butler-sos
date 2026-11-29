@@ -166,8 +166,11 @@ Logging goes to the console only, which is where Docker and systemd collect it f
 file's own log settings are not used, because they may be part of what is wrong, so no log file
 is written while Butler SOS waits. The log level is `info`, or the one given with `--loglevel`.
 
-The Docker healthcheck endpoint is not started either, so a container healthcheck that calls it
-fails. That is intended: the container is up, but Butler SOS is not doing its job.
+The Docker healthcheck endpoint is not started either. With the endpoint turned on in the config
+(`Butler-SOS.dockerHealthCheck.enable: true`), the Docker image's healthcheck therefore reports the
+container unhealthy. That is intended: the container is up, but Butler SOS is not doing its job.
+With the endpoint turned off, the image's healthcheck has nothing to ask, and reports the container
+healthy, as it does for any config that turns the endpoint off.
 
 ### A config file that is missing
 
