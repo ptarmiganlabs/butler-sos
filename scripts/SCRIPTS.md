@@ -329,3 +329,27 @@ npm run license:check
 
 - Allowed licenses are defined in the `ALLOWED_LICENSES` array in the script.
 - To add a new license, update the array in `scripts/check-licenses.js`.
+
+### generate-third-party-notices.mjs
+
+Writes `THIRD-PARTY-NOTICES.md` in the repository root: every third-party package Butler SOS
+ships, with its version, licence and the licence text the package itself includes. The release
+zips and the Docker image ship that file.
+
+**Platform:** Cross-platform (macOS, Linux, Windows)
+
+**Usage:**
+
+```bash
+npm run notices:generate
+npm run notices:check
+```
+
+**Notes:**
+
+- Run `npm ci` first. The packages are the lockfile's production tree, read from `node_modules`.
+- Run `notices:generate` after any dependency change, and commit the file it writes. The test
+  `scripts/__tests__/third-party-notices.test.js` fails while the committed file is out of date,
+  and `notices:check` does the same check without writing anything.
+- Components that are not npm packages are listed in `EXTRA_COMPONENTS` in
+  `scripts/lib/third-party-notices.mjs`.
