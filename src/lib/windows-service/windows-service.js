@@ -92,7 +92,10 @@ export function notWindowsMessage(flag) {
 function elevationProblem(system, flag) {
     const result = system.capture('whoami', ['/groups']);
     if (result.error || result.status !== 0) {
-        return `${flag} could not check whether the prompt is elevated: whoami ${result.error ? `could not be run: ${result.error.message}` : `exited with code ${result.status}`}.`;
+        const why = result.error
+            ? 'could not be run: ' + result.error.message
+            : 'exited with code ' + result.status;
+        return `${flag} could not check whether the prompt is elevated: whoami ${why}.`;
     }
     if (isElevatedFromWhoamiGroups(result.stdout)) {
         return null;
@@ -216,6 +219,75 @@ function reportUnremoved(system, failed) {
 }
 
 /**
+ * Why the install must not go ahead, before anything is checked on disk: a secret on the command
+ * line, a prompt that is not elevated, or a service of that name that exists or cannot be looked
+ * for.
+ *
+ * @param {ServiceSystem} system - The system.
+ * @param {{ flag: string, reason: string }[]} refused - Options that must not be on a service's
+ *     command line.
+ * @param {string} flag - The option, for the messages.
+ * @returns {string[]|null} The lines to print, or null when the install can go ahead.
+ */
+function installRefusal(system, refused, flag) {
+    if (refused.length > 0) {
+        return [
+            `The service's command line is written to its XML file in plain text, so ${flag} does not take these options:`,
+            ...refused.map(({ flag: option, reason }) => `  ${option}: ${reason}.`),
+            'No service was installed.',
+        ];
+    }
+
+    const elevation = elevationProblem(system, flag);
+    if (elevation) {
+        return [elevation];
+    }
+
+    const existing = installedService(system);
+    if (existing.state === 'error') {
+        return [
+            `Could not check whether a ${SERVICE_ID} service exists: ${existing.problem}. No service was installed.`,
+        ];
+    }
+    if (existing.state === 'present') {
+        return [
+            `A service named ${SERVICE_ID} exists already, and runs ${existing.program}. Remove it first, with --uninstall-service if Butler SOS installed it, then install again.`,
+        ];
+    }
+    return null;
+}
+
+/**
+ * Runs the same config check as at startup, the way the service will run: from its working
+ * folder. A folder that does not exist is left out, so that the check itself says the config file
+ * is not there, rather than the check failing to start.
+ *
+ * @param {ServiceSystem} system - The system.
+ * @param {string[]} serviceArgs - The arguments the service runs Butler SOS with.
+ * @param {string} workingDirectory - The folder the service runs in.
+ * @returns {string|null} Why the config did not pass, or null when it did.
+ */
+function configCheckProblem(system, serviceArgs, workingDirectory) {
+    const checkArgs = [
+        ...serviceArgs.filter((arg) => arg !== '--skip-config-verification'),
+        '--check-config',
+    ];
+    const check = system.show(system.executable, checkArgs, {
+        cwd: system.fs.existsSync(workingDirectory) ? workingDirectory : undefined,
+    });
+    if (check.status === 0) {
+        return null;
+    }
+    if (check.error) {
+        return `The config check could not be run: ${check.error.message}`;
+    }
+    if (check.signal || INTERRUPTED_EXIT_CODES.has(check.status)) {
+        return 'The config check was interrupted, so no service was installed.';
+    }
+    return 'The config file did not pass the check, so no service was installed. Fix it and run --install-service again.';
+}
+
+/**
  * `--install-service`: checks, writes the wrapper and its XML, and registers and starts the
  * service.
  *
@@ -239,34 +311,9 @@ export function installService({ configFile, args, refused = [] }, system) {
         return 1;
     }
 
-    if (refused.length > 0) {
-        system.err(
-            `The service's command line is written to its XML file in plain text, so ${flag} does not take these options:`
-        );
-        for (const { flag: option, reason } of refused) {
-            system.err(`  ${option}: ${reason}.`);
-        }
-        system.err('No service was installed.');
-        return 1;
-    }
-
-    const elevation = elevationProblem(system, flag);
-    if (elevation) {
-        system.err(elevation);
-        return 1;
-    }
-
-    const existing = installedService(system);
-    if (existing.state === 'error') {
-        system.err(
-            `Could not check whether a ${SERVICE_ID} service exists: ${existing.problem}. No service was installed.`
-        );
-        return 1;
-    }
-    if (existing.state === 'present') {
-        system.err(
-            `A service named ${SERVICE_ID} exists already, and runs ${existing.program}. Remove it first, with --uninstall-service if Butler SOS installed it, then install again.`
-        );
+    const refusal = installRefusal(system, refused, flag);
+    if (refusal) {
+        refusal.forEach((line) => system.err(line));
         return 1;
     }
 
@@ -287,26 +334,10 @@ export function installService({ configFile, args, refused = [] }, system) {
         return 1;
     }
 
-    // The same check as at startup, run the way the service will run: from its working folder.
-    // A config folder that does not exist is left out, so that the check itself says the config
-    // file is not there, rather than the check failing to start.
     system.out(`Checking ${configFile} the way Butler SOS does when it starts...`);
-    const checkArgs = [
-        ...serviceArgs.filter((arg) => arg !== '--skip-config-verification'),
-        '--check-config',
-    ];
-    const check = system.show(system.executable, checkArgs, {
-        cwd: system.fs.existsSync(workingDirectory) ? workingDirectory : undefined,
-    });
-    if (check.status !== 0) {
-        let problem =
-            'The config file did not pass the check, so no service was installed. Fix it and run --install-service again.';
-        if (check.error) {
-            problem = `The config check could not be run: ${check.error.message}`;
-        } else if (check.signal || INTERRUPTED_EXIT_CODES.has(check.status)) {
-            problem = 'The config check was interrupted, so no service was installed.';
-        }
-        system.err(problem);
+    const checkProblem = configCheckProblem(system, serviceArgs, workingDirectory);
+    if (checkProblem) {
+        system.err(checkProblem);
         return 1;
     }
 
@@ -409,6 +440,63 @@ function errorSuffix(result) {
 }
 
 /**
+ * With no service installed: removes what a failed install left beside the config file, if one is
+ * given, and says what it did.
+ *
+ * @param {ServiceSystem} system - The system.
+ * @param {string} [configFile] - The config file's full path, if one was given.
+ * @param {string} flag - The option, for the message.
+ * @returns {number} The exit code: 1 when a file could not be removed.
+ */
+function removeLeftovers(system, configFile, flag) {
+    if (!configFile) {
+        system.out(
+            `No ${SERVICE_ID} service is installed. To remove files a failed install left, run ${flag} again with -c and the config file it was installed with.`
+        );
+        return 0;
+    }
+    const leftover = serviceFiles(path.win32.join(path.win32.dirname(configFile), 'service'));
+    const { removed, failed } = removeFiles(system, [leftover.wrapper, leftover.xml]);
+    const found = removed.length > 0 || failed.length > 0;
+    system.out(
+        found
+            ? `No ${SERVICE_ID} service is installed. Removed what an earlier install left: ${removed.join(', ') || 'nothing'}.`
+            : `No ${SERVICE_ID} service is installed, and nothing was left in ${leftover.serviceDir}.`
+    );
+    reportUnremoved(system, failed);
+    return failed.length > 0 ? 1 : 0;
+}
+
+/**
+ * Writes the wrapper and the XML again where either was deleted, as WinSW needs both to stop and
+ * remove the service.
+ *
+ * @param {ServiceSystem} system - The system.
+ * @param {{ wrapper: string, xml: string, serviceDir: string }} files - The service's files.
+ * @returns {string|null} Why they could not be written, or null when both are there.
+ */
+function restoreRemovalFiles(system, files) {
+    try {
+        if (!system.fs.existsSync(files.wrapper)) {
+            const winsw = checkedWinsw(system);
+            if (winsw.problem) {
+                return `The service's wrapper, ${files.wrapper}, is gone. ${winsw.problem}`;
+            }
+            system.fs.mkdirSync(files.serviceDir, { recursive: true });
+            system.fs.writeFileSync(files.wrapper, winsw.bytes);
+            system.out(`Wrote the service's wrapper again, as it was gone: ${files.wrapper}`);
+        }
+        if (!system.fs.existsSync(files.xml)) {
+            system.fs.writeFileSync(files.xml, buildRemovalXml(system.executable));
+            system.out(`Wrote the service's XML file again, as it was gone: ${files.xml}`);
+        }
+    } catch (err) {
+        return `The service's wrapper or XML file, needed to remove it, could not be written to ${files.serviceDir}: ${err.message}. Nothing was changed.`;
+    }
+    return null;
+}
+
+/**
  * `--uninstall-service`: stops and removes the service, and removes its wrapper and XML. The logs
  * are kept.
  *
@@ -443,21 +531,7 @@ export function uninstallService({ configFile }, system) {
         return 1;
     }
     if (installed.state === 'absent') {
-        if (!configFile) {
-            system.out(
-                `No ${SERVICE_ID} service is installed. To remove files a failed install left, run ${flag} again with -c and the config file it was installed with.`
-            );
-            return 0;
-        }
-        const leftover = serviceFiles(path.win32.join(path.win32.dirname(configFile), 'service'));
-        const { removed, failed } = removeFiles(system, [leftover.wrapper, leftover.xml]);
-        system.out(
-            removed.length > 0 || failed.length > 0
-                ? `No ${SERVICE_ID} service is installed. Removed what an earlier install left: ${removed.join(', ') || 'nothing'}.`
-                : `No ${SERVICE_ID} service is installed, and nothing was left in ${leftover.serviceDir}.`
-        );
-        reportUnremoved(system, failed);
-        return failed.length > 0 ? 1 : 0;
+        return removeLeftovers(system, configFile, flag);
     }
     const imagePath = installed.program;
 
@@ -472,25 +546,9 @@ export function uninstallService({ configFile }, system) {
 
     const files = serviceFiles(path.win32.dirname(imagePath));
 
-    try {
-        if (!system.fs.existsSync(files.wrapper)) {
-            const winsw = checkedWinsw(system);
-            if (winsw.problem) {
-                system.err(`The service's wrapper, ${files.wrapper}, is gone. ${winsw.problem}`);
-                return 1;
-            }
-            system.fs.mkdirSync(files.serviceDir, { recursive: true });
-            system.fs.writeFileSync(files.wrapper, winsw.bytes);
-            system.out(`Wrote the service's wrapper again, as it was gone: ${files.wrapper}`);
-        }
-        if (!system.fs.existsSync(files.xml)) {
-            system.fs.writeFileSync(files.xml, buildRemovalXml(system.executable));
-            system.out(`Wrote the service's XML file again, as it was gone: ${files.xml}`);
-        }
-    } catch (err) {
-        system.err(
-            `The service's wrapper or XML file, needed to remove it, could not be written to ${files.serviceDir}: ${err.message}. Nothing was changed.`
-        );
+    const missing = restoreRemovalFiles(system, files);
+    if (missing) {
+        system.err(missing);
         return 1;
     }
 

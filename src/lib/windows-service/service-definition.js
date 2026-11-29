@@ -121,15 +121,9 @@ export function serviceArgumentsFrom(
         }
 
         const flag = option.long ?? option.short;
-        if (flag.startsWith('--new-relic-')) {
-            refused.push({
-                flag,
-                reason: 'put the New Relic accounts in the config file instead, under Butler-SOS.thirdPartyToolsCredentials.newRelic',
-            });
-            continue;
-        }
-        if (SECRET_KEY_NAME_REGEX.test(flag)) {
-            refused.push({ flag, reason: 'put the secret in the config file instead' });
+        const reason = refusalReason(flag);
+        if (reason) {
+            refused.push({ flag, reason });
             continue;
         }
 
@@ -142,19 +136,44 @@ export function serviceArgumentsFrom(
             if (option.negate ? value === false : value !== false) {
                 args.push(flag);
             }
-            continue;
+        } else if (!withValue.has(key)) {
+            // Two options that set one value: the value is written once.
+            withValue.add(key);
+            args.push(flag, ...optionValues(option, value, resolvePath));
         }
-
-        // Two options that set one value: the value is written once.
-        if (withValue.has(key)) continue;
-        withValue.add(key);
-
-        const isPath = takesPath(option.flags);
-        const values = Array.isArray(value) ? value : [value];
-        args.push(flag, ...values.map((v) => (isPath ? resolvePath(String(v)) : String(v))));
     }
 
     return { args, refused };
+}
+
+/**
+ * Why an option must not be on a service's command line, if it must not.
+ *
+ * @param {string} flag - The option, such as `--new-relic-api-key`.
+ * @returns {string|null} The reason, or null when the option may be there.
+ */
+function refusalReason(flag) {
+    if (flag.startsWith('--new-relic-')) {
+        return 'put the New Relic accounts in the config file instead, under Butler-SOS.thirdPartyToolsCredentials.newRelic';
+    }
+    if (SECRET_KEY_NAME_REGEX.test(flag)) {
+        return 'put the secret in the config file instead';
+    }
+    return null;
+}
+
+/**
+ * The value or values of an option, as arguments. A file or folder becomes a full path.
+ *
+ * @param {import('commander').Option} option - The option.
+ * @param {string|number|string[]} value - Its value, or values for a variadic option.
+ * @param {(value: string) => string} resolvePath - Makes a path a full path.
+ * @returns {string[]} The arguments.
+ */
+function optionValues(option, value, resolvePath) {
+    const isPath = takesPath(option.flags);
+    const values = Array.isArray(value) ? value : [value];
+    return values.map((v) => (isPath ? resolvePath(String(v)) : String(v)));
 }
 
 /**
