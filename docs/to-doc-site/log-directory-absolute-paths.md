@@ -145,12 +145,14 @@ container. Otherwise the log files stay inside the container and are lost when i
    SOS stops during startup with an error like this:
 
    ```
-   FATAL: Uncaught exception – writing crash dump… Cannot write log files to "/var/log/butler-sos", set by Butler-SOS.logDirectory: EACCES: permission denied, mkdir '/var/log/butler-sos/'. Absolute paths are used as given; for a folder inside the Butler SOS folder, use a relative path such as "log".
+   FATAL: Uncaught exception – writing crash dump… Cannot write log files to "/var/log/butler-sos", set by Butler-SOS.logDirectory: EACCES: permission denied, mkdir '/var/log/butler-sos/'. Absolute paths are used as given; for a folder inside the Butler SOS folder, use a relative path such as "log". The user Butler SOS runs as needs permission to create and write that folder. In the Docker image that user is "node", uid 1000, so a folder mounted there from a Linux host must be writable by uid 1000.
    ```
 
    - The first folder in the message is the log folder Butler SOS worked out from your setting.
    - The folder after `mkdir` is the first one Butler SOS could not create. It may be a parent of
      the folder you configured.
+   - The hint about absolute paths appears only when the setting is an absolute path, and the
+     hint about permissions only when the cause is `EACCES` or `EPERM`.
    - The error code depends on the cause. `EACCES` (permission denied) is the most common; a
      read-only disk gives `EROFS` instead.
    - Butler SOS then exits with code 1 and writes a crash dump to its crash dump folder. Under an
