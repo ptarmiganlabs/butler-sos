@@ -113,6 +113,16 @@ export function healthCheckSettings(text) {
 }
 
 /**
+ * The plan when the config does not say: ask the default port.
+ *
+ * @param {string} why - Why the config does not say
+ * @returns {{check: boolean, port: number, why: string}} The plan
+ */
+function fallback(why) {
+    return { check: true, port: DEFAULT_PORT, why };
+}
+
+/**
  * What the healthcheck should do, worked out from the Butler SOS process in this container.
  *
  * @param {string} [procRoot] - Where the process file system is mounted
@@ -121,16 +131,6 @@ export function healthCheckSettings(text) {
  *   port, and why
  */
 export function healthCheckPlan(procRoot = '/proc') {
-    /**
-     * The plan when the config does not say: ask the default port.
-     *
-     * @param {string} why - Why the config does not say
-     * @returns {{check: boolean, port: number, why: string}} The plan
-     */
-    function fallback(why) {
-        return { check: true, port: DEFAULT_PORT, why };
-    }
-
     const proc = findButlerSosProcess(procRoot);
     if (!proc) return fallback('Butler SOS process not found');
 
