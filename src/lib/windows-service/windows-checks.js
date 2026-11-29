@@ -56,12 +56,16 @@ export function expandWindowsVariables(text, env) {
  * @returns {string|null} The program's path, or null when the output has no ImagePath.
  */
 export function imagePathFromRegQuery(output, env = {}) {
-    const match = /^\s*ImagePath\s+REG_(?:EXPAND_)?SZ\s+(.+?)\s*$/im.exec(output ?? '');
-    if (!match) {
+    const valueStart = /^ImagePath\s+REG_(?:EXPAND_)?SZ\s+/i;
+    const line = (output ?? '')
+        .split(/\r?\n/)
+        .map((text) => text.trim())
+        .find((text) => valueStart.test(text));
+    if (line === undefined) {
         return null;
     }
 
-    const value = match[1];
+    const value = line.replace(valueStart, '');
     let program;
     if (value.startsWith('"')) {
         const end = value.indexOf('"', 1);

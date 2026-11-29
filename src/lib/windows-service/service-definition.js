@@ -29,7 +29,18 @@ const SERVICE_OPTION_KEYS = new Set(['installService', 'uninstallService']);
  * flags: `-c, --configfile <file>`. Such a value becomes a full path, as the service's working
  * folder is not the prompt's. An option a variant build adds is recognised the same way.
  */
-const PATH_VALUE_PLACEHOLDER = /<[^>]*(file|path|dir|folder)[^>]*>/i;
+const PATH_VALUE_WORD = /file|path|dir|folder/i;
+
+/**
+ * Whether an option's value is a file or folder, by the name of its value in the option's flags.
+ *
+ * @param {string} flags - The option's flags, such as `-c, --configfile <file>`.
+ * @returns {boolean} True when the value's name says it is a file or folder.
+ */
+function takesPath(flags) {
+    const placeholder = /<([^>]*)>/.exec(flags);
+    return placeholder !== null && PATH_VALUE_WORD.test(placeholder[1]);
+}
 
 /**
  * Quotes one argument for a Windows command line, so that a program reading it the usual way
@@ -128,7 +139,7 @@ export function serviceArgumentsFrom(
             continue;
         }
 
-        const isPath = PATH_VALUE_PLACEHOLDER.test(option.flags);
+        const isPath = takesPath(option.flags);
         const values = Array.isArray(value) ? value : [value];
         args.push(flag, ...values.map((v) => (isPath ? resolvePath(String(v)) : String(v))));
     }

@@ -95,7 +95,8 @@ function closeLogger(logger, timeoutMs) {
         const finished = logger.transports
             .filter((transport) => typeof transport.close === 'function')
             .map((transport) => new Promise((done) => transport.once('finish', done)));
-        Promise.all(finished).then(() => {
+        // Nothing here rejects: each promise only waits for an event.
+        void Promise.all(finished).then(() => {
             clearTimeout(timer);
             resolve();
         });
