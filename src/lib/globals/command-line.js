@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { styleText } from 'node:util';
 import { Command, Option } from 'commander';
 import { extensions } from '#extensions';
@@ -8,6 +9,8 @@ import {
     describeVersion,
     versionStampLine,
 } from '../util/version-report.js';
+import { serviceArgumentsFrom } from '../windows-service/service-definition.js';
+import { runServiceCommand } from '../windows-service/windows-service.js';
 
 /**
  * Initializes command line parameters and parses them.
@@ -16,9 +19,15 @@ import {
  * parsed, listed by `--help` and validated like core's own. `settings.versionReport` is what
  * `--version` prints: the bare version for a stock build.
  *
+ * `--install-service` and `--uninstall-service` are carried out here, like `--help`, and the
+ * process exits when they are done: they start nothing of Butler SOS itself.
+ *
  * @param {object} settings - The settings object to populate
+ * @param {object} [options] - Options, for tests.
+ * @param {typeof runServiceCommand} [options.runService] - Runs a service command, and returns
+ *     its exit code.
  */
-export function initCommandLine(settings) {
+export function initCommandLine(settings, { runService = runServiceCommand } = {}) {
     settings.versionReport = describeVersion({
         name: 'butler-sos',
         version: settings.appVersion,
@@ -87,6 +96,22 @@ Configuration File:
             )
                 .choices(['exit', 'wait'])
                 .default('exit')
+        )
+        .addOption(
+            new Option(
+                '--install-service',
+                'Windows only: install Butler SOS as a Windows service that runs with the other options given here, and start it. Needs an elevated prompt'
+            )
+                .default(false)
+                .conflicts(['checkConfig', 'uninstallService'])
+        )
+        .addOption(
+            new Option(
+                '--uninstall-service',
+                'Windows only: stop and remove the Butler SOS Windows service, keeping its logs. Needs an elevated prompt'
+            )
+                .default(false)
+                .conflicts(['checkConfig'])
         );
 
     applyOptions(program, extensions);
@@ -96,12 +121,30 @@ Configuration File:
     settings.options = program.opts();
 
     // Check if config file is provided - if not, show help, say what is missing and exit with
-    // a failure code, so that restart policies and scripts can tell Butler SOS did not start
-    if (!settings.options.configfile || settings.options.configfile.length === 0) {
+    // a failure code, so that restart policies and scripts can tell Butler SOS did not start.
+    // Removing the service needs none: it finds the service from its registry entry.
+    if (
+        !settings.options.uninstallService &&
+        (!settings.options.configfile || settings.options.configfile.length === 0)
+    ) {
         program.outputHelp({ error: true });
         program.error(formatErrorBlock(missingConfigFileMessage(process.env), process.stderr), {
             code: 'butler-sos.missingConfigFile',
         });
+    }
+
+    if (settings.options.installService || settings.options.uninstallService) {
+        const { args, refused } = serviceArgumentsFrom(program);
+        const configFile = settings.options.configfile
+            ? path.resolve(settings.options.configfile)
+            : undefined;
+        process.exit(
+            runService(settings.options.installService ? 'install' : 'uninstall', {
+                configFile,
+                args,
+                refused,
+            })
+        );
     }
 }
 
