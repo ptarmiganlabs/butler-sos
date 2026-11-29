@@ -913,12 +913,12 @@ export function v1PartialWrite(err) {
     }
 
     const count = /dropped=(\d+)/i.exec(text) ?? /dropped (\d+) points?/i.exec(text);
+    // InfluxDB 1.12 goes on after the count: "dropped=3 for database: x for retention policy:
+    // y". The count and what comes after it are not part of the reason.
+    const countAt = text.search(/dropped=\d/i);
     const reason =
-        text
+        (countAt === -1 ? text : text.slice(0, countAt))
             .replace(/^\s*partial write:?\s*/i, '')
-            // InfluxDB 1.12 goes on after the count: "dropped=3 for database: x for retention
-            // policy: y". What comes after is not part of the reason.
-            .replace(/\s*dropped=\d+.*$/is, '')
             .trim()
             .slice(0, 300) || 'partial write';
 
