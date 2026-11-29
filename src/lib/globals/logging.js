@@ -32,6 +32,37 @@ function asText(value) {
 }
 
 /**
+ * What to say after a log folder Butler SOS cannot use, for the cause it failed with.
+ *
+ * - An absolute path: absolute paths used to be nested under the app folder, so a value such as
+ *   /log that once meant a subfolder now points at the disk root.
+ * - No permission: the folder exists, or its parent does, but the user Butler SOS runs as cannot
+ *   write there. In the Docker image that is the image's own user, which a folder mounted from a
+ *   Linux host must allow.
+ *
+ * @param {string} configured - Butler-SOS.logDirectory as the config gives it
+ * @param {Error} err - The error the log file transport failed with
+ *
+ * @returns {string} The hints, each starting with a space, or an empty string
+ */
+function logDirectoryHints(configured, err) {
+    let hints = '';
+    if (upath.isAbsolute(String(configured ?? ''))) {
+        hints +=
+            ' Absolute paths are used as given; for a folder inside the Butler SOS folder, use a ' +
+            'relative path such as "log".';
+    }
+    const code = err?.code ?? /^(EACCES|EPERM)\b/.exec(err?.message ?? '')?.[1];
+    if (code === 'EACCES' || code === 'EPERM') {
+        hints +=
+            ' The user Butler SOS runs as needs permission to create and write that folder. In ' +
+            'the Docker image that user is "node", uid 1000, so a folder mounted there from a ' +
+            'Linux host must be writable by uid 1000.';
+    }
+    return hints;
+}
+
+/**
  * Initializes the logger and its transports.
  *
  * @param {object} settings - The settings object to populate
@@ -104,12 +135,10 @@ export function initLogging(settings) {
                 })
             );
         } catch (err) {
-            // Absolute paths used to be nested under the app folder, so a value such as /log that
-            // once meant a subfolder now points at the disk root. Say so where the failure shows.
             throw new Error(
                 `Cannot write log files to "${dirname}", set by Butler-SOS.logDirectory: ` +
-                    `${err.message.replace(/\.?$/, '.')} Absolute paths are used as given; for a ` +
-                    'folder inside the Butler SOS folder, use a relative path such as "log".',
+                    `${err.message.replace(/\.?$/, '.')}` +
+                    logDirectoryHints(settings.config.get('Butler-SOS.logDirectory'), err),
                 { cause: err }
             );
         }

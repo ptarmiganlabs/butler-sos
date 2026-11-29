@@ -208,32 +208,72 @@ describe('initLogging log file directory', () => {
     });
 
     // A value such as /log that once meant a subfolder now points at the disk root, and an
-    // unexplained EACCES from mkdir would leave an admin guessing why startup fails. The second
-    // cause, from the rotating file transport, already ends in a full stop.
+    // unexplained EACCES from mkdir would leave an admin guessing why startup fails. Each hint is
+    // given only for its own cause: the absolute-path hint for an absolute path, and the
+    // permission hint for EACCES or EPERM (#1600, where the relative "log" got the absolute-path
+    // hint in a Docker image whose folder was not writable). The second cause, from the rotating
+    // file transport, already ends in a full stop.
+    const ABSOLUTE =
+        ' Absolute paths are used as given; for a folder inside the Butler SOS folder, use a ' +
+        'relative path such as "log".';
+    const PERMISSION =
+        ' The user Butler SOS runs as needs permission to create and write that folder. In the ' +
+        'Docker image that user is "node", uid 1000, so a folder mounted there from a Linux host ' +
+        'must be writable by uid 1000.';
     test.each([
-        ["EACCES: permission denied, mkdir '/log/'", "EACCES: permission denied, mkdir '/log/'."],
         [
+            '/log',
+            '/log',
+            "EACCES: permission denied, mkdir '/log/'",
+            undefined,
+            `EACCES: permission denied, mkdir '/log/'.${ABSOLUTE}${PERMISSION}`,
+        ],
+        [
+            '/log',
+            '/log',
             'Your path or filename contain an invalid character.',
+            undefined,
+            `Your path or filename contain an invalid character.${ABSOLUTE}`,
+        ],
+        [
+            'log',
+            '/opt/butler-sos/log',
+            "permission denied, mkdir '/opt/butler-sos/log/'",
+            'EACCES',
+            `permission denied, mkdir '/opt/butler-sos/log/'.${PERMISSION}`,
+        ],
+        [
+            'log',
+            '/opt/butler-sos/log',
+            "EPERM: operation not permitted, mkdir '/opt/butler-sos/log/'",
+            undefined,
+            `EPERM: operation not permitted, mkdir '/opt/butler-sos/log/'.${PERMISSION}`,
+        ],
+        [
+            'log',
+            '/opt/butler-sos/log',
+            'Your path or filename contain an invalid character.',
+            undefined,
             'Your path or filename contain an invalid character.',
         ],
-    ])('names the setting when the log directory cannot be used: %s', (causeMessage, shown) => {
-        platformPath = path.posix;
-        const cause = new Error(causeMessage);
-        mockDailyRotateFile.mockImplementationOnce(() => {
-            throw cause;
-        });
-        const settings = makeSettings({ execPath: '/opt/butler-sos', logDirectory: '/log' });
+    ])(
+        'names the setting when the log directory %s cannot be used: %s, %s',
+        (logDirectory, dirname, causeMessage, code, shown) => {
+            platformPath = path.posix;
+            const cause = Object.assign(new Error(causeMessage), code ? { code } : {});
+            mockDailyRotateFile.mockImplementationOnce(() => {
+                throw cause;
+            });
+            const settings = makeSettings({ execPath: '/opt/butler-sos', logDirectory });
 
-        expect(() => initLogging(settings)).toThrow(
-            expect.objectContaining({
-                message:
-                    `Cannot write log files to "/log", set by Butler-SOS.logDirectory: ${shown} ` +
-                    'Absolute paths are used as given; for a folder inside the Butler SOS ' +
-                    'folder, use a relative path such as "log".',
-                cause,
-            })
-        );
-    });
+            expect(() => initLogging(settings)).toThrow(
+                expect.objectContaining({
+                    message: `Cannot write log files to "${dirname}", set by Butler-SOS.logDirectory: ${shown}`,
+                    cause,
+                })
+            );
+        }
+    );
 });
 
 describe('initFallbackLogging', () => {
