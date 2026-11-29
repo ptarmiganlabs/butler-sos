@@ -25,6 +25,25 @@ collects real-time operational metrics from Sense and sends them to InfluxDB, Pr
 or MQTT, ready for dashboards and alerts. Adapt it to your needs, and please consider sharing
 enhancements with the wider community.
 
+## Installing
+
+Download Butler SOS for Windows, Linux or macOS from the
+[releases page](https://github.com/ptarmiganlabs/butler-sos/releases), or run it in Docker. The
+[documentation](https://butler-sos.ptarmiganlabs.com) explains how to set it up.
+
+On Windows, Butler SOS can install itself as a Windows service. From an elevated prompt
+(_Run as administrator_):
+
+```powershell
+.\butler-sos.exe --install-service -c C:\ButlerSOS\config\production.yaml --on-invalid-config wait
+```
+
+It checks the config file first, then sets the service up to start with Windows and to restart
+when it fails. `.\butler-sos.exe --uninstall-service` removes it again, and keeps its logs. The
+documentation page _Running Butler SOS as a Windows Service_ covers what the service runs, where
+its logs go, running it as another account, and upgrading. On Linux, run Butler SOS as a systemd
+service; on macOS, as a launchd service.
+
 ## ❤️ Support the project
 
 Butler SOS is free and open source, under the MIT licence. If you use it, please consider sponsoring its development: sponsorships pay for maintenance, bug fixes and new features, and keep the project going.
