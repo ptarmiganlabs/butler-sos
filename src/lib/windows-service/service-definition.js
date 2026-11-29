@@ -112,6 +112,7 @@ export function serviceArgumentsFrom(
 ) {
     const args = [];
     const refused = [];
+    const withValue = new Set();
 
     for (const option of program.options) {
         const key = option.attributeName();
@@ -135,10 +136,18 @@ export function serviceArgumentsFrom(
         const value = program.getOptionValue(key);
         const takesValue = option.required || option.optional;
         if (!takesValue || value === true) {
-            // A flag, or an optional value left out: --skip-config-verification, --no-color
-            args.push(flag);
+            // A flag, or an optional value left out: --skip-config-verification, --no-color. Of a
+            // pair such as --color and --no-color, which share one value, only the one that gives
+            // the final value is kept.
+            if (option.negate ? value === false : value !== false) {
+                args.push(flag);
+            }
             continue;
         }
+
+        // Two options that set one value: the value is written once.
+        if (withValue.has(key)) continue;
+        withValue.add(key);
 
         const isPath = takesPath(option.flags);
         const values = Array.isArray(value) ? value : [value];

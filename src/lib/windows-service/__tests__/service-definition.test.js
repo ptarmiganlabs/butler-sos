@@ -130,7 +130,9 @@ function parsed(argv) {
         // As a variant build might add them
         .option('--extra-certs-dir <folder>', 'a folder')
         .option('--qlik-api-token <token>', 'a secret')
-        .option('--tags <tag...>', 'several values');
+        .option('--tags <tag...>', 'several values')
+        .option('--tls', 'a flag with a negated twin')
+        .option('--no-tls', 'its twin');
     program.parse(argv, { from: 'user' });
     return program;
 }
@@ -197,6 +199,22 @@ describe('serviceArgumentsFrom', () => {
             'b c',
         ]);
     });
+
+    test.each([
+        [['--tls'], ['--tls']],
+        [['--no-tls'], ['--no-tls']],
+        [['--tls', '--no-tls'], ['--no-tls']],
+        [['--no-tls', '--tls'], ['--tls']],
+    ])(
+        'writes one flag of a --x/--no-x pair, the one that gives the final value: %j',
+        (given, kept) => {
+            const { args } = serviceArgumentsFrom(parsed(['-c', 'p.yaml', ...given]), {
+                resolvePath: resolveOnWindows,
+            });
+
+            expect(args.filter((arg) => arg.endsWith('tls'))).toEqual(kept);
+        }
+    );
 
     test('makes any option whose value is a file or folder a full path', () => {
         const { args } = serviceArgumentsFrom(
