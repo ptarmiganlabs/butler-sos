@@ -872,9 +872,85 @@ async function writeInProgressiveBatches(
 }
 
 /**
+ * Reads an InfluxDB 1.x partial-write answer: an HTTP 400 for a request whose points InfluxDB
+ * stored, except for some it dropped. It drops points outside the retention policy, and points
+ * whose field type conflicts with what the measurement already holds.
+ *
+ * The v1 client reports any 3xx or 4xx as a RequestError, with the response on `res` and the
+ * body in the message: `A 400 Bad Request error occurred: {"error":"partial write: points
+ * beyond retention policy dropped=101"}`.
+ *
+ * @param {Error} err - The error a v1 write failed with
+ *
+ * @returns {{dropped: (number|null), reason: string}|null} How many points InfluxDB dropped
+ *   (null when it did not say) and why, in its own words; null when the error is not a
+ *   partial write
+ */
+export function v1PartialWrite(err) {
+    const status = err?.res?.statusCode ?? err?.statusCode;
+    const message = typeof err?.message === 'string' ? err.message : '';
+    if (status !== 400 && !message.startsWith('A 400 ')) {
+        return null;
+    }
+
+    // The body is JSON with the reason in "error"; read it from there when it parses
+    let text = message.replace(/^A 400 [^:]*: /, '');
+    try {
+        const body = JSON.parse(text);
+        if (typeof body?.error === 'string') {
+            text = body.error;
+        }
+    } catch {
+        // Not JSON: keep the text as it is
+    }
+
+    const partial = /partial write/i.test(text);
+    const outsideRetention = /dropped \d+ points? outside (?:the )?retention policy/i.test(text);
+    if (!partial && !outsideRetention) {
+        return null;
+    }
+
+    const count = /dropped=(\d+)/i.exec(text) ?? /dropped (\d+) points?/i.exec(text);
+    const reason =
+        text
+            .replace(/^\s*partial write:?\s*/i, '')
+            .replace(/\s*dropped=\d+\s*$/i, '')
+            .trim()
+            .slice(0, 300) || 'partial write';
+
+    return { dropped: count ? Number(count[1]) : null, reason };
+}
+
+/**
+ * The one log line for the partial writes of a v1 batch.
+ *
+ * @param {Array<{dropped: (number|null), reason: string}>} partialWrites - What InfluxDB said
+ *   for each chunk it stored only in part
+ * @param {number} total - Number of points in the batch
+ *
+ * @returns {string} The line, without its prefix
+ */
+function partialWriteSummary(partialWrites, total) {
+    const known = partialWrites.reduce((sum, partial) => sum + (partial.dropped ?? 0), 0);
+    const allKnown = partialWrites.every((partial) => partial.dropped !== null);
+    let dropped = 'some';
+    if (known > 0) {
+        dropped = allKnown ? `${known}` : `at least ${known}`;
+    }
+    const reasons = [...new Set(partialWrites.map((partial) => partial.reason))].join('; ');
+
+    return `InfluxDB stored the write but dropped ${dropped} of ${total} point(s): ${reasons}`;
+}
+
+/**
  * Writes data to InfluxDB v1 in batches with progressive retry strategy.
  * If a batch fails, the points that failed are written again in smaller batches.
  * See writeInProgressiveBatches.
+ *
+ * A partial write (see v1PartialWrite) counts as written: InfluxDB has stored every point it is
+ * going to, and writing the chunk again, in any batch size, gets the same answer for the same
+ * points. It is logged once per call, at warn, and the call resolves, so a caller that resends
+ * on failure does not resend those points for ever.
  *
  * @param {Array} datapoints - Array of datapoint objects to write
  * @param {string} context - Description of what's being written
@@ -898,12 +974,42 @@ export async function writeBatchToInfluxV1(
         return;
     }
 
-    await writeInProgressiveBatches(datapoints, (chunk) => globals.influx.writePoints(chunk), {
-        version: 'v1',
-        context,
-        maxBatchSize,
-        maxRetries: options.maxRetries,
-    });
+    const partialWrites = [];
+
+    /**
+     * Writes one chunk, and counts a partial write as written.
+     *
+     * @param {Array} chunk - The points
+     *
+     * @returns {Promise<void>}
+     */
+    async function writeChunk(chunk) {
+        try {
+            await globals.influx.writePoints(chunk);
+        } catch (err) {
+            const partial = v1PartialWrite(err);
+            if (!partial) {
+                throw err;
+            }
+            partialWrites.push(partial);
+        }
+    }
+
+    try {
+        await writeInProgressiveBatches(datapoints, writeChunk, {
+            version: 'v1',
+            context,
+            maxBatchSize,
+            maxRetries: options.maxRetries,
+        });
+    } finally {
+        // Also when other chunks failed outright: what InfluxDB dropped is said either way
+        if (partialWrites.length > 0) {
+            globals.logger.warn(
+                `INFLUXDB V1 BATCH: ${context} - ${partialWriteSummary(partialWrites, datapoints.length)}`
+            );
+        }
+    }
 }
 
 /**
