@@ -1,4 +1,4 @@
-import { intervalSetting } from './timer-settings.js';
+import { queueMetricsSetting } from './queue-metrics.js';
 /**
  * Schema definition for Butler SOS log events configuration.
  *
@@ -49,38 +49,7 @@ export const logEventsSchema = {
                         type: ['array', 'null'],
                         items: { type: 'string' },
                     },
-                    queueMetrics: {
-                        type: 'object',
-                        properties: {
-                            influxdb: {
-                                type: 'object',
-                                properties: {
-                                    enable: { type: 'boolean', default: false },
-                                    writeFrequency: intervalSetting({ default: 20000 }),
-                                    measurementName: {
-                                        type: 'string',
-                                        default: 'log_events_queue',
-                                    },
-                                    tags: {
-                                        type: ['array', 'null'],
-                                        items: {
-                                            type: 'object',
-                                            properties: {
-                                                name: { type: 'string' },
-                                                value: { type: 'string' },
-                                            },
-                                            required: ['name', 'value'],
-                                            additionalProperties: false,
-                                        },
-                                    },
-                                },
-                                required: ['enable', 'writeFrequency', 'measurementName', 'tags'],
-                                additionalProperties: false,
-                            },
-                        },
-                        required: ['influxdb'],
-                        additionalProperties: false,
-                    },
+                    queueMetrics: queueMetricsSetting('log_events_queue'),
                 },
                 required: [
                     'serverHost',

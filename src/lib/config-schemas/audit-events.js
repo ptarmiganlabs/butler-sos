@@ -1,4 +1,5 @@
-import { intervalSetting, MAX_TIMER_DELAY_MS } from './timer-settings.js';
+import { MAX_TIMER_DELAY_MS } from './timer-settings.js';
+import { queueMetricsSetting } from './queue-metrics.js';
 /**
  * Schema definition for Butler SOS audit events API.
  *
@@ -629,38 +630,7 @@ export const auditEventsSchema = {
                         required: ['enable', 'maxMessagesPerMinute'],
                         additionalProperties: false,
                     },
-                    queueMetrics: {
-                        type: 'object',
-                        properties: {
-                            influxdb: {
-                                type: 'object',
-                                properties: {
-                                    enable: { type: 'boolean', default: false },
-                                    writeFrequency: intervalSetting({ default: 20000 }),
-                                    measurementName: {
-                                        type: 'string',
-                                        default: 'audit_events_queue',
-                                    },
-                                    tags: {
-                                        type: ['array', 'null'],
-                                        items: {
-                                            type: 'object',
-                                            properties: {
-                                                name: { type: 'string' },
-                                                value: { type: 'string' },
-                                            },
-                                            required: ['name', 'value'],
-                                            additionalProperties: false,
-                                        },
-                                    },
-                                },
-                                required: ['enable', 'writeFrequency', 'measurementName', 'tags'],
-                                additionalProperties: false,
-                            },
-                        },
-                        required: ['influxdb'],
-                        additionalProperties: false,
-                    },
+                    queueMetrics: queueMetricsSetting('audit_events_queue'),
                 },
                 required: ['messageQueue', 'rateLimit', 'queueMetrics'],
                 additionalProperties: false,
