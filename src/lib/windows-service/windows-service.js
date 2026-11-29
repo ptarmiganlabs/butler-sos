@@ -26,7 +26,11 @@ import {
     quoteWindowsArgument,
     valuesWinswWouldChange,
 } from './service-definition.js';
-import { imagePathFromRegQuery, isElevatedFromWhoamiGroups } from './windows-checks.js';
+import {
+    imagePathCommand,
+    installedServiceFrom,
+    isElevatedFromWhoamiGroups,
+} from './windows-checks.js';
 import {
     WINSW_ASSET_KEY,
     WINSW_BUILD_PATH,
@@ -35,8 +39,8 @@ import {
     isPinnedWinsw,
 } from './winsw.js';
 
-/** The service's registry key, which has the wrapper's path as its ImagePath. */
-export const SERVICE_REGISTRY_KEY = `HKLM\\SYSTEM\\CurrentControlSet\\Services\\${SERVICE_ID}`;
+/** The exit codes of a Butler SOS that was interrupted before it had started. */
+const INTERRUPTED_EXIT_CODES = new Set([130, 143]);
 
 /**
  * @typedef {object} CommandResult
@@ -52,6 +56,9 @@ export const SERVICE_REGISTRY_KEY = `HKLM\\SYSTEM\\CurrentControlSet\\Services\\
  * @property {string} executable - The program that runs Butler SOS: butler-sos.exe, or node.exe.
  * @property {string[]} prefixArgs - Arguments before Butler SOS's own: none for butler-sos.exe,
  *     and the full path of butler-sos.js for node.exe.
+ * @property {string} [sourceRoot] - The repository, when Butler SOS runs from source. The service
+ *     then runs there rather than in the config folder: node-config finds its YAML parser from
+ *     the working folder, and the config folder has none.
  * @property {(command: string, args: string[]) => CommandResult} capture - Runs a command and
  *     returns what it printed.
  * @property {(command: string, args: string[], options?: { cwd?: string }) => CommandResult} show -
@@ -59,7 +66,8 @@ export const SERVICE_REGISTRY_KEY = `HKLM\\SYSTEM\\CurrentControlSet\\Services\\
  * @property {() => Buffer} winswBytes - The WinSW binary, checked against its pinned digest.
  *     Throws, with a message for the user, when this build does not have it or it is not the
  *     pinned release.
- * @property {object} fs - existsSync, mkdirSync, writeFileSync and rmSync, as node:fs has them.
+ * @property {object} fs - existsSync, mkdirSync, writeFileSync, rmSync and rmdirSync, as node:fs
+ *     has them.
  * @property {(line: string) => void} out - Prints a line.
  * @property {(line: string) => void} err - Prints a line about a problem.
  */
@@ -83,24 +91,25 @@ export function notWindowsMessage(flag) {
  */
 function elevationProblem(system, flag) {
     const result = system.capture('whoami', ['/groups']);
-    if (result.status === 0 && isElevatedFromWhoamiGroups(result.stdout)) {
+    if (result.error || result.status !== 0) {
+        return `${flag} could not check whether the prompt is elevated: whoami ${result.error ? `could not be run: ${result.error.message}` : `exited with code ${result.status}`}.`;
+    }
+    if (isElevatedFromWhoamiGroups(result.stdout)) {
         return null;
     }
     return `${flag} needs an elevated prompt: open PowerShell or the Command Prompt with "Run as administrator", and run it again.`;
 }
 
 /**
- * The program the installed butler-sos service runs, from its registry entry.
+ * Whether a butler-sos service is installed, and the program it runs, from its registry entry.
  *
  * @param {ServiceSystem} system - The system.
- * @returns {string|null} The program's full path, or null when no service of that name exists.
+ * @returns {{ state: 'absent'|'present'|'error', program?: string, problem?: string }} What was
+ *     found. An error is never taken for "not installed".
  */
-function installedImagePath(system) {
-    const result = system.capture('reg', ['query', SERVICE_REGISTRY_KEY, '/v', 'ImagePath']);
-    if (result.status !== 0) {
-        return null;
-    }
-    return imagePathFromRegQuery(result.stdout, system.env) ?? '(an unknown program)';
+function installedService(system) {
+    const { command, args } = imagePathCommand(SERVICE_ID);
+    return installedServiceFrom(system.capture(command, args), system.env);
 }
 
 /**
@@ -149,21 +158,61 @@ export function assertPinnedWinsw(bytes) {
 }
 
 /**
- * Removes files, ignoring any that are not there.
+ * Removes files, ignoring any that are not there. A file that cannot be removed, such as a
+ * wrapper that is still running and so locked, is reported rather than thrown.
  *
  * @param {ServiceSystem} system - The system.
  * @param {string[]} files - The files.
- * @returns {string[]} The files that were there and were removed.
+ * @returns {{ removed: string[], failed: string[] }} The files that were removed, and one line
+ *     per file that could not be, with why.
  */
 function removeFiles(system, files) {
     const removed = [];
+    const failed = [];
     for (const file of files) {
-        if (system.fs.existsSync(file)) {
+        if (!system.fs.existsSync(file)) continue;
+        try {
             system.fs.rmSync(file, { force: true });
             removed.push(file);
+        } catch (err) {
+            failed.push(`${file}: ${err.message}`);
         }
     }
-    return removed;
+    return { removed, failed };
+}
+
+/**
+ * Removes what a failed install wrote: the wrapper and the XML, and the folders it made, when
+ * they are empty. A folder the wrapper wrote a log to is kept.
+ *
+ * @param {ServiceSystem} system - The system.
+ * @param {{ wrapper: string, xml: string, logs: string, serviceDir: string }} files - The files.
+ * @param {string[]} createdDirs - The folders this install made.
+ * @returns {string[]} One line per file that could not be removed, with why.
+ */
+function undoInstallFiles(system, files, createdDirs) {
+    const { failed } = removeFiles(system, [files.wrapper, files.xml]);
+    for (const dir of [files.logs, files.serviceDir]) {
+        if (!createdDirs.includes(dir)) continue;
+        try {
+            system.fs.rmdirSync(dir);
+        } catch {
+            // Not empty, or already gone: keep it.
+        }
+    }
+    return failed;
+}
+
+/**
+ * Says which files could not be removed, and that they are to be deleted by hand.
+ *
+ * @param {ServiceSystem} system - The system.
+ * @param {string[]} failed - One line per file, with why.
+ */
+function reportUnremoved(system, failed) {
+    if (failed.length === 0) return;
+    system.err('These files could not be removed. Delete them by hand:');
+    failed.forEach((line) => system.err(`  ${line}`));
 }
 
 /**
@@ -207,21 +256,29 @@ export function installService({ configFile, args, refused = [] }, system) {
         return 1;
     }
 
-    const existing = installedImagePath(system);
-    if (existing !== null) {
+    const existing = installedService(system);
+    if (existing.state === 'error') {
         system.err(
-            `A service named ${SERVICE_ID} exists already, and runs ${existing}. Remove it first, with --uninstall-service if Butler SOS installed it, then install again.`
+            `Could not check whether a ${SERVICE_ID} service exists: ${existing.problem}. No service was installed.`
+        );
+        return 1;
+    }
+    if (existing.state === 'present') {
+        system.err(
+            `A service named ${SERVICE_ID} exists already, and runs ${existing.program}. Remove it first, with --uninstall-service if Butler SOS installed it, then install again.`
         );
         return 1;
     }
 
     const configDir = path.win32.dirname(configFile);
+    const workingDirectory = system.sourceRoot ?? configDir;
     const serviceArgs = [...system.prefixArgs, ...args];
     const files = serviceFiles(path.win32.join(configDir, 'service'));
 
     const unusable = valuesWinswWouldChange([
         { label: 'The path of Butler SOS', value: system.executable },
         { label: 'The config folder', value: configDir },
+        { label: 'The working folder', value: workingDirectory },
         ...serviceArgs.map((value) => ({ label: 'An argument', value })),
     ]);
     if (unusable.length > 0) {
@@ -230,19 +287,26 @@ export function installService({ configFile, args, refused = [] }, system) {
         return 1;
     }
 
-    // The same check as at startup, run the way the service will run: from the config folder.
+    // The same check as at startup, run the way the service will run: from its working folder.
+    // A config folder that does not exist is left out, so that the check itself says the config
+    // file is not there, rather than the check failing to start.
     system.out(`Checking ${configFile} the way Butler SOS does when it starts...`);
     const checkArgs = [
         ...serviceArgs.filter((arg) => arg !== '--skip-config-verification'),
         '--check-config',
     ];
-    const check = system.show(system.executable, checkArgs, { cwd: configDir });
+    const check = system.show(system.executable, checkArgs, {
+        cwd: system.fs.existsSync(workingDirectory) ? workingDirectory : undefined,
+    });
     if (check.status !== 0) {
-        system.err(
-            check.error
-                ? `The config check could not be run: ${check.error.message}`
-                : 'The config file did not pass the check, so no service was installed. Fix it and run --install-service again.'
-        );
+        let problem =
+            'The config file did not pass the check, so no service was installed. Fix it and run --install-service again.';
+        if (check.error) {
+            problem = `The config check could not be run: ${check.error.message}`;
+        } else if (check.signal || INTERRUPTED_EXIT_CODES.has(check.status)) {
+            problem = 'The config check was interrupted, so no service was installed.';
+        }
+        system.err(problem);
         return 1;
     }
 
@@ -253,28 +317,42 @@ export function installService({ configFile, args, refused = [] }, system) {
         return 1;
     }
 
-    system.fs.mkdirSync(files.logs, { recursive: true });
-    system.fs.writeFileSync(files.wrapper, winsw.bytes);
-    system.fs.writeFileSync(
-        files.xml,
-        buildServiceXml({
-            executable: system.executable,
-            args: serviceArgs,
-            workingDirectory: configDir,
-        })
-    );
+    const createdDirs = [files.serviceDir, files.logs].filter((dir) => !system.fs.existsSync(dir));
+    try {
+        system.fs.mkdirSync(files.logs, { recursive: true });
+        system.fs.writeFileSync(files.wrapper, winsw.bytes);
+        system.fs.writeFileSync(
+            files.xml,
+            buildServiceXml({ executable: system.executable, args: serviceArgs, workingDirectory })
+        );
+    } catch (err) {
+        const failed = undoInstallFiles(system, files, createdDirs);
+        system.err(
+            `The service's files could not be written to ${files.serviceDir}: ${err.message}`
+        );
+        system.err('No service was installed.');
+        reportUnremoved(system, failed);
+        return 1;
+    }
 
     const install = system.show(files.wrapper, ['install']);
     if (install.status !== 0) {
-        removeFiles(system, [files.wrapper, files.xml]);
+        const failed = undoInstallFiles(system, files, createdDirs);
         system.err(
-            `The service could not be registered${errorSuffix(install)}. The wrapper's output above says why. Its two files were removed again.`
+            `The service could not be registered${errorSuffix(install)}. The wrapper's output above says why. The files it was given were removed again.`
         );
+        reportUnremoved(system, failed);
         return 1;
     }
 
     const started = system.show(files.wrapper, ['start']).status === 0;
-    printInstallSummary(system, { started, serviceArgs, args, configDir, logs: files.logs });
+    printInstallSummary(system, {
+        started,
+        serviceArgs,
+        args,
+        workingDirectory,
+        logs: files.logs,
+    });
     return started ? 0 : 1;
 }
 
@@ -287,10 +365,10 @@ export function installService({ configFile, args, refused = [] }, system) {
  * @param {boolean} summary.started - Whether the service started.
  * @param {string[]} summary.serviceArgs - The arguments the service runs Butler SOS with.
  * @param {string[]} summary.args - Butler SOS's own options among them.
- * @param {string} summary.configDir - The folder the service runs in.
+ * @param {string} summary.workingDirectory - The folder the service runs in.
  * @param {string} summary.logs - The folder its output goes to.
  */
-function printInstallSummary(system, { started, serviceArgs, args, configDir, logs }) {
+function printInstallSummary(system, { started, serviceArgs, args, workingDirectory, logs }) {
     const commandLine = `${quoteWindowsArgument(system.executable)} ${joinWindowsArguments(serviceArgs)}`;
     const removeCommand = `${quoteWindowsArgument(system.executable)} ${joinWindowsArguments([
         ...system.prefixArgs,
@@ -304,7 +382,7 @@ function printInstallSummary(system, { started, serviceArgs, args, configDir, lo
             : `Installed the Windows service ${SERVICE_ID}, but it did not start. Its output, in the folder below, says why.`
     );
     system.out(`  It runs:         ${commandLine}`);
-    system.out(`  In the folder:   ${configDir}`);
+    system.out(`  In the folder:   ${workingDirectory}`);
     system.out(`  Its output goes: ${logs}`);
     system.out('  It starts by itself when Windows starts, and is restarted when it fails.');
     system.out(
@@ -357,8 +435,14 @@ export function uninstallService({ configFile }, system) {
         return 1;
     }
 
-    const imagePath = installedImagePath(system);
-    if (imagePath === null) {
+    const installed = installedService(system);
+    if (installed.state === 'error') {
+        system.err(
+            `Could not check whether a ${SERVICE_ID} service is installed: ${installed.problem}. Nothing was changed.`
+        );
+        return 1;
+    }
+    if (installed.state === 'absent') {
         if (!configFile) {
             system.out(
                 `No ${SERVICE_ID} service is installed. To remove files a failed install left, run ${flag} again with -c and the config file it was installed with.`
@@ -366,14 +450,16 @@ export function uninstallService({ configFile }, system) {
             return 0;
         }
         const leftover = serviceFiles(path.win32.join(path.win32.dirname(configFile), 'service'));
-        const removed = removeFiles(system, [leftover.wrapper, leftover.xml]);
+        const { removed, failed } = removeFiles(system, [leftover.wrapper, leftover.xml]);
         system.out(
-            removed.length > 0
-                ? `No ${SERVICE_ID} service is installed. Removed what an earlier install left: ${removed.join(', ')}.`
+            removed.length > 0 || failed.length > 0
+                ? `No ${SERVICE_ID} service is installed. Removed what an earlier install left: ${removed.join(', ') || 'nothing'}.`
                 : `No ${SERVICE_ID} service is installed, and nothing was left in ${leftover.serviceDir}.`
         );
-        return 0;
+        reportUnremoved(system, failed);
+        return failed.length > 0 ? 1 : 0;
     }
+    const imagePath = installed.program;
 
     // Only a service Butler SOS installed is removed here. One set up by hand with another
     // wrapper is left alone: running that wrapper with WinSW's commands could do anything.
@@ -386,23 +472,37 @@ export function uninstallService({ configFile }, system) {
 
     const files = serviceFiles(path.win32.dirname(imagePath));
 
-    if (!system.fs.existsSync(files.wrapper)) {
-        const winsw = checkedWinsw(system);
-        if (winsw.problem) {
-            system.err(`The service's wrapper, ${files.wrapper}, is gone. ${winsw.problem}`);
-            return 1;
+    try {
+        if (!system.fs.existsSync(files.wrapper)) {
+            const winsw = checkedWinsw(system);
+            if (winsw.problem) {
+                system.err(`The service's wrapper, ${files.wrapper}, is gone. ${winsw.problem}`);
+                return 1;
+            }
+            system.fs.mkdirSync(files.serviceDir, { recursive: true });
+            system.fs.writeFileSync(files.wrapper, winsw.bytes);
+            system.out(`Wrote the service's wrapper again, as it was gone: ${files.wrapper}`);
         }
-        system.fs.mkdirSync(files.serviceDir, { recursive: true });
-        system.fs.writeFileSync(files.wrapper, winsw.bytes);
-        system.out(`Wrote the service's wrapper again, as it was gone: ${files.wrapper}`);
-    }
-    if (!system.fs.existsSync(files.xml)) {
-        system.fs.writeFileSync(files.xml, buildRemovalXml(system.executable));
-        system.out(`Wrote the service's XML file again, as it was gone: ${files.xml}`);
+        if (!system.fs.existsSync(files.xml)) {
+            system.fs.writeFileSync(files.xml, buildRemovalXml(system.executable));
+            system.out(`Wrote the service's XML file again, as it was gone: ${files.xml}`);
+        }
+    } catch (err) {
+        system.err(
+            `The service's wrapper or XML file, needed to remove it, could not be written to ${files.serviceDir}: ${err.message}. Nothing was changed.`
+        );
+        return 1;
     }
 
-    // A stop that fails is not the end: the removal below may still work, and says so if not.
-    system.show(files.wrapper, ['stopwait']);
+    // Only a stopped service is removed. Windows would mark a running one for deletion and leave
+    // Butler SOS running, with no service to stop it by.
+    const stop = system.show(files.wrapper, ['stopwait']);
+    if (stop.status !== 0) {
+        system.err(
+            `The service did not stop${errorSuffix(stop)}, so it was not removed. If it will not stop from services.msc either, end ${WRAPPER_BASE_NAME}.exe in Task Manager and run ${flag} again straight away: Windows starts the service again after 30 seconds.`
+        );
+        return 1;
+    }
 
     const uninstall = system.show(files.wrapper, ['uninstall']);
     if (uninstall.status !== 0) {
@@ -412,11 +512,12 @@ export function uninstallService({ configFile }, system) {
         return 1;
     }
 
-    removeFiles(system, [files.wrapper, files.xml]);
+    const { failed } = removeFiles(system, [files.wrapper, files.xml]);
     system.out('');
     system.out(`Removed the Windows service ${SERVICE_ID}.`);
     system.out(`Its logs are kept, in ${files.logs}.`);
     system.out('If services.msc is open, Windows may list the service until it is closed.');
+    reportUnremoved(system, failed);
     return 0;
 }
 
@@ -438,8 +539,7 @@ function readWinsw() {
         }
     }
 
-    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
-    const file = path.join(repoRoot, WINSW_BUILD_PATH);
+    const file = path.join(sourceRoot(), WINSW_BUILD_PATH);
     try {
         return fs.readFileSync(file);
     } catch {
@@ -447,6 +547,15 @@ function readWinsw() {
             `The service wrapper, ${WINSW_FILE}, is not at ${file}. From source, get it once with: node scripts/fetch-winsw.mjs`
         );
     }
+}
+
+/**
+ * The repository Butler SOS runs from, when it runs from source.
+ *
+ * @returns {string} Its full path.
+ */
+function sourceRoot() {
+    return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 }
 
 /**
@@ -461,6 +570,7 @@ export function realSystem() {
         env: process.env,
         executable: process.execPath,
         prefixArgs: isSea ? [] : [path.resolve(process.argv[1])],
+        sourceRoot: isSea ? undefined : sourceRoot(),
         /**
          * Runs a command and returns what it printed.
          *

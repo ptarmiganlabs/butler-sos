@@ -1,9 +1,12 @@
 import { describe, expect, test } from '@jest/globals';
 
 import {
+    NO_SERVICE_EXIT_CODE,
     expandWindowsVariables,
-    imagePathFromRegQuery,
+    imagePathCommand,
+    installedServiceFrom,
     isElevatedFromWhoamiGroups,
+    programFromImagePath,
 } from '../windows-checks.js';
 
 /** `whoami /groups` in an elevated administrator's prompt, as Windows Server 2019 prints it. */
@@ -67,45 +70,92 @@ describe('isElevatedFromWhoamiGroups', () => {
     });
 });
 
-describe('imagePathFromRegQuery', () => {
+describe('programFromImagePath', () => {
     test('reads the quoted path WinSW writes', () => {
-        const output =
-            '\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\butler-sos\r\n' +
-            '    ImagePath    REG_EXPAND_SZ    "C:\\Butler SOS\\config\\service\\butler-sos-service.exe"\r\n\r\n';
-
-        expect(imagePathFromRegQuery(output)).toBe(
-            'C:\\Butler SOS\\config\\service\\butler-sos-service.exe'
-        );
+        expect(
+            programFromImagePath('"C:\\Butler SOS\\config\\service\\butler-sos-service.exe"')
+        ).toBe('C:\\Butler SOS\\config\\service\\butler-sos-service.exe');
     });
 
     test('reads a quoted path that is followed by arguments', () => {
-        const output = '    ImagePath    REG_SZ    "C:\\x\\svc.exe" run --flag\r\n';
-
-        expect(imagePathFromRegQuery(output)).toBe('C:\\x\\svc.exe');
+        expect(programFromImagePath('"C:\\x\\svc.exe" run --flag')).toBe('C:\\x\\svc.exe');
     });
 
     test('reads an unquoted path up to .exe', () => {
-        const output = '    ImagePath    REG_EXPAND_SZ    C:\\x\\nssm.exe -service\r\n';
-
-        expect(imagePathFromRegQuery(output)).toBe('C:\\x\\nssm.exe');
+        expect(programFromImagePath('C:\\x\\nssm.exe -service')).toBe('C:\\x\\nssm.exe');
     });
 
     test('expands environment variables, ignoring their case', () => {
-        const output =
-            '    ImagePath    REG_EXPAND_SZ    %SystemRoot%\\system32\\svchost.exe -k netsvcs\r\n';
-
-        expect(imagePathFromRegQuery(output, { SYSTEMROOT: 'C:\\Windows' })).toBe(
-            'C:\\Windows\\system32\\svchost.exe'
-        );
+        expect(
+            programFromImagePath('%SystemRoot%\\system32\\svchost.exe -k netsvcs', {
+                SYSTEMROOT: 'C:\\Windows',
+            })
+        ).toBe('C:\\Windows\\system32\\svchost.exe');
     });
 
-    test('returns null when there is no ImagePath', () => {
+    test('returns null for an empty value', () => {
+        expect(programFromImagePath('')).toBeNull();
+        expect(programFromImagePath(undefined)).toBeNull();
+    });
+});
+
+describe('imagePathCommand', () => {
+    const script = Buffer.from(imagePathCommand('butler-sos').args.at(-1), 'base64').toString(
+        'utf16le'
+    );
+
+    test('reads the service key with PowerShell, so that no console code page is involved', () => {
+        expect(imagePathCommand('butler-sos').command).toBe('powershell.exe');
+        expect(script).toContain("'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\butler-sos'");
+        expect(script).toContain('Get-ItemProperty -LiteralPath $key -Name ImagePath');
+    });
+
+    test('says "no service" with its own exit code, and prints the value as base64 of UTF-8', () => {
+        expect(script).toContain(`{ exit ${NO_SERVICE_EXIT_CODE} }`);
+        expect(script).toContain('[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(');
+    });
+});
+
+describe('installedServiceFrom', () => {
+    test('decodes the value, keeping letters such as Ö that reg query garbled', () => {
+        // Seen on qs-2605-cn01: redirected, reg query wrote Ö as 0x99, code page 850.
+        const value = '"C:\\Qlik Övervakning\\café\\service\\butler-sos-service.exe"';
+
         expect(
-            imagePathFromRegQuery(
-                'ERROR: The system was unable to find the specified registry key or value.'
-            )
-        ).toBeNull();
-        expect(imagePathFromRegQuery('')).toBeNull();
+            installedServiceFrom({
+                status: 0,
+                stdout: `${Buffer.from(value).toString('base64')}\r\n`,
+            })
+        ).toEqual({
+            state: 'present',
+            program: 'C:\\Qlik Övervakning\\café\\service\\butler-sos-service.exe',
+        });
+    });
+
+    test('says there is no service only for its own exit code', () => {
+        expect(installedServiceFrom({ status: NO_SERVICE_EXIT_CODE, stdout: '' })).toEqual({
+            state: 'absent',
+        });
+    });
+
+    test('reports any other failure, rather than taking it for "not installed"', () => {
+        expect(
+            installedServiceFrom({ status: 1, stdout: '', stderr: 'Access is denied.\r\n' })
+        ).toEqual({ state: 'error', problem: 'Access is denied.' });
+        expect(installedServiceFrom({ status: 1, stdout: '' })).toEqual({
+            state: 'error',
+            problem: 'PowerShell exited with code 1',
+        });
+        expect(installedServiceFrom({ status: null, error: new Error('spawn EPERM') })).toEqual({
+            state: 'error',
+            problem: 'spawn EPERM',
+        });
+    });
+
+    test('names an unknown program when the value is empty', () => {
+        expect(installedServiceFrom({ status: 0, stdout: '' }).program).toBe(
+            '(an unknown program)'
+        );
     });
 });
 

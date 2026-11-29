@@ -1,4 +1,6 @@
 import { describe, expect, test } from '@jest/globals';
+import path from 'node:path';
+
 import {
     assertPinnedWinsw,
     installService,
@@ -25,6 +27,10 @@ const WINSW = Buffer.from('winsw');
  *     `check` for the config check.
  * @param {string[]} [options.files] - Files that exist at the start.
  * @param {Buffer|Error} [options.winsw] - What the build has as WinSW, or why it has none.
+ * @param {object} [options.lookup] - What the registry lookup returns instead, such as a failure.
+ * @param {object} [options.whoami] - What whoami returns instead, such as a failure.
+ * @param {string[]} [options.locked] - Files that cannot be removed, as a running program.
+ * @param {string[]} [options.unwritable] - Files that cannot be written.
  * @returns {object} The system, with `files`, `calls` and `lines` to look at.
  */
 function fakeWindows({
@@ -33,6 +39,10 @@ function fakeWindows({
     status = {},
     files = [],
     winsw = WINSW,
+    lookup,
+    whoami,
+    locked = [],
+    unwritable = [],
 } = {}) {
     const existing = new Map(files.map((file) => [file, Buffer.from('')]));
     const calls = [];
@@ -50,12 +60,18 @@ function fakeWindows({
         capture(command, args) {
             calls.push({ command, args });
             if (command === 'whoami') {
-                return { status: 0, stdout: elevated ? 'Label S-1-16-12288' : 'Label S-1-16-8192' };
+                return (
+                    whoami ?? {
+                        status: 0,
+                        stdout: elevated ? 'Label S-1-16-12288' : 'Label S-1-16-8192',
+                    }
+                );
             }
-            if (command === 'reg') {
+            if (command === 'powershell.exe') {
+                if (lookup) return lookup;
                 return installed === null
-                    ? { status: 1, stdout: '' }
-                    : { status: 0, stdout: `    ImagePath    REG_EXPAND_SZ    "${installed}"\r\n` };
+                    ? { status: 3, stdout: '' }
+                    : { status: 0, stdout: Buffer.from(`"${installed}"`).toString('base64') };
             }
             throw new Error(`unexpected command ${command}`);
         },
@@ -65,7 +81,7 @@ function fakeWindows({
             const code = status[step] ?? 0;
             if (step === 'install' && code === 0) installed = command;
             if (step === 'uninstall' && code === 0) installed = null;
-            return { status: code };
+            return typeof code === 'object' ? code : { status: code };
         },
         winswBytes: () => {
             if (winsw instanceof Error) throw winsw;
@@ -73,9 +89,28 @@ function fakeWindows({
         },
         fs: {
             existsSync: (file) => existing.has(file),
-            mkdirSync: (dir) => existing.set(dir, 'dir'),
-            writeFileSync: (file, data) => existing.set(file, Buffer.from(data)),
-            rmSync: (file) => existing.delete(file),
+            mkdirSync: (dir) => {
+                for (let d = dir; !existing.has(d); d = path.win32.dirname(d)) {
+                    existing.set(d, 'dir');
+                    if (d === path.win32.dirname(d)) break;
+                }
+            },
+            writeFileSync: (file, data) => {
+                if (unwritable.includes(file))
+                    throw new Error(`EPERM: operation not permitted, open '${file}'`);
+                existing.set(file, Buffer.from(data));
+            },
+            rmSync: (file) => {
+                if (locked.includes(file))
+                    throw new Error(`EBUSY: resource busy or locked, unlink '${file}'`);
+                existing.delete(file);
+            },
+            rmdirSync: (dir) => {
+                if ([...existing.keys()].some((key) => key.startsWith(`${dir}\\`))) {
+                    throw new Error(`ENOTEMPTY: directory not empty, rmdir '${dir}'`);
+                }
+                existing.delete(dir);
+            },
         },
         out: (line) => lines.push(line),
         err: (line) => lines.push(`ERR ${line}`),
@@ -142,7 +177,7 @@ describe('installService', () => {
     });
 
     test('runs the same config check as at startup, from the config folder', () => {
-        const system = fakeWindows({ status: { check: 1 } });
+        const system = fakeWindows({ status: { check: 1 }, files: ['C:\\ButlerSOS\\config'] });
 
         installService(request, system);
 
@@ -211,12 +246,14 @@ describe('installService', () => {
         expect(system.lines.join('\n')).toContain('Tip: install it with --on-invalid-config wait');
     });
 
-    test('removes the two files again when the service cannot be registered', () => {
+    test('removes the files and the folders it made again when the service cannot be registered', () => {
         const system = fakeWindows({ status: { install: 1 } });
 
         expect(installService(request, system)).toBe(1);
         expect(system.files.has(WRAPPER)).toBe(false);
         expect(system.files.has(XML)).toBe(false);
+        expect(system.files.has(`${SERVICE_DIR}\\logs`)).toBe(false);
+        expect(system.files.has(SERVICE_DIR)).toBe(false);
         expect(system.calls.some((call) => call.args?.[0] === 'start')).toBe(false);
     });
 
@@ -243,6 +280,90 @@ describe('installService', () => {
 
         expect(system.calls.at(-1).command).toBe('C:\\Program Files\\nodejs\\node.exe');
         expect(system.calls.at(-1).args[0]).toBe('C:\\src\\butler-sos\\src\\butler-sos.js');
+    });
+
+    test('from source, runs the check and the service in the repository, where node-config finds its YAML parser', () => {
+        const repo = 'C:\\src\\butler-sos';
+        const system = { ...fakeWindows({ files: [repo] }), sourceRoot: repo };
+
+        expect(installService(request, system)).toBe(0);
+
+        expect(system.calls.find((call) => call.command === EXE).options).toEqual({ cwd: repo });
+        expect(system.files.get(XML).toString()).toContain(
+            `<workingdirectory>${repo}</workingdirectory>`
+        );
+        expect(system.lines.join('\n')).toContain(`In the folder:   ${repo}`);
+    });
+
+    test('runs the check without a working folder when the config folder does not exist, so the check says the file is missing', () => {
+        const system = fakeWindows({ status: { check: 1 } });
+
+        installService(request, system);
+
+        expect(system.calls.find((call) => call.command === EXE).options).toEqual({
+            cwd: undefined,
+        });
+    });
+
+    test.each([
+        ['exit code 130', { status: 130 }],
+        ['exit code 143', { status: 143 }],
+        ['a signal', { status: null, signal: 'SIGINT' }],
+    ])('says the check was interrupted, and installs nothing, on %s', (_, result) => {
+        const system = fakeWindows({ status: { check: result } });
+
+        expect(installService(request, system)).toBe(1);
+        expect(system.lines.join('\n')).toContain(
+            'The config check was interrupted, so no service was installed.'
+        );
+        expect(system.files.has(WRAPPER)).toBe(false);
+    });
+
+    test('reports a file it cannot write, removes what it wrote, and installs nothing', () => {
+        const system = fakeWindows({ unwritable: [XML] });
+
+        expect(installService(request, system)).toBe(1);
+
+        const output = system.lines.join('\n');
+        expect(output).toContain(
+            `The service's files could not be written to ${SERVICE_DIR}: EPERM`
+        );
+        expect(output).toContain('No service was installed.');
+        expect(system.files.has(WRAPPER)).toBe(false);
+        expect(system.files.has(SERVICE_DIR)).toBe(false);
+        expect(system.calls.some((call) => call.args?.[0] === 'install')).toBe(false);
+    });
+
+    test('keeps a service folder that was there before a failed install', () => {
+        const system = fakeWindows({ status: { install: 1 }, files: [SERVICE_DIR] });
+
+        installService(request, system);
+
+        expect(system.files.has(SERVICE_DIR)).toBe(true);
+        expect(system.files.has(`${SERVICE_DIR}\\logs`)).toBe(false);
+    });
+
+    test('stops when it cannot tell whether a service exists', () => {
+        const system = fakeWindows({
+            lookup: { status: 1, stdout: '', stderr: 'blocked by policy' },
+        });
+
+        expect(installService(request, system)).toBe(1);
+        expect(system.lines.join('\n')).toContain(
+            'Could not check whether a butler-sos service exists: blocked by policy. No service was installed.'
+        );
+        expect(system.files.size).toBe(0);
+    });
+
+    test('says when it cannot check elevation, rather than that the prompt is not elevated', () => {
+        const system = fakeWindows({
+            whoami: { status: null, error: new Error('spawn whoami ENOENT') },
+        });
+
+        expect(installService(request, system)).toBe(1);
+        expect(system.lines.join('\n')).toContain(
+            '--install-service could not check whether the prompt is elevated: whoami could not be run: spawn whoami ENOENT.'
+        );
     });
 
     test('refuses a path with a %, which WinSW would expand', () => {
@@ -309,6 +430,71 @@ describe('uninstallService', () => {
 
         expect(uninstallService({}, system)).toBe(0);
         expect(system.lines.join('\n')).toContain("Wrote the service's wrapper again");
+    });
+
+    test('does not remove a service that did not stop, which Windows would only mark for deletion', () => {
+        const system = fakeWindows({
+            imagePath: WRAPPER,
+            files: [WRAPPER, XML],
+            status: { stopwait: 1 },
+        });
+
+        expect(uninstallService({}, system)).toBe(1);
+
+        const wrapperCalls = system.calls
+            .filter((call) => call.command === WRAPPER)
+            .map((c) => c.args[0]);
+        expect(wrapperCalls).toEqual(['stopwait']);
+        expect(system.files.has(WRAPPER)).toBe(true);
+        expect(system.lines.join('\n')).toContain(
+            'The service did not stop, so it was not removed.'
+        );
+    });
+
+    test('reports a wrapper still in use, rather than failing, once the service is removed', () => {
+        const system = fakeWindows({
+            imagePath: WRAPPER,
+            files: [WRAPPER, XML],
+            locked: [WRAPPER],
+        });
+
+        expect(uninstallService({}, system)).toBe(0);
+
+        const output = system.lines.join('\n');
+        expect(output).toContain('Removed the Windows service butler-sos.');
+        expect(output).toContain('These files could not be removed. Delete them by hand:');
+        expect(output).toContain(`${WRAPPER}: EBUSY`);
+        expect(system.files.has(XML)).toBe(false);
+    });
+
+    test('changes nothing when it cannot write the XML it needs again', () => {
+        const system = fakeWindows({ imagePath: WRAPPER, files: [WRAPPER], unwritable: [XML] });
+
+        expect(uninstallService({}, system)).toBe(1);
+        expect(system.calls.some((call) => call.command === WRAPPER)).toBe(false);
+        expect(system.lines.join('\n')).toContain('could not be written');
+    });
+
+    test('says when it cannot tell whether a service is installed, rather than that none is', () => {
+        const system = fakeWindows({
+            lookup: { status: null, error: new Error('spawn powershell.exe EPERM') },
+        });
+
+        expect(uninstallService({}, system)).toBe(1);
+        expect(system.lines.join('\n')).toContain(
+            'Could not check whether a butler-sos service is installed: spawn powershell.exe EPERM. Nothing was changed.'
+        );
+    });
+
+    test('finds a wrapper whose folder has letters such as Ö in it', () => {
+        const dir = 'C:\\Qlik Övervakning\\config\\service';
+        const wrapper = `${dir}\\butler-sos-service.exe`;
+        const xml = `${dir}\\butler-sos-service.xml`;
+        const system = fakeWindows({ imagePath: wrapper, files: [wrapper, xml] });
+
+        expect(uninstallService({}, system)).toBe(0);
+        expect(system.files.has(wrapper)).toBe(false);
+        expect(system.files.has(xml)).toBe(false);
     });
 
     test('keeps the files when the service cannot be removed', () => {

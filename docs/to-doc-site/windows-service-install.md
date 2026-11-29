@@ -19,8 +19,7 @@ launchd service.
 ## Before you start
 
 - **Use the Windows release of Butler SOS.** It carries the service wrapper (see _What the
-  service is_ below). Butler SOS run from source needs `node scripts/fetch-winsw.mjs` run once
-  first.
+  service is_ below).
 - **Open an elevated prompt.** Right-click PowerShell or the Command Prompt and choose _Run as
   administrator_. Installing or removing a service needs one, and Butler SOS says so if the
   prompt is not elevated.
@@ -86,8 +85,8 @@ Installed the Windows service butler-sos, and started it.
 To remove it, from an elevated prompt: C:\ButlerSOS\butler-sos.exe --uninstall-service
 ```
 
-If Windows refuses to register the service, Butler SOS removes the two files again and exits
-with code 1. If the service is registered but does not start, Butler SOS says so and exits with
+If Windows refuses to register the service, Butler SOS removes the two files again, and the
+`service` folder if it made it and it is empty, and exits with code 1. If the service is registered but does not start, Butler SOS says so and exits with
 code 1. The service's output, in the `logs` folder, says why.
 
 ### Use `--on-invalid-config wait` for a service
@@ -199,6 +198,8 @@ If services.msc is open, Windows may list the service until it is closed.
 
 - If `butler-sos-service.exe` or `butler-sos-service.xml` was deleted, Butler SOS writes it again
   first, as the wrapper needs both to remove the service, and says so.
+- If the service does not stop, it is **not** removed: Windows would only mark a running service
+  for deletion, and Butler SOS would keep running. Butler SOS says so and exits with code 1.
 - If no service is installed, it says so and exits with code 0. Given the config file with `-c`,
   it also removes any wrapper files a failed install left in that config file's `service` folder.
 - A `butler-sos` service that Butler SOS did not install, for example one set up by hand with
@@ -251,4 +252,8 @@ refuses a wrapper that does not match.
 | `--install-service is for Windows only.`                                                                                            | On Linux use systemd, on macOS launchd.                                                                                                                                                                                                                       |
 | `This build of Butler SOS does not include the service wrapper, WinSW.`                                                             | Use a Windows release of Butler SOS.                                                                                                                                                                                                                          |
 | `The butler-sos service was not installed by Butler SOS`                                                                            | Remove that service the way it was set up.                                                                                                                                                                                                                    |
+| `The service did not stop, so it was not removed.`                                                                                  | Stop it from `services.msc`. If it will not stop, end `butler-sos-service.exe` in Task Manager and run `--uninstall-service` again straight away: Windows starts the service again after 30 seconds.                                                          |
+| `Could not check whether a butler-sos service exists` (or `is installed`)                                                           | Butler SOS reads the service's registry entry with PowerShell. The reason follows the message; often PowerShell is blocked by policy.                                                                                                                         |
+| `These files could not be removed. Delete them by hand:`                                                                            | The service is removed, but a file was still in use. Delete the files listed once nothing uses them.                                                                                                                                                          |
+| `The config check was interrupted, so no service was installed.`                                                                    | The check was stopped with Ctrl+C. Run `--install-service` again.                                                                                                                                                                                             |
 | The service will not stop, and `sc.exe stop butler-sos` says _The service cannot accept control messages at this time_ (error 1061) | Seen once in testing, when the service was stopped within a second of being installed, and not again in a dozen tries. In Task Manager, end `butler-sos-service.exe`; Windows starts the service again after 30 seconds, and it can then be stopped as usual. |
