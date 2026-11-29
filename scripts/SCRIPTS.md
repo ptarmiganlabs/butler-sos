@@ -99,12 +99,35 @@ if a build script runs either tool directly again.
 
 ```bash
 node scripts/bundle.mjs bundle                  # writes build.cjs
+node scripts/bundle.mjs sea-config-win          # Windows: writes build/sea-config-win.json
 node scripts/bundle.mjs inject <binary path>    # injects sea-prep.blob into that file
 ```
 
 Run it from the repository root. Between the two steps, `node --experimental-sea-config
 src/sea-config.json` turns `build.cjs` into `sea-prep.blob`. The esbuild options are in
 `scripts/lib/bundle-options.mjs`.
+
+A Windows build makes the blob from `build/sea-config-win.json` instead: `src/sea-config.json` plus
+WinSW, the service wrapper `--install-service` writes to disk. `sea-config-win` stops the build
+unless `fetch-winsw.mjs` has fetched the pinned WinSW first (`scripts/lib/sea-config-win.mjs`).
+
+### fetch-winsw.mjs
+
+Downloads WinSW v2.12.0 (`WinSW.NET461.exe`, MIT), the Windows service wrapper behind
+`--install-service`, to `build/winsw/`. The version, URL and SHA-256 are pinned in
+`src/lib/windows-service/winsw.js`, and a download with any other digest is refused and not
+written. A file already there with the right digest is kept.
+
+**Platform:** Cross-platform
+
+**Usage:**
+
+```bash
+node scripts/fetch-winsw.mjs
+```
+
+The Windows build scripts run it before they make the blob. To use `--install-service` when
+running Butler SOS from source, run it once by hand.
 
 Every bundle is stamped with its build date, derived from `SOURCE_DATE_EPOCH` or the commit date
 rather than the clock (`scripts/lib/build-date.mjs`), so two builds of one commit are identical.
