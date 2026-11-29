@@ -38,7 +38,9 @@
         "gitnexus:install": "node scripts/gitnexus.js install",
         "gitnexus:status": "node scripts/gitnexus.js status",
         "gitnexus:index": "node scripts/gitnexus.js index",
-        "gitnexus:refresh": "node scripts/gitnexus.js refresh"
+        "gitnexus:refresh": "node scripts/gitnexus.js refresh",
+        "notices:generate": "node scripts/generate-third-party-notices.mjs",
+        "notices:check": "node scripts/generate-third-party-notices.mjs --check"
     },
     "repository": {
         "type": "git",
