@@ -109,7 +109,9 @@ Configuration File:
             new Option(
                 '--uninstall-service',
                 'Windows only: stop and remove the Butler SOS Windows service, keeping its logs. Needs an elevated prompt'
-            ).default(false)
+            )
+                .default(false)
+                .conflicts(['checkConfig'])
         );
 
     applyOptions(program, extensions);

@@ -378,6 +378,18 @@ describe('initCommandLine', () => {
             }
         });
 
+        test('refuses --uninstall-service together with --check-config, which reads as a dry run', () => {
+            process.argv = ['node', 'butler-sos.js', '--uninstall-service', '--check-config'];
+            const runService = jest.fn();
+
+            expect(() => initCommandLine({ appVersion: '1.2.3' }, { runService })).toThrow(
+                'process.exit(1)'
+            );
+            expect(runService).not.toHaveBeenCalled();
+            const stderr = stderrSpy.mock.calls.map((call) => call[0]).join('');
+            expect(stderr).toMatch(/--uninstall-service.*cannot be used with.*--check-config/);
+        });
+
         test('says in --help that both are for Windows', () => {
             process.argv = ['node', 'butler-sos.js', '--help'];
 
