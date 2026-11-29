@@ -3,6 +3,11 @@ Butler-SOS:
     logLevel: info
     fileLogging: true
     logDirectory: log
+    crashFile:
+        enable: true
+        crashFileDirectory: log/crash_dumps # On the mounted log volume: /nodeapp itself is not writable in the image
+        crashFileCreateJson: true
+        crashFileCreateText: true
     systemInfo:
         enable: true
     anonTelemetry: true
@@ -91,6 +96,13 @@ Butler-SOS:
         rejectUnauthorized: false
         serverTagsDefinition: []
         servers: []
+    errorTracking:
+        enable: true
+        logSummary:
+            enable: true
+        influxdb:
+            enable: true
+            measurementName: butler_sos_errors
     thirdPartyToolsCredentials:
         newRelic: []
     userEvents:
@@ -150,6 +162,8 @@ Butler-SOS:
                 enable: false
                 maxMessagesPerMinute: 600
             maxMessageSize: 65507
+            enableSourceValidation: false
+            allowedSources: []
             queueMetrics:
                 influxdb:
                     enable: false
