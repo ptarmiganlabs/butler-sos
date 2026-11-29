@@ -230,15 +230,41 @@ reports it as _NotSigned_.
 
 Most Windows servers run it without a question. If your endpoint protection or application
 control (AppLocker, Windows Defender Application Control and the like) only allows signed
-programs, or programs from known publishers, add a rule that allows the wrapper by its SHA-256
-hash, which is the same in every Butler SOS release that carries WinSW v2.12.0:
+programs, or programs from known publishers, a publisher rule for Ptarmigan Labs allows
+`butler-sos.exe` but not the wrapper. Allow the wrapper with a file hash rule, or by its path.
+
+Create the hash rule from the installed wrapper. AppLocker and Windows Defender Application
+Control compute their own hash of a program, which is not the SHA-256 shown below, so that value
+does not work in a hash rule. For AppLocker, run this in PowerShell as an administrator, with the
+path to your `service` folder:
+
+```powershell
+Get-AppLockerFileInformation -Path 'C:\ButlerSOS\config\service\butler-sos-service.exe' |
+    New-AppLockerPolicy -RuleType Hash -User Everyone -Xml |
+    Out-File butler-sos-service-applocker.xml
+```
+
+Then merge `butler-sos-service-applocker.xml` into your AppLocker policy the way you manage it:
+for example with `Set-AppLockerPolicy -XmlPolicy .\butler-sos-service-applocker.xml -Merge` on a
+server that is not managed by Group Policy. For Windows Defender Application Control, add a rule
+at the `Hash` level for the same file.
+
+The wrapper is the same file in every Butler SOS release that carries WinSW v2.12.0, so the rule
+keeps working when you upgrade Butler SOS. A release that moves to another WinSW version says so
+in its release notes, and the rule then needs to be created again from the new file.
+
+To check that a wrapper on disk is the genuine one, compare its SHA-256 with this value:
+
+```powershell
+Get-FileHash 'C:\ButlerSOS\config\service\butler-sos-service.exe' -Algorithm SHA256
+```
 
 ```text
 B5066B7BBDFBA1293E5D15CDA3CAAEA88FBEAB35BD5B38C41C913D492AADFC4F
 ```
 
-or by its path. Butler SOS checks this hash itself before it writes the wrapper to disk, and
-refuses a wrapper that does not match.
+Butler SOS checks the same value itself before it writes the wrapper to disk, and refuses a
+wrapper that does not match.
 
 ---
 
