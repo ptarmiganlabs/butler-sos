@@ -1,4 +1,5 @@
 import { hostnamePattern } from '../host-utils.js';
+import { intervalSetting } from './timer-settings.js';
 
 // Application and user session configuration for Butler-SOS
 // This module contains schema definitions for:
@@ -11,7 +12,7 @@ export const appSessionsSchema = {
         type: 'object',
         properties: {
             enableAppNameExtract: { type: 'boolean' },
-            extractInterval: { type: 'number' },
+            extractInterval: intervalSetting(),
             hostIP: {
                 type: 'string',
                 anyOf: [
@@ -31,7 +32,7 @@ export const appSessionsSchema = {
         type: 'object',
         properties: {
             enableSessionExtract: { type: 'boolean' },
-            pollingInterval: { type: 'number' },
+            pollingInterval: intervalSetting(),
             excludeUser: {
                 type: ['array', 'null'],
                 items: {
