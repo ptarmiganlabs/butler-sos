@@ -24,8 +24,10 @@ INFLUXDB V1 BATCH: <what was written> - Failed to write 101 of 576 point(s), eve
 Butler SOS treats a partial write as done, because InfluxDB has stored everything it will store. It doesn't write those points again, and logs **one warning per write**, saying how many points InfluxDB dropped and why, in InfluxDB's own words:
 
 ```
-INFLUXDB V1 BATCH: <what was written> - InfluxDB stored the write but dropped 101 of 576 point(s): points beyond retention policy
+INFLUXDB V1 BATCH: <what was written> - InfluxDB stored the write but dropped 101 of 576 point(s): points beyond retention policy or outside permissible write window
 ```
+
+The reason is worded by InfluxDB, and differs a little between InfluxDB versions.
 
 When InfluxDB doesn't say how many it dropped, the warning says "dropped some of".
 
