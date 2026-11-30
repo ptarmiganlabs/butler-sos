@@ -77,7 +77,8 @@ export function hostAndPort(host, port) {
  *
  * @param {object} [logger] - Optional logger object (not used in this function)
  * @param {object} [config] - Optional configuration object (not used in this function)
- * @returns {Promise<void>} A promise that resolves when the server is set up
+ * @returns {Promise<import('fastify').FastifyInstance>} The server, once it is set up and asked to
+ *     listen. Listening goes on in the background: a failure is logged, and Butler SOS exits.
  * @throws {Error} If there's an error setting up the server
  */
 export async function setupConfigVisServer(logger, config) {
@@ -301,6 +302,8 @@ export async function setupConfigVisServer(logger, config) {
                 });
             }
         );
+
+        return configVisServer;
     } catch (err) {
         globals.logger.error(
             `CONFIG VIS: Error setting up config visualisation server: ${globals.getErrorMessage(err)}`

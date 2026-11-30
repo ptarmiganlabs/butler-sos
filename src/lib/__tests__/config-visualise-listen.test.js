@@ -32,9 +32,27 @@ jest.unstable_mockModule('../../globals.js', () => ({
 const globals = (await import('../../globals.js')).default;
 const { setupConfigVisServer, hostAndPort } = await import('../config-visualise.js');
 
+/**
+ * Waits for a promise, or fails with a message of its own after a while, rather than leave the
+ * test to Jest's timeout.
+ *
+ * @param {Promise} promise - What to wait for.
+ * @param {number} ms - How long to wait.
+ * @param {string} message - Why the test fails when it takes longer.
+ * @returns {Promise} What the promise resolves with.
+ */
+function within(promise, ms, message) {
+    let timer;
+    const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), ms);
+    });
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 describe('setupConfigVisServer, when its port is taken', () => {
     let blocker;
     let exitSpy;
+    let server;
 
     beforeEach(async () => {
         jest.clearAllMocks();
@@ -45,6 +63,8 @@ describe('setupConfigVisServer, when its port is taken', () => {
 
     afterEach(async () => {
         exitSpy?.mockRestore();
+        await server?.close();
+        server = undefined;
         await new Promise((resolve) => blocker.close(resolve));
     });
 
@@ -53,9 +73,9 @@ describe('setupConfigVisServer, when its port is taken', () => {
             exitSpy = jest.spyOn(process, 'exit').mockImplementation((code) => resolve(code));
         });
 
-        await setupConfigVisServer(globals.logger, globals.config);
+        server = await setupConfigVisServer(globals.logger, globals.config);
 
-        expect(await exited).toBe(1);
+        expect(await within(exited, 2000, 'process.exit was not called within 2 s')).toBe(1);
         const messages = globals.logger.error.mock.calls.map(([message]) => message);
         expect(messages).toHaveLength(1);
         expect(messages[0]).toContain(
