@@ -1128,6 +1128,25 @@ body.wall .col-help {
     box-shadow: 0 24px 70px #0007;
     overflow: hidden;
 }
+.help-dialog.wide {
+    width: min(1100px, calc(100vw - 32px));
+}
+/* "How it works": the diagram, full width, linked to the full-size file. */
+.hd-body .overview {
+    padding: 0;
+    overflow: hidden;
+    background: #f8fafc;
+}
+.hd-body .overview img {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+.hd-body .overview figcaption {
+    margin: 0;
+    padding: 8px 14px 10px;
+    background: var(--bg);
+}
 .help-dialog[open] {
     display: flex;
     flex-direction: column;
@@ -1239,15 +1258,18 @@ body.wall .col-help {
     padding-left: 0 !important;
 }
 .feed-help li {
-    display: grid;
-    grid-template-columns: 14px 1fr;
-    gap: 8px;
+    /* The dot hangs in the left margin, so the label and its sentence flow as one paragraph. (A
+       two-column grid put the sentence, a third piece, into the dot's narrow column.) */
+    position: relative;
+    padding-left: 22px;
 }
 .feed-help .fdot {
+    position: absolute;
+    left: 0;
+    top: 0.45em;
     width: 9px;
     height: 9px;
     border-radius: 50%;
-    margin-top: 7px;
     background: var(--faint);
 }
 .feed-help .k-blue {
@@ -1459,12 +1481,33 @@ body.wall .col-help {
     font-weight: 700;
     color: var(--text);
 }
+.dbar .dplot {
+    position: relative;
+    align-self: stretch;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    width: 100%;
+    max-width: 120px;
+}
+/* The highest the bar has been since the monitor started: a faint dashed line. */
+.dbar .dpeak {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 0;
+    border-top: 1.5px dashed var(--faint);
+    opacity: 0.7;
+    pointer-events: none;
+}
+.dbar .dpeak[hidden] {
+    display: none;
+}
 .dbar .dcol {
     display: block;
     width: 100%;
     max-width: 120px;
     min-height: 2px;
-    align-self: end;
     border-radius: 6px 6px 2px 2px;
     background: color-mix(in srgb, var(--accent) 70%, transparent);
     transition:
@@ -1880,4 +1923,80 @@ body.wall .user-list {
     body.wall .kpi .value {
         font-size: 36px;
     }
+}
+
+/* ---------- Ending sessions (only with --allow-session-delete) ---------- */
+.ending-on {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--crit);
+    border: 1px solid var(--crit);
+    border-radius: 99px;
+    padding: 1px 8px;
+    white-space: nowrap;
+}
+.end-sessions {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+    font-size: 12px;
+}
+.es-head {
+    margin: 0 0 6px;
+    font-weight: 650;
+    color: var(--muted);
+}
+.es-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+.es-list li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+    padding: 4px 0;
+}
+.es-id {
+    font-size: 11.5px;
+    color: var(--text);
+}
+.es-meta {
+    color: var(--muted);
+    flex: 1 1 200px;
+    min-width: 0;
+}
+.es-end {
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 650;
+    color: var(--crit);
+    background: transparent;
+    border: 1px solid var(--crit);
+    border-radius: 6px;
+    padding: 2px 10px;
+    cursor: pointer;
+}
+.es-end:hover:not(:disabled) {
+    background: var(--crit-soft);
+}
+.es-end:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+.es-note {
+    margin: 6px 0 0;
+    color: var(--faint);
+}
+.es-status {
+    margin: 4px 0 0;
+    color: var(--muted);
+    min-height: 1em;
+}
+.es-status.bad {
+    color: var(--crit);
+}
+body.wall .end-sessions {
+    display: none;
 }

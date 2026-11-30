@@ -16,7 +16,8 @@ A live web page for Qlik Sense Enterprise on Windows (client-managed). It shows 
 ▶ **[Watch the 4-minute video](https://youtu.be/kRUpunrj56M)** for a guided tour of the page.
 
 - **One page, updated every 15 seconds.** Countdowns and rings move every second in between.
-- **Nothing to install on the Sense server.** It only reads Sense's own APIs, and changes nothing.
+- **Nothing to install on the Sense server.** It only reads Sense's own APIs, and changes nothing,
+  unless you start it with [`--allow-session-delete`](#ending-sessions-from-the-page-testing-only).
 - **Help is built in.** Every **?** on the page explains the part next to it, with a diagram.
 
 > **This is a live view, not a monitoring system.** It shows how things stand now and keeps no
@@ -27,15 +28,27 @@ A live web page for Qlik Sense Enterprise on Windows (client-managed). It shows 
 ## Quickest start: download one program
 
 The monitor comes as a single program for Windows, macOS (Apple silicon) and Linux, with nothing
-else to install. Download the zip for your computer from the
-[session monitor releases](https://github.com/ptarmiganlabs/butler-sos/releases?q=session-monitor)
-and unzip it. The Windows program is signed by Ptarmigan Labs; the macOS one is signed and
-notarised by Apple.
+else to install. Download the zip for your computer from the current release,
+**[session monitor 0.4.0](https://github.com/ptarmiganlabs/butler-sos/releases/tag/session-monitor-v0.4.0)**
+(all versions are [here](https://github.com/ptarmiganlabs/butler-sos/releases?q=session-monitor)),
+and unzip it:
+
+| Computer              | Download                                          | Size  | Signed                        |
+| --------------------- | ------------------------------------------------- | ----- | ----------------------------- |
+| Windows (x64)         | `qseow-session-monitor-<version>-win-x64.zip`     | 35 MB | by Ptarmigan Labs AB          |
+| macOS (Apple silicon) | `qseow-session-monitor-<version>-macos-arm64.zip` | 40 MB | signed and notarised by Apple |
+| Linux (x64)           | `qseow-session-monitor-<version>-linux-x64.zip`   | 44 MB | no                            |
+
+The program unzips to about 120 MB, because it carries Node.js inside it. Windows may still show a
+SmartScreen warning the first few times a new version is downloaded, even though it is signed; we
+haven't tested this. Each release's notes include a VirusTotal scan of the zips, and
+`gh attestation verify <program> --repo ptarmiganlabs/butler-sos`, run on the unzipped program
+(not the zip), proves it came from the release workflow.
 
 - **On the Sense server itself** (the central node), run `qseow-session-monitor.exe` as an
   administrator, for example by right-clicking it and choosing _Run as administrator_. It finds
   the server's name and Sense's own certificates by itself, and opens the page in the browser.
-  That's all.
+  That's all. (Checked on Qlik Sense Enterprise on Windows May 2026.)
 - **On any other computer**, first export certificates from the QMC (step 2 below), then:
 
     ```bash
@@ -55,7 +68,6 @@ settings beyond those, put a `config.yaml` next to the program (the zip includes
 ## Try it in two minutes, without a Sense server
 
 This and the following sections run it from the source code instead, with Node.js.
-
 
 You need [Node.js](https://nodejs.org) 24 or later. Check with `node --version`.
 
@@ -196,6 +208,45 @@ The monitor says what's wrong when it starts. The common cases:
 | `Port 3939 is already in use`                             | Another copy is running: stop it, or set `outputs.web.port` to another port.                    |
 | The page says **No data**                                 | The monitor has stopped or can't read Sense: look at its window for errors.                     |
 
+## Ending sessions from the page (testing only)
+
+> [!WARNING]
+> **This is for testing and debugging, on a test or lab site. Don't use it in production.** With
+> `--allow-session-delete`, **anyone who can open the page can end any user's Sense session**. The
+> page has **no login**, and this option does not add one.
+
+Started with `--allow-session-delete`, the monitor shows **Session ending on** in red in the page's
+header, and each user's open sessions get an **End** button below their timeline:
+
+```bash
+qseow-session-monitor --allow-session-delete
+```
+
+**What End does:** after you confirm, the monitor ends that **proxy session** in Sense, as the Proxy
+API's `DELETE /qps/{virtual proxy}/session/{id}` does. The user's browser tab loses its Sense
+session at once and has to be reloaded. Anything they hadn't saved in an app may be lost.
+
+**What End does _not_ do: free a slot.** A slot is held for six minutes after the session's
+last licence check, whether or not the session still exists ([details](#the-five-session-limit-in-short)).
+A user who is refused for having five sessions is still refused right after you end one, until that
+session's six minutes have run out. That's Sense's rule, measured on a real site; this tool can't
+change it.
+
+**The limits it keeps to:**
+
+- **Only on this computer.** It refuses to start unless the page is bound to `127.0.0.1`, `::1` or
+  `localhost` (the default). The page must be opened on the computer running the monitor; it also
+  refuses requests that come through a reverse proxy, a different host name or another website.
+- **Only sessions it can see.** End works on the sessions in the monitor's own list, on the proxy and
+  virtual proxy where it found them. It can't be pointed at anything else.
+- **Every End is logged** on the console: the time, the session id, the user, and the proxy and
+  virtual proxy.
+- **Nothing else changes.** No other write reaches Sense, and without the option there's no End
+  button and no way to end a session from the page at all.
+
+To end every session of one user on a virtual proxy at once, use the QMC or the Proxy API's
+`DELETE /qps/{virtual proxy}/user/{directory}/{user id}`; this tool doesn't do that.
+
 ## Showing the page to others
 
 By default only the computer running the monitor can open the page (`127.0.0.1`). The page has
@@ -212,19 +263,19 @@ By default only the computer running the monitor can open the page (`127.0.0.1`)
 Everything except `sense.host` and `sense.certDir` has a sensible default. See the comments in
 [config.example.yaml](config.example.yaml).
 
-| Setting                                 | Default                         |                                                                        |
-| --------------------------------------- | ------------------------------- | ---------------------------------------------------------------------- |
-| `sense.host`                            | —                               | The central node. Proxy servers and virtual proxies are found from it. |
+| Setting                                 | Default                         |                                                                                                         |
+| --------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `sense.host`                            | —                               | The central node. Proxy servers and virtual proxies are found from it.                                  |
 | `sense.certDir`                         | —                               | Folder with `client.pem`, `client_key.pem`, `root.pem`. A relative path is relative to the config file. |
-| `sense.virtualProxies`                  | all                             | Only watch these virtual proxy prefixes.                               |
-| `outputs.web.host`, `outputs.web.port`  | `127.0.0.1`, `3939`             | Where the page listens.                                                |
-| `outputs.web.title`                     | server name                     | The name in the page header.                                           |
-| `outputs.web.timelineMinutes`           | 30                              | How far back a user's timeline reaches.                                |
-| `outputs.console.table`                 | `false`                         | Also print a table of users at every update.                           |
-| `poll.intervalSeconds`                  | 15                              | How often Sense is read.                                               |
-| `limit.sessions`, `limit.windowSeconds` | 5, 360                          | The limit and its window.                                              |
-| `limit.warnAt`, `limit.criticalAt`      | 4, 5                            | When a user shows as _one slot left_ and _at the limit_.               |
-| `limit.excludeUsers`                    | Sense's internal `sa_` accounts | Users never shown, as `DIRECTORY\userid`.                              |
+| `sense.virtualProxies`                  | all                             | Only watch these virtual proxy prefixes.                                                                |
+| `outputs.web.host`, `outputs.web.port`  | `127.0.0.1`, `3939`             | Where the page listens.                                                                                 |
+| `outputs.web.title`                     | server name                     | The name in the page header.                                                                            |
+| `outputs.web.timelineMinutes`           | 30                              | How far back a user's timeline reaches.                                                                 |
+| `outputs.console.table`                 | `false`                         | Also print a table of users at every update.                                                            |
+| `poll.intervalSeconds`                  | 15                              | How often Sense is read.                                                                                |
+| `limit.sessions`, `limit.windowSeconds` | 5, 360                          | The limit and its window.                                                                               |
+| `limit.warnAt`, `limit.criticalAt`      | 4, 5                            | When a user shows as _one slot left_ and _at the limit_.                                                |
+| `limit.excludeUsers`                    | Sense's internal `sa_` accounts | Users never shown, as `DIRECTORY\userid`.                                                               |
 
 ### Optional: pass alerts on to other systems
 
@@ -259,6 +310,12 @@ Neither is needed for the page.
 
 ## How it works
 
+[![How the session monitor works: it reads the Proxy (QPS) on every proxy node and the Repository (QRS) on the central node over HTTPS, joins sessions to licence usage records to count each user's slots, and pushes the result to a live web page over Server-Sent Events](src/web/how-it-works.svg)](src/web/how-it-works.svg)
+
+The same picture is on the page, under the **?** next to its title. A PNG copy for slides and
+posts is in [`docs/how-it-works.png`](docs/how-it-works.png), and a portrait version for narrow
+columns and social media in [`docs/how-it-works-narrow.png`](docs/how-it-works-narrow.png).
+
 Every 15 seconds the monitor reads Sense:
 
 - **The open sessions** on every proxy server and virtual proxy (Proxy API, port 4243).
@@ -276,7 +333,8 @@ On a large site, only records from the last half hour are read, the page draws 5
 and each user's timeline is only sent when it's opened. The page was checked with 1,000 simulated
 users.
 
-**Not covered yet:** sites with several proxy nodes are read, but this was tested on a single-node site. Analyzer capacity and token-based licences aren't read. Direct engine connections (port 4747) weren't checked.
+**Not covered yet:** sites with several proxy nodes are read, but this was tested on a single-node site.  
+Analyzer capacity and token-based licences aren't read. Direct engine connections (port 4747) weren't checked.
 
 ## For developers
 
@@ -300,15 +358,14 @@ loaded from the internet).
 ## About Ptarmigan Labs
 
 The session monitor is made by [Ptarmigan Labs](https://ptarmiganlabs.com), the makers of
-[Butler SOS](https://butler-sos.ptarmiganlabs.com). At [ptarmiganlabs.com](https://ptarmiganlabs.com)
-you'll find more free and open-source tools for Qlik Sense, blog posts about running Qlik Sense,
-and professional services when you want help getting the most out of it.
+[Butler SOS](https://butler-sos.ptarmiganlabs.com). At [ptarmiganlabs.com](https://ptarmiganlabs.com) you'll find more free and open-source tools for Qlik Sense, blog posts about
+running Qlik Sense, and professional services when you want help getting the most out of it.
 
 ## Credits
 
 - **Finding every proxy server and virtual proxy from the Repository** follows Ctrl-Q's `session-get` command ([ptarmiganlabs/ctrl-q](https://github.com/ptarmiganlabs/ctrl-q), MIT).
-- **Joining proxy sessions to licence usage records** is an idea from Christof Schwarz's sessionTerminator ([ChristofSchwarz/qs-OEM-tricks](https://github.com/ChristofSchwarz/qs-OEM-tricks)). No code was taken from it.
+- **Joining proxy sessions to licence usage records** is an idea from Christof Schwarz's sessionTerminator ([ChristofSchwarz/qs-OEM-tricks](https://github.com/ChristofSchwarz/qs-OEM-tricks)).
 
 ## Licence
 
-MIT, as Butler SOS.
+MIT, same as Butler SOS.

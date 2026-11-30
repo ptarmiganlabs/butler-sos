@@ -1,18 +1,48 @@
+import path from 'node:path';
 import { styleText } from 'node:util';
 import { Command, Option } from 'commander';
+import { extensions } from '#extensions';
+import { applyOptions } from '../extensions/apply.js';
+import {
+    BUILD_DATE,
+    EXTENSIONS_VERSION,
+    describeVersion,
+    versionStampLine,
+} from '../util/version-report.js';
+import { supportsColour } from '../util/terminal-colour.js';
+import { serviceArgumentsFrom } from '../windows-service/service-definition.js';
+import { runServiceCommand } from '../windows-service/windows-service.js';
 
 /**
  * Initializes command line parameters and parses them.
  *
+ * Options a variant build contributes through `#extensions` are added before parsing, so they are
+ * parsed, listed by `--help` and validated like core's own. `settings.versionReport` is what
+ * `--version` prints: the bare version for a stock build.
+ *
+ * `--install-service` and `--uninstall-service` are carried out here, like `--help`, and the
+ * process exits when they are done: they start nothing of Butler SOS itself.
+ *
  * @param {object} settings - The settings object to populate
+ * @param {object} [options] - Options, for tests.
+ * @param {typeof runServiceCommand} [options.runService] - Runs a service command, and returns
+ *     its exit code.
  */
-export function initCommandLine(settings) {
+export function initCommandLine(settings, { runService = runServiceCommand } = {}) {
+    settings.versionReport = describeVersion({
+        name: 'butler-sos',
+        version: settings.appVersion,
+        variant: extensions?.variant,
+        variantVersion: EXTENSIONS_VERSION,
+        buildDate: BUILD_DATE,
+    });
+
     const program = new Command();
     program
-        .version(settings.appVersion)
+        .version(settings.versionReport)
         .name('butler-sos')
         .description(
-            `Version: ${settings.appVersion}
+            `Version: ${versionStampLine(settings.versionReport)}
 
 Butler SenseOps Stats ("Butler-SOS") is a tool publishing operational Qlik Sense metrics to InfluxDB, Prometheus, New Relic and other destinations.
 
@@ -51,19 +81,109 @@ Configuration File:
         )
         .option('--new-relic-api-key <key...>', 'insert API key to use with New Relic')
         .option('--new-relic-account-id <id...>', 'New Relic account ID')
-        .option('--skip-config-verification', 'Disable config file verification', false);
+        .option('--skip-config-verification', 'Disable config file verification', false)
+        .addOption(
+            new Option(
+                '--check-config',
+                'check the config file and exit, without starting anything: exit code 0 when it is valid, 1 when it is not'
+            )
+                .default(false)
+                .conflicts('skipConfigVerification')
+        )
+        .addOption(
+            new Option(
+                '--on-invalid-config <action>',
+                'what to do when the config file is not valid: exit, or wait without starting any service'
+            )
+                .choices(['exit', 'wait'])
+                .default('exit')
+        )
+        .addOption(
+            new Option(
+                '--install-service',
+                'Windows only: install Butler SOS as a Windows service that runs with the other options given here, and start it. Needs an elevated prompt'
+            )
+                .default(false)
+                .conflicts(['checkConfig', 'uninstallService'])
+        )
+        .addOption(
+            new Option(
+                '--uninstall-service',
+                'Windows only: stop and remove the Butler SOS Windows service, keeping its logs. Needs an elevated prompt'
+            )
+                .default(false)
+                .conflicts(['checkConfig'])
+        )
+        .addOption(
+            new Option(
+                '--service-name <name>',
+                'with --install-service or --uninstall-service: the name of the service, so that one server can run several. Letters, digits, "-", "_" and "." (default: butler-sos)'
+            ).conflicts(['checkConfig'])
+        )
+        .addOption(
+            new Option(
+                '--service-display-name <text>',
+                'with --install-service: the name services.msc shows (default: the service name)'
+            ).conflicts(['checkConfig', 'uninstallService'])
+        )
+        .addOption(
+            new Option(
+                '--service-description <text>',
+                'with --install-service: the description services.msc shows'
+            ).conflicts(['checkConfig', 'uninstallService'])
+        );
+
+    applyOptions(program, extensions);
 
     // Parse command line params
     program.parse(process.argv);
     settings.options = program.opts();
 
+    const { serviceName, serviceDisplayName, serviceDescription } = settings.options;
+    const serviceOptionGiven = [serviceName, serviceDisplayName, serviceDescription].some(
+        (value) => value !== undefined
+    );
+    if (
+        serviceOptionGiven &&
+        !settings.options.installService &&
+        !settings.options.uninstallService
+    ) {
+        program.error(
+            'error: --service-name, --service-display-name and --service-description are only used with --install-service or --uninstall-service',
+            { code: 'butler-sos.serviceOptionWithoutCommand' }
+        );
+    }
+
     // Check if config file is provided - if not, show help, say what is missing and exit with
-    // a failure code, so that restart policies and scripts can tell Butler SOS did not start
-    if (!settings.options.configfile || settings.options.configfile.length === 0) {
+    // a failure code, so that restart policies and scripts can tell Butler SOS did not start.
+    // Removing the service needs none: it finds the service from its registry entry.
+    if (
+        !settings.options.uninstallService &&
+        (!settings.options.configfile || settings.options.configfile.length === 0)
+    ) {
         program.outputHelp({ error: true });
         program.error(formatErrorBlock(missingConfigFileMessage(process.env), process.stderr), {
             code: 'butler-sos.missingConfigFile',
         });
+    }
+
+    if (settings.options.installService || settings.options.uninstallService) {
+        const { args, refused } = serviceArgumentsFrom(program);
+        const configFile = settings.options.configfile
+            ? path.resolve(settings.options.configfile)
+            : undefined;
+        process.exit(
+            runService(settings.options.installService ? 'install' : 'uninstall', {
+                configFile,
+                args,
+                refused,
+                service: {
+                    name: serviceName,
+                    displayName: serviceDisplayName,
+                    description: serviceDescription,
+                },
+            })
+        );
     }
 }
 
@@ -71,10 +191,9 @@ Configuration File:
  * Frames an error message with rules above and below, so it stands out at the end of the help
  * text, and shows its first line in bold red.
  *
- * Colour is only used when the stream is a terminal that supports it, as its hasColors() reports
- * (which also honours NO_COLOR, FORCE_COLOR=0 and TERM=dumb), so logs and redirected output stay
- * plain text. The decision is made here rather than left to util.styleText, which colours any
- * stream at all when FORCE_COLOR is set.
+ * Colour is only used when the stream is a terminal that supports it (see supportsColour), so
+ * logs and redirected output stay plain text. The decision is not left to util.styleText, which
+ * colours any stream at all when FORCE_COLOR is set.
  *
  * @param {string} message - The error message; its first line is the headline
  * @param {object} stream - The stream the message will be written to, normally process.stderr
@@ -85,8 +204,7 @@ export function formatErrorBlock(message, stream) {
     const longestLine = Math.max(...lines.map((line) => line.length));
     const width = Math.min(longestLine, stream.columns || 100);
 
-    const useColour =
-        stream.isTTY === true && typeof stream.hasColors === 'function' && stream.hasColors();
+    const useColour = supportsColour(stream);
     /**
      * Applies a style when colour is used, and returns the text unchanged otherwise.
      *
