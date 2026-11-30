@@ -280,12 +280,18 @@ This also lets you upgrade one environment's Butler SOS at a time.
 Two programs cannot listen on the same port. Where the services run on one server, give each one's
 config file its own port for every feature it turns on:
 
-| Setting                                                          | Port in the template |
-| ---------------------------------------------------------------- | -------------------: |
-| `Butler-SOS.userEvents.udpServerConfig.portUserActivityEvents`   |                 9997 |
-| `Butler-SOS.logEvents.udpServerConfig.portLogEvents`             |                 9996 |
-| `Butler-SOS.prometheus.port`, and `nodeMetricsPort` if it is set |      9842 (and 9001) |
-| `Butler-SOS.configVisualisation.port`                            |                 3100 |
+| Setting                                                        |          Port in the template |
+| -------------------------------------------------------------- | ----------------------------: |
+| `Butler-SOS.userEvents.udpServerConfig.portUserActivityEvents` |                          9997 |
+| `Butler-SOS.logEvents.udpServerConfig.portLogEvents`           |                          9996 |
+| `Butler-SOS.prometheus.port`                                   |                          9842 |
+| `Butler-SOS.prometheus.nodeMetricsPort`                        | 9001, also when commented out |
+| `Butler-SOS.configVisualisation.port`                          |                          3100 |
+
+`nodeMetricsPort` needs the most care. With Prometheus turned on, Butler SOS serves a second
+endpoint, for its own Node.js metrics, on port 9001, also when `nodeMetricsPort` is not in the
+config file at all: the template has it commented out. So with Prometheus on in more than one
+service, uncomment `nodeMetricsPort` and give each service its own.
 
 Then point each Qlik Sense environment's log appenders and user activity events at the ports of
 its own Butler SOS.
