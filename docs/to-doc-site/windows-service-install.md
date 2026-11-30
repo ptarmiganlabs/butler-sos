@@ -46,8 +46,9 @@ From an elevated prompt, in the folder where `butler-sos.exe` is:
 ```
 
 Give `--install-service` the same options you want the service to run Butler SOS with. They are
-kept, except `--install-service` itself. A relative config file path is fine: it is turned into a
-full path for the service.
+kept, except the service options themselves: `--install-service`, and `--service-name`,
+`--service-display-name` and `--service-description`. A relative config file path is fine: it is
+turned into a full path for the service.
 
 ### What it checks first
 
@@ -177,7 +178,7 @@ If it has not exited after 15 seconds, the wrapper ends it.
 ## Running it as another account
 
 The service runs as LocalSystem. To run it as another account, change it in `services.msc`:
-open the `butler-sos` service, go to the _Log On_ tab, and choose _This account_. Then restart
+open the service (`butler-sos`, or the name you gave it), go to the _Log On_ tab, and choose _This account_. Then restart
 the service. That account needs to be able to:
 
 - read the config file and the certificate files;
@@ -219,9 +220,12 @@ If services.msc is open, Windows may list the service until it is closed.
   it also removes any wrapper files a failed install left in that config file's `service` folder
   (`service-<name>` for a service with a name of its own). Other services' folders are not
   touched.
-- A `butler-sos` service that Butler SOS did not install, for example one set up by hand with
-  another wrapper, is left alone. Remove it the way it was set up, for example with
-  `sc.exe delete butler-sos`.
+- A service that Butler SOS did not install, for example one set up by hand with another wrapper,
+  is left alone. Remove it the way it was set up, for example with `sc.exe delete butler-sos`.
+- The wrapper removes the service its `butler-sos-service.xml` names. If that file names another
+  service, for example because a `service` folder was copied from another instance, Butler SOS
+  runs nothing and says so, rather than stop and remove the other service. Put back the XML file
+  the service was installed with, or remove the service with `sc.exe delete <name>`.
 
 ---
 
@@ -239,8 +243,10 @@ Three options, used with `--install-service`, set that:
 | `--service-display-name <text>` | The name `services.msc` shows                                                             | The service name                                                                              |
 | `--service-description <text>`  | The description `services.msc` shows                                                      | _Butler SOS: real-time operational metrics and events from Qlik Sense Enterprise on Windows._ |
 
-- **The service name** is 1 to 256 letters (A to Z), digits, `-`, `_` and `.`, with no spaces. It
+- **The service name** is 1 to 80 letters (A to Z), digits, `-`, `_` and `.`, with no spaces. It
   starts with a letter or a digit, and does not end with `.`. For example: `butler-sos-prod`.
+  Windows allows longer names, but the name is also part of the service's folder, and the service
+  wrapper cannot use paths longer than 260 characters.
   Windows does not tell upper and lower case apart, so `Butler-SOS-Prod` is the same service as
   `butler-sos-prod`.
 - **The display name and description** can be any text, with spaces, but no line breaks and no
@@ -408,11 +414,15 @@ wrapper that does not match.
 | What you see                                                                                                                        | What it means                                                                                                                                                                                                                                                                              |
 | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `--install-service needs an elevated prompt`                                                                                        | Open PowerShell or the Command Prompt with _Run as administrator_.                                                                                                                                                                                                                         |
-| `A service named butler-sos exists already, and runs ...`                                                                           | Remove the existing service first.                                                                                                                                                                                                                                                         |
+| `A service named ... exists already, and runs ...`                                                                                  | Remove the existing service first.                                                                                                                                                                                                                                                         |
+| `The service name "..." cannot be used.`                                                                                            | Use 1 to 80 letters A to Z, digits, `-`, `_` and `.`, with no spaces. Start with a letter or digit, and do not end with `.`.                                                                                                                                                               |
+| `The display name contains "%"` (or `The description`), or `contains a line break or another control character`                     | Leave out the `%` or the line break. The service wrapper would read `%...%` as an environment variable.                                                                                                                                                                                    |
+| `--service-name, --service-display-name and --service-description are only used with --install-service or --uninstall-service`      | Add `--install-service` or `--uninstall-service`.                                                                                                                                                                                                                                          |
 | `The config file did not pass the check, so no service was installed.`                                                              | Fix the problems listed above that line, then install again.                                                                                                                                                                                                                               |
 | `--install-service is for Windows only.`                                                                                            | On Linux use systemd, on macOS launchd.                                                                                                                                                                                                                                                    |
 | `This build of Butler SOS does not include the service wrapper, WinSW.`                                                             | Use a Windows release of Butler SOS.                                                                                                                                                                                                                                                       |
-| `The butler-sos service was not installed by Butler SOS`                                                                            | Remove that service the way it was set up.                                                                                                                                                                                                                                                 |
+| `The ... service was not installed by Butler SOS`                                                                                   | Remove that service the way it was set up.                                                                                                                                                                                                                                                 |
+| `... but that wrapper's XML file is for the service ...`                                                                            | The service's `butler-sos-service.xml` names another service, and running its wrapper would remove that one. Nothing was changed. Put back the XML file the service was installed with, or remove the service with `sc.exe delete <name>`.                                                 |
 | `The service did not stop, so it was not removed.`                                                                                  | Stop it from `services.msc`. If it will not stop, end the `butler-sos-service.exe` that runs from that service's folder in Task Manager (the _Details_ tab can show each one's path) and run `--uninstall-service` again straight away: Windows starts the service again after 30 seconds. |
 | `Could not check whether a butler-sos service exists` (or `is installed`)                                                           | Butler SOS reads the service's registry entry with PowerShell. The reason follows the message; often PowerShell is blocked by policy.                                                                                                                                                      |
 | `These files could not be removed. Delete them by hand:`                                                                            | The service is removed, but a file was still in use. Delete the files listed once nothing uses them.                                                                                                                                                                                       |
