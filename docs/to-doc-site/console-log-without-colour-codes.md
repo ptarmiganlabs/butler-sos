@@ -55,7 +55,10 @@ service log and in `docker logs`; before, the colour codes sat between `error` a
 | In Docker, read with `docker logs` | No |
 | In Docker, started with `docker run -t` (or `tty: true` in Docker Compose) | Yes |
 | Output redirected to a file or piped to another program | No |
-| In a terminal with `NO_COLOR` set, or with `TERM=dumb` | No |
+| In a terminal with `NO_COLOR` set (and `FORCE_COLOR` not set), or with `TERM=dumb` | No |
+
+With `docker run -t` or `tty: true`, the container's output is a terminal, so `docker logs` shows
+the colour codes, as before. Remove `-t` or `tty: true` to get plain lines in `docker logs`.
 
 ---
 
@@ -63,6 +66,16 @@ service log and in `docker logs`; before, the colour codes sat between `error` a
 
 Set the environment variable `NO_COLOR` to any value, for example `NO_COLOR=1`. Butler SOS then
 writes plain lines to the terminal too. `FORCE_COLOR=0` does the same.
+
+`FORCE_COLOR` takes precedence over `NO_COLOR`: if `FORCE_COLOR` is set to a colour level such as
+`1`, `2` or `3`, `NO_COLOR` is ignored, lines stay coloured, and Node.js prints this warning at
+startup:
+
+```text
+Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+```
+
+To turn colour off, unset `FORCE_COLOR` or set it to `0`.
 
 There is no way to turn colour on where the output is not a terminal. `FORCE_COLOR=1` does not
 do it.

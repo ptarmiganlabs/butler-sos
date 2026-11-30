@@ -2,7 +2,8 @@
  * Whether text written to a stream should be coloured.
  *
  * Colour is used only when the stream is a terminal that supports it, as its hasColors() reports.
- * That also honours NO_COLOR, NODE_DISABLE_COLORS, FORCE_COLOR=0 and TERM=dumb. Anything else - a
+ * That also honours NO_COLOR, NODE_DISABLE_COLORS, FORCE_COLOR=0 and TERM=dumb, though Node lets
+ * FORCE_COLOR override NO_COLOR (and warns that it does). Anything else - a
  * file, a pipe, a Windows service's log or `docker logs` - gets plain text, because the escape
  * codes that make colour would show up there as clutter such as `[32minfo[39m`.
  *
