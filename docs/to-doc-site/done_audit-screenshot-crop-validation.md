@@ -39,7 +39,7 @@ the crop information only: an event can still be refused for other reasons, and 
   72,000 rows, scrolled to the bottom. These are accepted. Audit.qs asks Qlik Sense for an
   image taller by the scroll position, so a deep scroll usually produces a screenshot too
   large for Butler SOS to unpack. It is then stored as downloaded, without trimming; see
-  [Screenshot events: the size limit](audit-screenshot-size-limit.md).
+  [Screenshot events: the size limit](done_audit-screenshot-size-limit.md).
 - **No `crop` field at all.** Audit.qs always includes the field, but other clients posting
   to the audit API may leave it out. The screenshot is then stored untrimmed, as with `null`.
 
