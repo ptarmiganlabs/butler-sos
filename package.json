@@ -1,6 +1,6 @@
 {
     "name": "butler-sos",
-    "version": "15.3.0",
+    "version": "15.5.0",
     "description": "Butler SenseOps Stats (\"Butler SOS\") is a tool that publishes operational Qlik Sense metrics to InfluxDB (v1, v2, v3), Prometheus, New Relic and MQTT.",
     "main": "butler-sos.js",
     "engines": {
@@ -38,7 +38,9 @@
         "gitnexus:install": "node scripts/gitnexus.js install",
         "gitnexus:status": "node scripts/gitnexus.js status",
         "gitnexus:index": "node scripts/gitnexus.js index",
-        "gitnexus:refresh": "node scripts/gitnexus.js refresh"
+        "gitnexus:refresh": "node scripts/gitnexus.js refresh",
+        "notices:generate": "node scripts/generate-third-party-notices.mjs",
+        "notices:check": "node scripts/generate-third-party-notices.mjs --check"
     },
     "repository": {
         "type": "git",
@@ -103,7 +105,8 @@
         "systeminformation": "^5.33.16",
         "uuid": "^14.0.1",
         "winston": "^3.19.0",
-        "winston-daily-rotate-file": "^5.0.0"
+        "winston-daily-rotate-file": "^5.0.0",
+        "yaml": "^2.9.1"
     },
     "devDependencies": {
         "@eslint/eslintrc": "^3.3.6",
@@ -114,9 +117,9 @@
         "eslint": "^10.8.0",
         "eslint-config-prettier": "^10.1.8",
         "eslint-formatter-table": "^7.32.1",
-        "eslint-plugin-jsdoc": "^63.3.3",
+        "eslint-plugin-jsdoc": "^65.4.7",
         "eslint-plugin-prettier": "^5.5.6",
-        "globals": "^17.9.0",
+        "globals": "^17.14.0",
         "husky": "^9.1.7",
         "jest": "^30.4.2",
         "jsdoc-to-markdown": "^8.0.3",
@@ -126,7 +129,7 @@
         "npm-check-updates": "^23.0.1",
         "postject": "1.0.0-alpha.6",
         "prettier": "^3.9.6",
-        "snyk": "^1.1306.2"
+        "snyk": "^1.1308.4"
     },
     "overrides": {
         "glob@>=9.0.0 <14.0.2": "^14.0.4",

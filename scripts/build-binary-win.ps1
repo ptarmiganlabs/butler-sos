@@ -20,8 +20,12 @@ Write-Output "Step 1: Bundle source with esbuild..."
 node scripts/bundle.mjs bundle
 if ($LASTEXITCODE -ne 0) { throw "Bundling failed with exit code $LASTEXITCODE" }
 
-Write-Output "Step 2: Generate SEA blob..."
-node --experimental-sea-config src/sea-config.json
+Write-Output "Step 2: Generate SEA blob, with the WinSW service wrapper in it..."
+node scripts/fetch-winsw.mjs
+if ($LASTEXITCODE -ne 0) { throw "Fetching WinSW failed with exit code $LASTEXITCODE" }
+node scripts/bundle.mjs sea-config-win
+if ($LASTEXITCODE -ne 0) { throw "Writing the Windows SEA config failed with exit code $LASTEXITCODE" }
+node --experimental-sea-config build/sea-config-win.json
 if ($LASTEXITCODE -ne 0) { throw "Generating the SEA blob failed with exit code $LASTEXITCODE" }
 
 Write-Output "Step 3: Copy Node.js executable..."

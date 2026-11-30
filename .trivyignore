@@ -4,15 +4,25 @@
 # release scan fails and someone has to look, instead of an exception outliving its reason.
 # Delete an entry as soon as the image no longer contains the vulnerable version.
 
-# perl-base 5.36.0-7+deb12u3, fixed in 5.36.0-7+deb12u4. Debian has released the fix, but no
-# bookworm-slim image past the 7-day quarantine contains it yet: bookworm-20261005-slim, which
-# the runtime stage uses, still has deb12u3. Butler SOS never runs Perl; Debian installs it in
-# every image as an essential package. Dependabot offers the next dated bookworm-slim tag, and
-# once that tag has deb12u4 these entries match nothing and go.
-CVE-2026-8376 exp:2026-11-30
-CVE-2026-13221 exp:2026-11-30
-CVE-2026-42496 exp:2026-11-30
-CVE-2026-42497 exp:2026-11-30
-CVE-2026-48962 exp:2026-11-30
-CVE-2026-57432 exp:2026-11-30
-CVE-2026-57433 exp:2026-11-30
+# The PAM packages libpam0g, libpam-modules, libpam-modules-bin and libpam-runtime at
+# 1.5.2-6+deb12u2, fixed in 1.5.2-6+deb12u3; and libzstd1 1.5.4+dfsg2-5, fixed in
+# 1.5.4+dfsg2-5+deb12u1. Debian has released both fixes in bookworm-security only. No
+# bookworm-slim image contains them yet, up to and including bookworm-20261123-slim, because
+# those images are built from the main archive, which takes security fixes in at a point release.
+#
+# Butler SOS reaches neither: the container runs node directly, so nothing in it logs in through
+# PAM, and libzstd1 is there for apt and dpkg, which never run in the container. Node.js carries
+# its own zstd. Once Dependabot offers a dated bookworm-slim tag that contains both fixes, these
+# entries match nothing and go.
+CVE-2025-6020 exp:2027-01-31
+CVE-2026-124851 exp:2027-01-31
+
+# zlib1g 1:1.2.13.dfsg-1, fixed in 1:1.2.13.dfsg-1+deb12u1 (CVE-2026-85091, reported on
+# 2026-11-30, after the 15.4.0 scan). As above, the fix is in bookworm-security only, and no
+# bookworm-slim image has it yet, up to and including bookworm-20261123-slim.
+#
+# Butler SOS doesn't reach it: node is built with its own zlib and does not load the system
+# libz.so.1. In the image only apt, dpkg-deb, gpgv and the cramfs tools load it, and none of them
+# runs in the container. This entry goes with the PAM and zstd ones, once a bookworm-slim tag has
+# the fix.
+CVE-2026-85091 exp:2027-01-31

@@ -6,7 +6,7 @@ import { Option } from 'commander';
 
 jest.unstable_mockModule('#extensions', () => ({
     extensions: {
-        seamVersion: 1,
+        seamVersion: 2,
         variant: 'acme',
         options: [{ option: new Option('--extra-file <path>', 'an extra file') }],
         configSchema: {},

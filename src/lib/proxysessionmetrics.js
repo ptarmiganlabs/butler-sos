@@ -20,6 +20,27 @@ import { getCertificates, createCertificateOptions } from './cert-utils.js';
 import { logError } from './log-error.js';
 
 /**
+ * Puts tags on an InfluxDB v2 point: each tag that has a value, as text.
+ *
+ * The v2 session points carry the server tags (host, server_name, server_description and the
+ * server's own serverTags) on the points themselves, as the v1 and v3 points do. The batch
+ * writer sends them without any default tags.
+ *
+ * @param {Point} point - The point
+ * @param {object} tags - Tag names and values
+ *
+ * @returns {Point} The point, for chaining
+ */
+function tagPointV2(point, tags) {
+    for (const [name, value] of Object.entries(tags ?? {})) {
+        if (value !== undefined && value !== null) {
+            point.tag(name, String(value));
+        }
+    }
+    return point;
+}
+
+/**
  * Prepares user session metrics data for storage/forwarding to various destinations.
  *
  * This function processes raw session data from Qlik Sense and formats it into
@@ -85,23 +106,25 @@ function prepUserSessionMetrics(serverName, host, virtualProxy, body, tags) {
                 // Create data point for InfluxDB v2
 
                 userProxySessionsData.datapointInfluxdb = [
-                    new Point('user_session_summary')
-                        .tag(
-                            'user_session_virtual_proxy',
-                            userProxySessionsData.tags.user_session_virtual_proxy
-                        )
-                        .tag('user_session_host', userProxySessionsData.tags.user_session_host)
-                        .uintField('session_count', userProxySessionsData.sessionCount)
-                        .stringField('session_user_id_list', userProxySessionsData.uniqueUserList),
+                    tagPointV2(
+                        new Point('user_session_summary')
+                            .uintField('session_count', userProxySessionsData.sessionCount)
+                            .stringField(
+                                'session_user_id_list',
+                                userProxySessionsData.uniqueUserList
+                            ),
+                        userProxySessionsData.tags
+                    ),
 
-                    new Point('user_session_list')
-                        .tag(
-                            'user_session_virtual_proxy',
-                            userProxySessionsData.tags.user_session_virtual_proxy
-                        )
-                        .tag('user_session_host', userProxySessionsData.tags.user_session_host)
-                        .uintField('session_count', userProxySessionsData.sessionCount)
-                        .stringField('session_user_id_list', userProxySessionsData.uniqueUserList),
+                    tagPointV2(
+                        new Point('user_session_list')
+                            .uintField('session_count', userProxySessionsData.sessionCount)
+                            .stringField(
+                                'session_user_id_list',
+                                userProxySessionsData.uniqueUserList
+                            ),
+                        userProxySessionsData.tags
+                    ),
                 ];
             } else if (globals.config.get('Butler-SOS.influxdbConfig.version') === 3) {
                 // Create data points for InfluxDB v3
@@ -194,18 +217,15 @@ function prepUserSessionMetrics(serverName, host, virtualProxy, body, tags) {
                         };
                     } else if (globals.config.get('Butler-SOS.influxdbConfig.version') === 2) {
                         // Create data point for InfluxDB v2
-                        sessionDatapoint = new Point('user_session_details')
-                            .tag('user_session_id', bodyItem.SessionId)
-                            .tag('user_session_user_directory', bodyItem.UserDirectory)
-                            .tag('user_session_user_id', bodyItem.UserId)
-                            .tag(
-                                'user_session_virtual_proxy',
-                                userProxySessionsData.tags.user_session_virtual_proxy
-                            )
-                            .tag('user_session_host', userProxySessionsData.tags.user_session_host)
-                            .stringField('session_id', bodyItem.SessionId)
-                            .stringField('user_directory', bodyItem.UserDirectory)
-                            .stringField('user_id', bodyItem.UserId);
+                        // The server tags, the session's virtual proxy and host, and its own
+                        // session tags, as v1 writes them
+                        sessionDatapoint = tagPointV2(
+                            new Point('user_session_details')
+                                .stringField('session_id', bodyItem.SessionId)
+                                .stringField('user_directory', bodyItem.UserDirectory)
+                                .stringField('user_id', bodyItem.UserId),
+                            influxTags
+                        );
                     } else if (globals.config.get('Butler-SOS.influxdbConfig.version') === 3) {
                         // Create data point for InfluxDB v3
                         sessionDatapoint = new Point3('user_session_details')
