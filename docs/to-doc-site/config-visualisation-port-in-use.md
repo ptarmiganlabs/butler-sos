@@ -40,11 +40,17 @@ Two Butler SOS instances on one server, for example two Windows services, need a
 config visualisation server, as for every other server Butler SOS starts. The Windows service page
 lists the port settings to check.
 
-On Windows, this PowerShell command shows which program uses a port, here 3100:
+On Windows, this PowerShell command shows which program uses a port, here 3100. It prints nothing
+when no program listens on the port:
 
 ```powershell
-Get-Process -Id (Get-NetTCPConnection -LocalPort 3100 -State Listen).OwningProcess
+Get-NetTCPConnection -LocalPort 3100 -State Listen -ErrorAction SilentlyContinue |
+    ForEach-Object { Get-Process -Id $_.OwningProcess }
 ```
+
+A port that Windows' own web server (HTTP.sys) holds for another program, as for the Qlik Sense
+services, shows as `System`, process ID 4. `netsh http show servicestate` lists which program
+registered it.
 
 On Linux:
 
