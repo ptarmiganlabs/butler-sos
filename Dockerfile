@@ -28,7 +28,7 @@ RUN npm ci --omit=dev --ignore-scripts
 #
 # The Node.js binary needs only Debian's C and C++ runtime libraries (libc6, libstdc++6 and
 # libgcc-s1), which every slim image has. Keep both stages on the same Debian release, bookworm.
-FROM debian:bookworm-20261005-slim@sha256:7c7b2c966bc9ee8cedfeef67e0e279108992c77681fa595db4a9d65c06ccc587
+FROM debian:bookworm-20261104-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc
 
 # Add metadata about the image
 LABEL maintainer="Göran Sander mountaindude@ptarmiganlabs.com"
@@ -54,6 +54,12 @@ WORKDIR /nodeapp
 # Copy only necessary files from build stage
 COPY --from=build --chown=node:node /nodeapp/node_modules ./node_modules
 COPY --chown=node:node . .
+
+# The default log folder and crash dump folder, owned by the user Butler SOS runs as. /nodeapp
+# itself belongs to root, so Butler SOS could not create them, and stopped at startup unless a
+# volume was mounted at /nodeapp/log. A volume mounted at either path still replaces the folder.
+RUN mkdir -p /nodeapp/log /nodeapp/crash_dumps \
+    && chown node:node /nodeapp/log /nodeapp/crash_dumps
 
 # Use the non-root user created above
 USER node

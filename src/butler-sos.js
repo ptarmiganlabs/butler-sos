@@ -28,11 +28,23 @@ import { initAuditInfluxDestination } from './lib/audit-destinations/influxdb/in
 import { setupUdpEventsStorage } from './lib/udp-event.js';
 import { setupUdpQueueMetricsStorage } from './lib/influxdb/index.js';
 import { logError } from './lib/log-error.js';
+import { versionStampLine } from './lib/util/version-report.js';
 import {
-    handleUncaughtException,
+    handleStartupFailure,
     registerProcessSafetyNet,
     setGlobalsRef,
 } from './lib/process-safety-net.js';
+import { extensions } from '#extensions';
+import {
+    createAfterStartContext,
+    createStartContext,
+    hasAfterStart,
+    runAfterStart,
+} from './lib/extensions/apply.js';
+import { createExtensionWriters } from './lib/extension-writers.js';
+import { waitWithInvalidConfig } from './lib/invalid-config-wait.js';
+import { redactSensitivePatterns } from './lib/secret-patterns.js';
+import { registerStopHandler } from './lib/stop-handler.js';
 
 // Suppress experimental warnings
 // https://stackoverflow.com/questions/55778283/how-to-disable-warnings-when-node-is-launched-via-a-global-shell-script
@@ -103,6 +115,17 @@ async function mainScript() {
     // rejections are logged through the real logger rather than console.error.
     setGlobalsRef(globals);
 
+    // Stop messages go to the real logger from here on, in the "config not valid" state too, and a
+    // stop from here on exits 0. Before this point (a --check-config run, say), a stop is an
+    // interruption and exits 130 or 143.
+    stopHandler.useLogger(globals.logger);
+
+    // A config that is not valid, under --on-invalid-config wait: start nothing, and stay up.
+    if (globals.configValid === false) {
+        waitWithInvalidConfig(globals);
+        return;
+    }
+
     globals.logger.verbose(`START: Globals init done: ${globals.initialised}`);
 
     // Ensure that initialisation of globals is complete
@@ -161,7 +184,9 @@ async function mainScript() {
         globals.logger.info('--------------------------------------');
         globals.logger.info('Starting Butler SOS');
         globals.logger.info(`Log level         : ${globals.getLoggingLevel()}`);
-        globals.logger.info(`App version       : ${globals.appVersion}`);
+        globals.logger.info(
+            `App version       : ${versionStampLine(globals.versionReport ?? globals.appVersion)}`
+        );
         globals.logger.info(`Instance ID       : ${globals.hostInfo.id}`);
         globals.logger.info(`Running in Docker : ${globals.hostInfo.isRunningInDocker}`);
         globals.logger.info('');
@@ -368,6 +393,23 @@ async function mainScript() {
 
     // Set up UDP queue metrics storage, if enabled
     const udpQueueMetricsIntervalIds = setupUdpQueueMetricsStorage();
+
+    // A variant build's step after startup, if it has one. It runs last, once every service above
+    // is up, and gets core's InfluxDB and MQTT outputs to write through. Butler SOS is running by
+    // now, so a failure is reported and does not stop it. The stock build has no step, and builds
+    // nothing for one.
+    if (hasAfterStart(extensions)) {
+        await runAfterStart(
+            extensions,
+            createAfterStartContext(createStartContext(globals), createExtensionWriters(globals)),
+            (err) =>
+                globals.logger.error(
+                    `EXTENSIONS: The step after startup failed, and Butler SOS carries on without it: ${redactSensitivePatterns(
+                        globals.getErrorMessage(err)
+                    )}`
+                )
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -376,11 +418,17 @@ async function mainScript() {
 // ---------------------------------------------------------------------------
 registerProcessSafetyNet();
 
+// Ctrl+C and SIGTERM stop Butler SOS cleanly: it logs that it is stopping and that it stopped, and
+// exits 0. The Windows service wrapper stops it with Ctrl+C, and docker stop and systemd with
+// SIGTERM. Registered before mainScript() so that a stop during startup is handled too.
+const stopHandler = registerStopHandler();
+
 // A startup failure must exit non-zero. Without this catch the rejection falls through to
 // the unhandledRejection handler, which by design logs and keeps running — so nothing is
 // listening, the event loop drains, and the process exits 0. Docker `restart: on-failure`
 // and systemd `Restart=on-failure` both read that as a clean shutdown and never restart.
 //
-// handleUncaughtException is used rather than logFatal because it is hardened for the
-// pre-init case: startup can fail before globals (and its logger) exist.
-mainScript().catch(handleUncaughtException);
+// handleStartupFailure is used rather than logFatal because it is hardened for the pre-init
+// case: startup can fail before globals (and its logger) exist. It reports an expected refusal
+// to start as one line, and hands anything else to handleUncaughtException.
+mainScript().catch(handleStartupFailure);

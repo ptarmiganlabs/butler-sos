@@ -1,4 +1,5 @@
 import { jest, describe, expect, test, beforeEach, afterEach } from '@jest/globals';
+import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { stripVTControlCharacters } from 'node:util';
 
@@ -219,5 +220,281 @@ describe('initCommandLine', () => {
 
         expect(settings.options.configfile).toBe('production.yaml');
         expect(exitSpy).not.toHaveBeenCalled();
+    });
+
+    test('reports the bare version, as it always has', () => {
+        process.argv = ['node', 'butler-sos.js', '-c', 'production.yaml'];
+        const settings = { appVersion: '1.2.3' };
+
+        initCommandLine(settings);
+
+        expect(settings.versionReport).toBe('1.2.3');
+    });
+
+    test('starts and exits as it always has unless told otherwise', () => {
+        process.argv = ['node', 'butler-sos.js', '-c', 'production.yaml'];
+        const settings = { appVersion: '1.2.3' };
+
+        initCommandLine(settings);
+
+        expect(settings.options.checkConfig).toBe(false);
+        expect(settings.options.onInvalidConfig).toBe('exit');
+    });
+
+    test('takes --check-config and --on-invalid-config wait', () => {
+        process.argv = [
+            'node',
+            'butler-sos.js',
+            '-c',
+            'production.yaml',
+            '--check-config',
+            '--on-invalid-config',
+            'wait',
+        ];
+        const settings = { appVersion: '1.2.3' };
+
+        initCommandLine(settings);
+
+        expect(settings.options.checkConfig).toBe(true);
+        expect(settings.options.onInvalidConfig).toBe('wait');
+    });
+
+    test('refuses an --on-invalid-config action it does not know', () => {
+        process.argv = ['node', 'butler-sos.js', '-c', 'p.yaml', '--on-invalid-config', 'retry'];
+
+        expect(() => initCommandLine({ appVersion: '1.2.3' })).toThrow('process.exit(1)');
+        const stderr = stderrSpy.mock.calls.map((call) => call[0]).join('');
+        expect(stderr).toContain('Allowed choices are exit, wait.');
+    });
+
+    test('refuses --check-config together with --skip-config-verification', () => {
+        // A check that skips the checks would always say the config is valid.
+        process.argv = [
+            'node',
+            'butler-sos.js',
+            '-c',
+            'p.yaml',
+            '--check-config',
+            '--skip-config-verification',
+        ];
+
+        expect(() => initCommandLine({ appVersion: '1.2.3' })).toThrow('process.exit(1)');
+        const stderr = stderrSpy.mock.calls.map((call) => call[0]).join('');
+        expect(stderr).toMatch(/--check-config.*cannot be used with.*--skip-config-verification/);
+    });
+
+    describe('--install-service and --uninstall-service', () => {
+        test('hands the install the service arguments, with the config file as a full path, and exits with its code', () => {
+            process.argv = [
+                'node',
+                'butler-sos.js',
+                '--install-service',
+                '-c',
+                'config/production.yaml',
+                '--on-invalid-config',
+                'wait',
+            ];
+            const runService = jest.fn(() => 0);
+
+            expect(() => initCommandLine({ appVersion: '1.2.3' }, { runService })).toThrow(
+                'process.exit(0)'
+            );
+
+            const configFile = path.resolve('config/production.yaml');
+            expect(runService).toHaveBeenCalledWith('install', {
+                configFile,
+                args: ['--configfile', configFile, '--on-invalid-config', 'wait'],
+                refused: [],
+                service: { name: undefined, displayName: undefined, description: undefined },
+            });
+        });
+
+        test('hands the install the service name, display name and description, apart from the service arguments', () => {
+            process.argv = [
+                'node',
+                'butler-sos.js',
+                '--install-service',
+                '-c',
+                'p.yaml',
+                '--service-name',
+                'butler-sos-prod',
+                '--service-display-name',
+                'Butler SOS (production)',
+                '--service-description',
+                'Metrics from the production cluster',
+            ];
+            const runService = jest.fn(() => 0);
+
+            expect(() => initCommandLine({ appVersion: '1.2.3' }, { runService })).toThrow(
+                'process.exit(0)'
+            );
+
+            const [, request] = runService.mock.calls[0];
+            expect(request.service).toEqual({
+                name: 'butler-sos-prod',
+                displayName: 'Butler SOS (production)',
+                description: 'Metrics from the production cluster',
+            });
+            expect(request.args).toEqual(['--configfile', path.resolve('p.yaml')]);
+        });
+
+        test('hands the removal the service name', () => {
+            process.argv = [
+                'node',
+                'butler-sos.js',
+                '--uninstall-service',
+                '--service-name',
+                'butler-sos-prod',
+            ];
+            const runService = jest.fn(() => 0);
+
+            expect(() => initCommandLine({ appVersion: '1.2.3' }, { runService })).toThrow(
+                'process.exit(0)'
+            );
+            expect(runService.mock.calls[0][1].service.name).toBe('butler-sos-prod');
+        });
+
+        test('refuses the service options without --install-service or --uninstall-service', () => {
+            for (const option of [
+                ['--service-name', 'prod'],
+                ['--service-display-name', 'Prod'],
+                ['--service-description', 'Prod'],
+            ]) {
+                process.argv = ['node', 'butler-sos.js', '-c', 'p.yaml', ...option];
+                const runService = jest.fn();
+
+                expect(() => initCommandLine({ appVersion: '1.2.3' }, { runService })).toThrow(
+                    'process.exit(1)'
+                );
+                expect(runService).not.toHaveBeenCalled();
+            }
+            const stderr = stderrSpy.mock.calls.map((call) => call[0]).join('');
+            expect(stderr).toContain('are only used with --install-service or --uninstall-service');
+        });
+
+        test('refuses --service-name together with --check-config', () => {
+            process.argv = [
+                'node',
+                'butler-sos.js',
+                '-c',
+                'p.yaml',
+                '--check-config',
+                '--service-name',
+                'butler-sos-prod',
+            ];
+            const runService = jest.fn();
+
+            expect(() => initCommandLine({ appVersion: '1.2.3' }, { runService })).toThrow(
+                'process.exit(1)'
+            );
+            expect(runService).not.toHaveBeenCalled();
+            const stderr = stderrSpy.mock.calls.map((call) => call[0]).join('');
+            expect(stderr).toMatch(/--service-name.*cannot be used with.*--check-config/);
+        });
+
+        test('refuses a display name or description with --uninstall-service, which only needs the name', () => {
+            for (const option of ['--service-display-name', '--service-description']) {
+                process.argv = ['node', 'butler-sos.js', '--uninstall-service', option, 'x'];
+                const runService = jest.fn();
+
+                expect(() => initCommandLine({ appVersion: '1.2.3' }, { runService })).toThrow(
+                    'process.exit(1)'
+                );
+                expect(runService).not.toHaveBeenCalled();
+            }
+        });
+
+        test('passes on a failed install as exit code 1', () => {
+            process.argv = ['node', 'butler-sos.js', '--install-service', '-c', 'p.yaml'];
+
+            expect(() => initCommandLine({ appVersion: '1.2.3' }, { runService: () => 1 })).toThrow(
+                'process.exit(1)'
+            );
+        });
+
+        test('lists the New Relic options as refused, so that no API key is written to the XML', () => {
+            process.argv = [
+                'node',
+                'butler-sos.js',
+                '--install-service',
+                '-c',
+                'p.yaml',
+                '--new-relic-api-key',
+                'NRAK-1',
+            ];
+            const runService = jest.fn(() => 1);
+
+            expect(() => initCommandLine({ appVersion: '1.2.3' }, { runService })).toThrow();
+
+            const [, request] = runService.mock.calls[0];
+            expect(request.refused.map((r) => r.flag)).toEqual(['--new-relic-api-key']);
+            expect(request.args).not.toContain('NRAK-1');
+        });
+
+        test('still needs a config file to install', () => {
+            process.argv = ['node', 'butler-sos.js', '--install-service'];
+            const runService = jest.fn();
+
+            expect(() => initCommandLine({ appVersion: '1.2.3' }, { runService })).toThrow(
+                'process.exit(1)'
+            );
+            expect(runService).not.toHaveBeenCalled();
+        });
+
+        test('removes the service without a config file, as it finds it from the registry', () => {
+            process.argv = ['node', 'butler-sos.js', '--uninstall-service'];
+            const runService = jest.fn(() => 0);
+
+            expect(() => initCommandLine({ appVersion: '1.2.3' }, { runService })).toThrow(
+                'process.exit(0)'
+            );
+            expect(runService).toHaveBeenCalledWith('uninstall', {
+                configFile: undefined,
+                args: [],
+                refused: [],
+                service: { name: undefined, displayName: undefined, description: undefined },
+            });
+        });
+
+        test('refuses --install-service together with --check-config or --uninstall-service', () => {
+            for (const other of ['--check-config', '--uninstall-service']) {
+                process.argv = [
+                    'node',
+                    'butler-sos.js',
+                    '-c',
+                    'p.yaml',
+                    '--install-service',
+                    other,
+                ];
+                const runService = jest.fn();
+
+                expect(() => initCommandLine({ appVersion: '1.2.3' }, { runService })).toThrow(
+                    'process.exit(1)'
+                );
+                expect(runService).not.toHaveBeenCalled();
+            }
+        });
+
+        test('refuses --uninstall-service together with --check-config, which reads as a dry run', () => {
+            process.argv = ['node', 'butler-sos.js', '--uninstall-service', '--check-config'];
+            const runService = jest.fn();
+
+            expect(() => initCommandLine({ appVersion: '1.2.3' }, { runService })).toThrow(
+                'process.exit(1)'
+            );
+            expect(runService).not.toHaveBeenCalled();
+            const stderr = stderrSpy.mock.calls.map((call) => call[0]).join('');
+            expect(stderr).toMatch(/--uninstall-service.*cannot be used with.*--check-config/);
+        });
+
+        test('says in --help that both are for Windows', () => {
+            process.argv = ['node', 'butler-sos.js', '--help'];
+
+            expect(() => initCommandLine({ appVersion: '1.2.3' })).toThrow('process.exit(0)');
+
+            const help = stdoutSpy.mock.calls.map((call) => call[0]).join('');
+            expect(help).toMatch(/--install-service\s+Windows only/);
+            expect(help).toMatch(/--uninstall-service\s+Windows only/);
+        });
     });
 });

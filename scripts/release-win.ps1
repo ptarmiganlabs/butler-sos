@@ -26,11 +26,19 @@ $binary = "./$name.exe"
 $extras = './win64-extras'
 
 # -------------------
-# Bundle the app into one file, and turn that into the blob the executable carries.
-./node_modules/.bin/esbuild "src/bundle.js" --bundle --outfile=build.cjs --format=cjs --platform=node --target=node22 --inject:./src/lib/import-meta-url.js --define:import.meta.url=import_meta_url
-if ($LASTEXITCODE -ne 0) { throw "esbuild failed with exit code $LASTEXITCODE" }
+# Bundle the app into one file, and turn that into the blob the executable carries. The Windows
+# blob also carries WinSW, the service wrapper --install-service writes: fetch-winsw.mjs downloads
+# the pinned release and refuses any other file, and sea-config-win writes the config that adds it.
+node scripts/bundle.mjs bundle
+if ($LASTEXITCODE -ne 0) { throw "Bundling failed with exit code $LASTEXITCODE" }
 
-node --experimental-sea-config src/sea-config.json
+node scripts/fetch-winsw.mjs
+if ($LASTEXITCODE -ne 0) { throw "Fetching WinSW failed with exit code $LASTEXITCODE" }
+
+node scripts/bundle.mjs sea-config-win
+if ($LASTEXITCODE -ne 0) { throw "Writing the Windows SEA config failed with exit code $LASTEXITCODE" }
+
+node --experimental-sea-config build/sea-config-win.json
 if ($LASTEXITCODE -ne 0) { throw "Generating the SEA blob failed with exit code $LASTEXITCODE" }
 
 # -------------------
@@ -48,18 +56,19 @@ if (-not $signtool) { throw 'signtool.exe not found. Install the signing tools f
 & $signtool.FullName remove /s $binary
 if ($LASTEXITCODE -ne 0) { throw "signtool remove failed with exit code $LASTEXITCODE" }
 
-npx --no-install postject $binary NODE_SEA_BLOB sea-prep.blob --sentinel-fuse NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2
-if ($LASTEXITCODE -ne 0) { throw "postject failed with exit code $LASTEXITCODE" }
+node scripts/bundle.mjs inject $binary
+if ($LASTEXITCODE -ne 0) { throw "Injecting the SEA blob failed with exit code $LASTEXITCODE" }
 
 # -------------------
 # Smoke-test it. A binary that cannot start is not worth signing, and this is the cheapest check
-# that postject produced something that runs. Some line of its output must be the version being
-# built and nothing else: a bare substring match would also accept 15.1.10 for 15.1.1, or an error
-# message that happens to mention the version.
+# that postject produced something that runs. Its report must say it is the version being built:
+# Test-VersionReport (scripts/lib/version-report.ps1) has the rule, for a stock build and for a
+# variant build alike, and scripts/diag/win-version-check.ps1 checks it.
+. "$PSScriptRoot/lib/version-report.ps1"
 $expected = node -p "require('./package.json').version"
 $reported = (& $binary --version | Out-String).Trim()
 if ($LASTEXITCODE -ne 0) { throw "The built binary failed to run: --version exited $LASTEXITCODE." }
-if ($reported -notmatch "(?m)^\s*v?$([regex]::Escape($expected))\s*$") {
+if (-not (Test-VersionReport -Report $reported -Version $expected)) {
     throw "The built binary reports version '$reported', expected '$expected'."
 }
 Write-Host "smoke test: --version reports $reported"
