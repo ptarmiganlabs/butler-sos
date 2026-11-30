@@ -113,6 +113,24 @@ Configuration File:
             )
                 .default(false)
                 .conflicts(['checkConfig'])
+        )
+        .addOption(
+            new Option(
+                '--service-name <name>',
+                'with --install-service or --uninstall-service: the name of the service, so that one server can run several. Letters, digits, "-", "_" and "." (default: butler-sos)'
+            ).conflicts(['checkConfig'])
+        )
+        .addOption(
+            new Option(
+                '--service-display-name <text>',
+                'with --install-service: the name services.msc shows (default: the service name)'
+            ).conflicts(['checkConfig', 'uninstallService'])
+        )
+        .addOption(
+            new Option(
+                '--service-description <text>',
+                'with --install-service: the description services.msc shows'
+            ).conflicts(['checkConfig', 'uninstallService'])
         );
 
     applyOptions(program, extensions);
@@ -120,6 +138,21 @@ Configuration File:
     // Parse command line params
     program.parse(process.argv);
     settings.options = program.opts();
+
+    const { serviceName, serviceDisplayName, serviceDescription } = settings.options;
+    const serviceOptionGiven = [serviceName, serviceDisplayName, serviceDescription].some(
+        (value) => value !== undefined
+    );
+    if (
+        serviceOptionGiven &&
+        !settings.options.installService &&
+        !settings.options.uninstallService
+    ) {
+        program.error(
+            'error: --service-name, --service-display-name and --service-description are only used with --install-service or --uninstall-service',
+            { code: 'butler-sos.serviceOptionWithoutCommand' }
+        );
+    }
 
     // Check if config file is provided - if not, show help, say what is missing and exit with
     // a failure code, so that restart policies and scripts can tell Butler SOS did not start.
@@ -144,6 +177,11 @@ Configuration File:
                 configFile,
                 args,
                 refused,
+                service: {
+                    name: serviceName,
+                    displayName: serviceDisplayName,
+                    description: serviceDescription,
+                },
             })
         );
     }

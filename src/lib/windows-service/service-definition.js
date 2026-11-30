@@ -8,12 +8,50 @@
 import path from 'node:path';
 import { SECRET_KEY_NAME_REGEX } from '../secret-patterns.js';
 
-/** The service's id and name, and the name of the registry key under Services. */
+/**
+ * The service's name when none is given: WinSW's id, and the name of the registry key under
+ * Services.
+ */
 export const SERVICE_ID = 'butler-sos';
 
-/** The one-line description the service has in services.msc. */
+/** The one-line description the service has in services.msc when none is given. */
 export const SERVICE_DESCRIPTION =
     'Butler SOS: real-time operational metrics and events from Qlik Sense Enterprise on Windows.';
+
+/** The longest display name Windows takes, in characters. */
+const MAX_DISPLAY_NAME_LENGTH = 256;
+
+/**
+ * The longest service name Butler SOS takes, in characters. Windows takes 256, but the name is
+ * also part of the service's folder, `service-<name>`, and the wrapper (WinSW for .NET Framework
+ * 4.6.1) cannot use a path longer than 260 characters. 80 leaves room for the config folder.
+ */
+const MAX_SERVICE_NAME_LENGTH = 80;
+
+/**
+ * What a service name may be: letters, digits, `-`, `_` and `.`, starting with a letter or digit
+ * and not ending with `.`. That keeps it valid for Windows, and safe in a registry path, a
+ * PowerShell string and a folder name: Windows drops a trailing dot from a folder name, so
+ * `prod.` and `prod` would share a folder.
+ */
+const SERVICE_NAME_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?$/;
+
+/**
+ * Control characters, such as a line break, which have no place in a name or description: the C0
+ * and C1 controls, and the Unicode line and paragraph separators.
+ */
+const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+
+/**
+ * Whether a name is the default service, `butler-sos`. Windows names are not case sensitive, so
+ * `Butler-SOS` is that service too.
+ *
+ * @param {string} serviceName - The service's name.
+ * @returns {boolean} True for the default service.
+ */
+export function isDefaultServiceName(serviceName) {
+    return serviceName.toLowerCase() === SERVICE_ID;
+}
 
 /**
  * The wrapper's base name. WinSW finds its configuration by its own name, so
@@ -21,8 +59,17 @@ export const SERVICE_DESCRIPTION =
  */
 export const WRAPPER_BASE_NAME = 'butler-sos-service';
 
-/** The command-line options that ask for a service install or removal, by attribute name. */
-const SERVICE_OPTION_KEYS = new Set(['installService', 'uninstallService']);
+/**
+ * The command-line options that ask for a service install or removal, or say which service, by
+ * attribute name. None of them is on the service's own command line.
+ */
+const SERVICE_OPTION_KEYS = new Set([
+    'installService',
+    'uninstallService',
+    'serviceName',
+    'serviceDisplayName',
+    'serviceDescription',
+]);
 
 /**
  * An option whose value is a file or folder, recognised by the name of its value in the option's
@@ -177,6 +224,78 @@ function optionValues(option, value, resolvePath) {
 }
 
 /**
+ * @typedef {object} ServiceIdentity
+ * @property {string} name - The service's name: WinSW's id, the registry key under Services, and
+ *     what `sc.exe` and `Get-Service` use.
+ * @property {string} displayName - The name services.msc shows.
+ * @property {string} description - The description services.msc shows.
+ */
+
+/**
+ * Works out which service to install or remove, from the service options given, and checks it.
+ *
+ * A name that is left out is `butler-sos`, a display name left out is the name, and a description
+ * left out is the usual one. The name must be a valid Windows service name, see
+ * {@link SERVICE_NAME_PATTERN}. A display name or description given must not be empty, have a
+ * line break, or have a `%`, which WinSW would read as an environment variable.
+ *
+ * @param {object} [options] - The service options, as given on the command line.
+ * @param {string} [options.name] - `--service-name`.
+ * @param {string} [options.displayName] - `--service-display-name`.
+ * @param {string} [options.description] - `--service-description`.
+ * @returns {{ service: ServiceIdentity, problems: string[] }} The service, and one line per value
+ *     that cannot be used. Empty when all can.
+ */
+export function serviceIdentityFrom({ name, displayName, description } = {}) {
+    const service = {
+        name: name ?? SERVICE_ID,
+        displayName: displayName ?? (name || SERVICE_ID),
+        description: description ?? SERVICE_DESCRIPTION,
+    };
+
+    const problems = [];
+    if (service.name.length > MAX_SERVICE_NAME_LENGTH || !SERVICE_NAME_PATTERN.test(service.name)) {
+        problems.push(
+            `The service name "${service.name}" cannot be used. A service name is 1 to ${MAX_SERVICE_NAME_LENGTH} letters, digits, "-", "_" and ".", with no spaces, starts with a letter or digit, and does not end with ".". For example: butler-sos-prod`
+        );
+    }
+
+    // A display name left out is the name, which the check above covers.
+    const freeText = [
+        ['The display name', displayName, MAX_DISPLAY_NAME_LENGTH],
+        ['The description', description, undefined],
+    ].filter(([, value]) => value !== undefined);
+
+    for (const [label, value, max] of freeText) {
+        if (value.trim() === '') {
+            problems.push(`${label} is empty. Leave the option out to use the default.`);
+        } else if (CONTROL_CHARACTERS.test(value)) {
+            problems.push(`${label} contains a line break or another control character.`);
+        } else if (max !== undefined && value.length > max) {
+            problems.push(`${label} is longer than ${max} characters.`);
+        }
+    }
+
+    problems.push(...valuesWinswWouldChange(freeText.map(([label, value]) => ({ label, value }))));
+
+    return { service, problems };
+}
+
+/**
+ * The folder, beside the config file, that holds a service's wrapper, XML and logs.
+ *
+ * The service named `butler-sos` keeps `service`, as before there could be several. Any other
+ * gets `service-<name>`, so that services installed from config files in one folder do not
+ * overwrite each other's files. See {@link isDefaultServiceName}.
+ *
+ * @param {string} serviceName - The service's name.
+ * @returns {string} The folder's name.
+ */
+export function serviceFolderName(serviceName) {
+    return isDefaultServiceName(serviceName) ? 'service' : `service-${serviceName}`;
+}
+
+/**
  * Escapes text for an XML element's content or an attribute value.
  *
  * @param {string} text - The text.
@@ -224,13 +343,20 @@ export function valuesWinswWouldChange(values) {
  *
  * It runs as LocalSystem, as no account is set.
  *
- * @param {object} service - The service.
- * @param {string} service.executable - The full path of the program to run.
- * @param {string[]} service.args - Its arguments.
- * @param {string} service.workingDirectory - The folder to run it in.
+ * @param {object} definition - The service.
+ * @param {ServiceIdentity} [definition.service] - Its name, display name and description. The
+ *     defaults when left out.
+ * @param {string} definition.executable - The full path of the program to run.
+ * @param {string[]} definition.args - Its arguments.
+ * @param {string} definition.workingDirectory - The folder to run it in.
  * @returns {string} The XML.
  */
-export function buildServiceXml({ executable, args, workingDirectory }) {
+export function buildServiceXml({
+    service = serviceIdentityFrom().service,
+    executable,
+    args,
+    workingDirectory,
+}) {
     return `<?xml version="1.0" encoding="UTF-8"?>
 <!--
   The Windows service for Butler SOS, run by WinSW. Butler SOS wrote this file when it installed
@@ -238,9 +364,9 @@ export function buildServiceXml({ executable, args, workingDirectory }) {
   than by hand.
 -->
 <service>
-  <id>${SERVICE_ID}</id>
-  <name>${SERVICE_ID}</name>
-  <description>${escapeXml(SERVICE_DESCRIPTION)}</description>
+  <id>${escapeXml(service.name)}</id>
+  <name>${escapeXml(service.displayName)}</name>
+  <description>${escapeXml(service.description)}</description>
   <executable>${escapeXml(executable)}</executable>
   <arguments>${escapeXml(joinWindowsArguments(args))}</arguments>
   <workingdirectory>${escapeXml(workingDirectory)}</workingdirectory>
@@ -265,15 +391,40 @@ export function buildServiceXml({ executable, args, workingDirectory }) {
  * original was deleted. WinSW reads the service id from it; the executable is never run.
  *
  * @param {string} executable - The full path of Butler SOS.
+ * @param {string} [serviceName] - The service's name.
  * @returns {string} The XML.
  */
-export function buildRemovalXml(executable) {
+export function buildRemovalXml(executable, serviceName = SERVICE_ID) {
     return `<?xml version="1.0" encoding="UTF-8"?>
 <!-- Written again by Butler SOS, to remove the service. -->
 <service>
-  <id>${SERVICE_ID}</id>
-  <name>${SERVICE_ID}</name>
+  <id>${escapeXml(serviceName)}</id>
+  <name>${escapeXml(serviceName)}</name>
   <executable>${escapeXml(executable)}</executable>
 </service>
 `;
+}
+
+/**
+ * Reads the service id from a WinSW configuration: the service the wrapper beside it acts on.
+ *
+ * WinSW stops, starts and removes the service its XML names, whatever service the wrapper was
+ * reached through, so this is what a removal checks before it runs the wrapper.
+ *
+ * @param {string} xml - The XML.
+ * @returns {string|null} The id, or null when the XML has none.
+ */
+export function serviceIdFromXml(xml) {
+    // Trimmed here rather than in the pattern: `\s*` on both sides of a lazy group backtracks
+    // quadratically on a long run of spaces.
+    const id = /<id>([^<]*)<\/id>/.exec(String(xml))?.[1].trim();
+    if (!id) {
+        return null;
+    }
+    return id
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&apos;', "'")
+        .replaceAll('&amp;', '&');
 }

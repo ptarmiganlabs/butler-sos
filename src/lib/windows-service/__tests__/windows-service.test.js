@@ -22,7 +22,9 @@ const WINSW = Buffer.from('winsw');
  *
  * @param {object} [options] - How the machine answers.
  * @param {boolean} [options.elevated] - Whether the prompt is elevated.
- * @param {string|null} [options.imagePath] - The installed service's ImagePath, or null for none.
+ * @param {string|null} [options.imagePath] - The installed butler-sos service's ImagePath, or null
+ *     for none.
+ * @param {object} [options.services] - The ImagePath of other installed services, by name.
  * @param {object} [options.status] - Exit code per command, keyed by the WinSW command or
  *     `check` for the config check.
  * @param {string[]} [options.files] - Files that exist at the start.
@@ -31,11 +33,15 @@ const WINSW = Buffer.from('winsw');
  * @param {object} [options.whoami] - What whoami returns instead, such as a failure.
  * @param {string[]} [options.locked] - Files that cannot be removed, as a running program.
  * @param {string[]} [options.unwritable] - Files that cannot be written.
+ * @param {object} [options.xmlIds] - The service id in an XML file that exists at the start, by
+ *     path. Otherwise it is the one its folder is for: butler-sos in `service`, and <name> in
+ *     `service-<name>`.
  * @returns {object} The system, with `files`, `calls` and `lines` to look at.
  */
 function fakeWindows({
     elevated = true,
     imagePath = null,
+    services = {},
     status = {},
     files = [],
     winsw = WINSW,
@@ -43,11 +49,50 @@ function fakeWindows({
     whoami,
     locked = [],
     unwritable = [],
+    xmlIds = {},
 } = {}) {
-    const existing = new Map(files.map((file) => [file, Buffer.from('')]));
+    /**
+     * What a file that exists at the start holds: an XML file names its service, as Butler SOS
+     * writes it.
+     *
+     * @param {string} file - The file.
+     * @returns {Buffer} Its content.
+     */
+    const initialContent = (file) => {
+        if (!file.endsWith('.xml')) return Buffer.from('');
+        const folder = path.win32.basename(path.win32.dirname(file));
+        const id = xmlIds[file] ?? (folder === 'service' ? 'butler-sos' : folder.slice(8));
+        return Buffer.from(`<service>\n  <id>${id}</id>\n</service>\n`);
+    };
+    const existing = new Map(files.map((file) => [file, initialContent(file)]));
     const calls = [];
     const lines = [];
-    let installed = imagePath;
+    // Service names are not case sensitive on Windows.
+    const registry = new Map(
+        Object.entries({ ...services, 'butler-sos': imagePath })
+            .filter(([, value]) => value !== null)
+            .map(([name, value]) => [name.toLowerCase(), value])
+    );
+    /**
+     * The service name in the registry lookup's PowerShell script.
+     *
+     * @param {string[]} args - powershell.exe's arguments.
+     * @returns {string} The name, in lower case.
+     */
+    const lookedUp = (args) => {
+        const script = Buffer.from(args.at(-1), 'base64').toString('utf16le');
+        return /Services\\([^']+)'/.exec(script)[1].toLowerCase();
+    };
+    /**
+     * The service name in a wrapper's XML.
+     *
+     * @param {string} wrapper - The wrapper's path.
+     * @returns {string} The name, in lower case.
+     */
+    const servedBy = (wrapper) => {
+        const xml = String(existing.get(wrapper.replace(/\.exe$/, '.xml')) ?? '');
+        return (/<id>([^<]+)<\/id>/.exec(xml)?.[1] ?? 'butler-sos').toLowerCase();
+    };
 
     return {
         platform: 'win32',
@@ -69,7 +114,8 @@ function fakeWindows({
             }
             if (command === 'powershell.exe') {
                 if (lookup) return lookup;
-                return installed === null
+                const installed = registry.get(lookedUp(args));
+                return installed === undefined
                     ? { status: 3, stdout: '' }
                     : { status: 0, stdout: Buffer.from(`"${installed}"`).toString('base64') };
             }
@@ -79,8 +125,8 @@ function fakeWindows({
             calls.push({ command, args, options });
             const step = command === EXE ? 'check' : args[0];
             const code = status[step] ?? 0;
-            if (step === 'install' && code === 0) installed = command;
-            if (step === 'uninstall' && code === 0) installed = null;
+            if (step === 'install' && code === 0) registry.set(servedBy(command), command);
+            if (step === 'uninstall' && code === 0) registry.delete(servedBy(command));
             return typeof code === 'object' ? code : { status: code };
         },
         winswBytes: () => {
@@ -89,6 +135,10 @@ function fakeWindows({
         },
         fs: {
             existsSync: (file) => existing.has(file),
+            readFileSync: (file) => {
+                if (!existing.has(file)) throw new Error(`ENOENT: no such file, open '${file}'`);
+                return String(existing.get(file));
+            },
             mkdirSync: (dir) => {
                 for (let d = dir; !existing.has(d); d = path.win32.dirname(d)) {
                     existing.set(d, 'dir');
@@ -376,6 +426,225 @@ describe('installService', () => {
 
         expect(code).toBe(1);
         expect(system.lines.join('\n')).toContain('contains "%"');
+    });
+});
+
+describe('installService, with several services on one server', () => {
+    const PROD_DIR = String.raw`C:\ButlerSOS\config\service-butler-sos-prod`;
+    const PROD_WRAPPER = `${PROD_DIR}\\butler-sos-service.exe`;
+    const PROD_XML = `${PROD_DIR}\\butler-sos-service.xml`;
+    const prod = {
+        ...request,
+        service: {
+            name: 'butler-sos-prod',
+            displayName: 'Butler SOS (production)',
+            description: 'Metrics from the production cluster',
+        },
+    };
+
+    test('installs a service of its own name into a folder of its own', () => {
+        const system = fakeWindows();
+
+        expect(installService(prod, system)).toBe(0);
+
+        expect(system.files.get(PROD_WRAPPER)).toEqual(WINSW);
+        const xml = system.files.get(PROD_XML).toString();
+        expect(xml).toContain('<id>butler-sos-prod</id>');
+        expect(xml).toContain('<name>Butler SOS (production)</name>');
+        expect(xml).toContain('<description>Metrics from the production cluster</description>');
+        expect(system.files.has(WRAPPER)).toBe(false);
+
+        const output = system.lines.join('\n');
+        expect(output).toContain('Installed the Windows service butler-sos-prod, and started it.');
+        expect(output).toContain('services.msc shows it as: Butler SOS (production)');
+        expect(output).toContain(`Its output goes: ${PROD_DIR}\\logs`);
+        expect(output).toContain(
+            `To remove it, from an elevated prompt: ${EXE} --uninstall-service --service-name butler-sos-prod`
+        );
+    });
+
+    test('installs it beside a butler-sos service from the same config folder, without touching that one', () => {
+        const system = fakeWindows({ imagePath: WRAPPER, files: [WRAPPER, XML] });
+        const before = system.files.get(XML);
+
+        expect(installService(prod, system)).toBe(0);
+
+        expect(system.files.get(XML)).toBe(before);
+        expect(system.calls.some((call) => call.command === WRAPPER)).toBe(false);
+        expect(system.calls.filter((call) => call.command === PROD_WRAPPER)).toHaveLength(2);
+    });
+
+    test('stops when a service of that name exists, and says how to use another name', () => {
+        const system = fakeWindows({ services: { 'butler-sos-prod': PROD_WRAPPER } });
+
+        expect(installService(prod, system)).toBe(1);
+        const output = system.lines.join('\n');
+        expect(output).toContain(
+            `A service named butler-sos-prod exists already, and runs ${PROD_WRAPPER}.`
+        );
+        expect(output).toContain('--uninstall-service --service-name butler-sos-prod');
+        expect(output).toContain('another --service-name');
+        expect(system.files.size).toBe(0);
+    });
+
+    test('takes a name that differs only in case for the same service, as Windows does', () => {
+        const system = fakeWindows({ services: { 'butler-sos-prod': PROD_WRAPPER } });
+
+        expect(installService({ ...prod, service: { name: 'Butler-SOS-Prod' } }, system)).toBe(1);
+        expect(system.lines.join('\n')).toContain('exists already');
+    });
+
+    test('treats Butler-SOS as the butler-sos service: its folder, and commands without --service-name', () => {
+        const system = fakeWindows();
+
+        expect(installService({ ...request, service: { name: 'Butler-SOS' } }, system)).toBe(0);
+
+        expect(system.files.has(WRAPPER)).toBe(true);
+        expect(system.lines.join('\n')).toContain(
+            `To remove it, from an elevated prompt: ${EXE} --uninstall-service\n`.trimEnd()
+        );
+        expect(system.lines.join('\n')).not.toContain('--service-name');
+    });
+
+    test('refuses a name, display name or description it cannot use, before it checks or writes anything', () => {
+        const system = fakeWindows();
+
+        const code = installService(
+            { ...request, service: { name: "prod'; Remove-Item C:\\", displayName: '100%' } },
+            system
+        );
+
+        expect(code).toBe(1);
+        const output = system.lines.join('\n');
+        expect(output).toContain('The service name "prod\'; Remove-Item C:\\" cannot be used.');
+        expect(output).toContain('The display name contains "%"');
+        expect(output).toContain('No service was installed.');
+        expect(system.calls).toEqual([]);
+        expect(system.files.size).toBe(0);
+    });
+});
+
+describe('uninstallService, with several services on one server', () => {
+    const PROD_DIR = String.raw`C:\ButlerSOS\config\service-butler-sos-prod`;
+    const PROD_WRAPPER = `${PROD_DIR}\\butler-sos-service.exe`;
+    const PROD_XML = `${PROD_DIR}\\butler-sos-service.xml`;
+
+    test('removes the service named, and leaves the others running', () => {
+        const system = fakeWindows({
+            imagePath: WRAPPER,
+            services: { 'butler-sos-prod': PROD_WRAPPER },
+            files: [WRAPPER, XML, PROD_WRAPPER, PROD_XML],
+        });
+
+        expect(uninstallService({ service: { name: 'butler-sos-prod' } }, system)).toBe(0);
+
+        expect(
+            system.calls.filter((call) => call.command === PROD_WRAPPER).map((c) => c.args[0])
+        ).toEqual(['stopwait', 'uninstall']);
+        expect(system.calls.some((call) => call.command === WRAPPER)).toBe(false);
+        expect(system.files.has(PROD_WRAPPER)).toBe(false);
+        expect(system.files.has(WRAPPER)).toBe(true);
+        expect(system.files.has(XML)).toBe(true);
+        expect(system.lines.join('\n')).toContain('Removed the Windows service butler-sos-prod.');
+    });
+
+    test('writes the XML again with the service name, so that WinSW removes that service', () => {
+        const system = fakeWindows({
+            services: { 'butler-sos-prod': PROD_WRAPPER },
+            files: [PROD_WRAPPER],
+        });
+        const written = [];
+        const write = system.fs.writeFileSync;
+        system.fs.writeFileSync = (file, data) => {
+            written.push([file, String(data)]);
+            write(file, data);
+        };
+
+        expect(uninstallService({ service: { name: 'butler-sos-prod' } }, system)).toBe(0);
+        expect(written[0][0]).toBe(PROD_XML);
+        expect(written[0][1]).toContain('<id>butler-sos-prod</id>');
+    });
+
+    test('with no such service installed, removes what a failed install left in its own folder', () => {
+        const system = fakeWindows({ files: [WRAPPER, XML, PROD_WRAPPER, PROD_XML] });
+
+        expect(
+            uninstallService({ configFile: CONFIG, service: { name: 'butler-sos-prod' } }, system)
+        ).toBe(0);
+        expect(system.files.has(PROD_WRAPPER)).toBe(false);
+        expect(system.files.has(WRAPPER)).toBe(true);
+        expect(system.lines.join('\n')).toContain('No butler-sos-prod service is installed.');
+    });
+
+    test('with no such service and no config file, says to run it again with the name and -c', () => {
+        const system = fakeWindows();
+
+        expect(uninstallService({ service: { name: 'butler-sos-prod' } }, system)).toBe(0);
+        expect(system.lines.join('\n')).toContain(
+            'run --uninstall-service --service-name butler-sos-prod again with -c'
+        );
+    });
+
+    test('does not run a wrapper whose XML is for another service, which WinSW would stop and remove instead', () => {
+        const DEV_WRAPPER = String.raw`C:\ButlerSOS\config\service-butler-sos-dev\butler-sos-service.exe`;
+        const system = fakeWindows({
+            services: { 'butler-sos-prod': PROD_WRAPPER, 'butler-sos-dev': DEV_WRAPPER },
+            files: [PROD_WRAPPER, PROD_XML],
+            xmlIds: { [PROD_XML]: 'butler-sos-dev' },
+        });
+
+        expect(uninstallService({ service: { name: 'butler-sos-prod' } }, system)).toBe(1);
+
+        expect(system.calls.some((call) => call.command === PROD_WRAPPER)).toBe(false);
+        expect(system.files.has(PROD_XML)).toBe(true);
+        const output = system.lines.join('\n');
+        expect(output).toContain(
+            `that wrapper's XML file is for the service butler-sos-dev. Running it would stop and remove butler-sos-dev instead, so nothing was changed.`
+        );
+        expect(output).toContain('sc.exe delete butler-sos-prod');
+    });
+
+    test('runs the wrapper when its XML names the service in another case', () => {
+        const system = fakeWindows({
+            services: { 'butler-sos-prod': PROD_WRAPPER },
+            files: [PROD_WRAPPER, PROD_XML],
+            xmlIds: { [PROD_XML]: 'Butler-SOS-Prod' },
+        });
+
+        expect(uninstallService({ service: { name: 'butler-sos-prod' } }, system)).toBe(0);
+    });
+
+    test('does not run a wrapper whose XML names no service', () => {
+        const system = fakeWindows({
+            services: { 'butler-sos-prod': PROD_WRAPPER },
+            files: [PROD_WRAPPER, PROD_XML],
+            xmlIds: { [PROD_XML]: '' },
+        });
+
+        expect(uninstallService({ service: { name: 'butler-sos-prod' } }, system)).toBe(1);
+        expect(system.lines.join('\n')).toContain('names no service, so its wrapper was not run');
+        expect(system.calls.some((call) => call.command === PROD_WRAPPER)).toBe(false);
+    });
+
+    test('when the service does not stop, says which wrapper to end and repeats its name in the command', () => {
+        const system = fakeWindows({
+            services: { 'butler-sos-prod': PROD_WRAPPER },
+            files: [PROD_WRAPPER, PROD_XML],
+            status: { stopwait: 1 },
+        });
+
+        expect(uninstallService({ service: { name: 'butler-sos-prod' } }, system)).toBe(1);
+        const output = system.lines.join('\n');
+        expect(output).toContain(`end the butler-sos-service.exe that runs from ${PROD_DIR}`);
+        expect(output).toContain('run --uninstall-service --service-name butler-sos-prod again');
+    });
+
+    test('refuses a name it cannot use, before it runs anything', () => {
+        const system = fakeWindows();
+
+        expect(uninstallService({ service: { name: 'a b' } }, system)).toBe(1);
+        expect(system.lines.join('\n')).toContain('Nothing was changed.');
+        expect(system.calls).toEqual([]);
     });
 });
 
