@@ -20,7 +20,10 @@
  *   2. With a setting that lets it start, the same binary runs the module's `afterStart` hook once
  *      core's services are up, hands it a writer for each output that is on and none for one that
  *      is off, and keeps running when the hook throws, reporting that once.
- *   3. A binary built WITHOUT one is unchanged: `--version` prints the bare version, and nothing the
+ *   3. On a config that is not valid, `--check-config` exits 1 without running the hook, and exits 0
+ *      on one that is. `--on-invalid-config wait` stays up without starting any service, and runs
+ *      `beforeStart` with `configValid` false and the problems.
+ *   4. A binary built WITHOUT one is unchanged: `--version` prints the bare version, and nothing the
  *      module would have added is there.
  *
  * Signing is deliberately not part of this. The question is packaging and module resolution.
@@ -81,6 +84,10 @@ const HOOK_MARKER = 'CANARY_HOOK_RAN';
 const REFUSAL_MARKER = 'CANARY_REFUSED_TO_START';
 const AFTER_MARKER = 'CANARY_AFTER_START_RAN';
 const AFTER_FAILURE_MARKER = 'CANARY_AFTER_START_THREW';
+const INVALID_MARKER = 'CANARY_HOOK_SAW_INVALID_CONFIG';
+
+/** What core logs once it has decided to wait on a config that is not valid. */
+const WAITING_LINE = 'is staying up instead of exiting';
 
 /** What core logs when an afterStart hook throws. */
 const AFTER_FAILURE_LINE = 'EXTENSIONS: The step after startup failed';
@@ -88,7 +95,7 @@ const AFTER_FAILURE_LINE = 'EXTENSIONS: The step after startup failed';
 const EXTENSIONS_MODULE_SOURCE = `import { Option } from 'commander';
 
 export const extensions = {
-    seamVersion: 1,
+    seamVersion: 2,
     variant: 'canary',
     options: [{ option: new Option('--canary-note <text>', 'Canary: a contributed option.') }],
     configSchema: {
@@ -101,6 +108,18 @@ export const extensions = {
     },
     hooks: {
         beforeStart: (context) => {
+            if (!context.configValid) {
+                // The config is not usable: report what is wrong, and act on nothing in it.
+                context.logger.info(
+                    '${INVALID_MARKER} ' +
+                        JSON.stringify({
+                            paths: context.configErrors.map((error) => error.path),
+                            lines: context.configErrors.map((error) => typeof error.line),
+                        })
+                );
+                return;
+            }
+
             context.logger.info(
                 '${HOOK_MARKER} ' +
                     JSON.stringify({
@@ -434,7 +453,7 @@ try {
     check(
         'a contributed setting is verified like a core one',
         invalid.status === 1 &&
-            invalid.output.includes('/Butler-SOS/canary/label') &&
+            /has 1 problem:[\s\S]*Butler-SOS\.canary\.label\r?\n/.test(invalid.output) &&
             !invalid.output.includes(HOOK_MARKER),
         `exit status ${invalid.status}: ${invalid.output.trim().slice(-2000)}`
     );
@@ -468,6 +487,51 @@ try {
         'and Butler SOS keeps running, with no crash dump',
         started.sawMarker && !started.exitedByItself && !existsSync(CRASH_DUMP_DIR),
         tail
+    );
+
+    const checkedBad = runBinary(['-c', resolve(BAD_CONFIG_PATH), '--check-config']);
+
+    check(
+        '--check-config exits 1 on a config that is not valid, and starts nothing',
+        checkedBad.status === 1 &&
+            checkedBad.output.includes('Fix this and run the check again.') &&
+            !checkedBad.output.includes(HOOK_MARKER) &&
+            !checkedBad.output.includes(INVALID_MARKER),
+        `exit status ${checkedBad.status}: ${checkedBad.output.trim().slice(-2000)}`
+    );
+
+    const checkedGood = runBinary(['-c', resolve(CONFIG_PATH), '--check-config']);
+
+    check(
+        '--check-config exits 0 on a valid config, without running the hook',
+        checkedGood.status === 0 &&
+            checkedGood.output.includes('is valid.') &&
+            !checkedGood.output.includes(HOOK_MARKER),
+        `exit status ${checkedGood.status}: ${checkedGood.output.trim().slice(-2000)}`
+    );
+
+    const waiting = await runUntil(
+        ['-c', resolve(BAD_CONFIG_PATH), '--on-invalid-config', 'wait'],
+        WAITING_LINE
+    );
+    const invalidLine = waiting.output.split(/\r?\n/).find((line) => line.includes(INVALID_MARKER));
+    const sawInvalid = invalidLine ? JSON.parse(invalidLine.slice(invalidLine.indexOf('{'))) : {};
+    const waitingTail = waiting.output.trim().slice(-2000);
+
+    check(
+        'with --on-invalid-config wait, the hook is told the config is not valid, and why',
+        JSON.stringify(sawInvalid.paths) === JSON.stringify(['Butler-SOS.canary.label']) &&
+            JSON.stringify(sawInvalid.lines) === JSON.stringify(['number']),
+        `${JSON.stringify(sawInvalid)}: ${waitingTail}`
+    );
+    check(
+        'and Butler SOS stays up without starting any service',
+        waiting.sawMarker &&
+            !waiting.exitedByItself &&
+            !waiting.output.includes('Starting Butler SOS') &&
+            !waiting.output.includes(AFTER_MARKER) &&
+            !existsSync(CRASH_DUMP_DIR),
+        waitingTail
     );
 
     // -----------------------------------------------------------------------------------------

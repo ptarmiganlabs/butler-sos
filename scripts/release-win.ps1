@@ -26,11 +26,19 @@ $binary = "./$name.exe"
 $extras = './win64-extras'
 
 # -------------------
-# Bundle the app into one file, and turn that into the blob the executable carries.
+# Bundle the app into one file, and turn that into the blob the executable carries. The Windows
+# blob also carries WinSW, the service wrapper --install-service writes: fetch-winsw.mjs downloads
+# the pinned release and refuses any other file, and sea-config-win writes the config that adds it.
 node scripts/bundle.mjs bundle
 if ($LASTEXITCODE -ne 0) { throw "Bundling failed with exit code $LASTEXITCODE" }
 
-node --experimental-sea-config src/sea-config.json
+node scripts/fetch-winsw.mjs
+if ($LASTEXITCODE -ne 0) { throw "Fetching WinSW failed with exit code $LASTEXITCODE" }
+
+node scripts/bundle.mjs sea-config-win
+if ($LASTEXITCODE -ne 0) { throw "Writing the Windows SEA config failed with exit code $LASTEXITCODE" }
+
+node --experimental-sea-config build/sea-config-win.json
 if ($LASTEXITCODE -ne 0) { throw "Generating the SEA blob failed with exit code $LASTEXITCODE" }
 
 # -------------------
