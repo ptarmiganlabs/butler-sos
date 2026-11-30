@@ -1,3 +1,4 @@
+import { intervalSetting } from './timer-settings.js';
 // Server monitoring configuration for Butler-SOS
 // This module contains schema definitions for configuring which Qlik Sense servers to monitor
 // including polling intervals, server details, user session tracking, and custom tags/headers
@@ -5,7 +6,7 @@
 const serversToMonitor = {
     type: 'object',
     properties: {
-        pollingInterval: { type: 'number' },
+        pollingInterval: intervalSetting(),
         rejectUnauthorized: { type: 'boolean' },
         serverTagsDefinition: {
             type: ['array', 'null'],

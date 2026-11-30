@@ -1,4 +1,4 @@
-import { jest, describe, test, expect, beforeEach } from '@jest/globals';
+import { jest, describe, test, expect, beforeEach, afterEach } from '@jest/globals';
 
 // Mock globals
 const mockGlobals = {
@@ -541,6 +541,191 @@ describe('Shared Utils - writeBatchToInfluxV1', () => {
     });
 });
 
+describe('Shared Utils - error tracking and retry options for writes', () => {
+    let utils;
+    let globals;
+
+    beforeEach(async () => {
+        jest.clearAllMocks();
+        globals = (await import('../../../globals.js')).default;
+        globals.errorTracker = { incrementError: jest.fn().mockResolvedValue(undefined) };
+        utils = await import('../shared/utils.js');
+    });
+
+    afterEach(() => {
+        delete globals.errorTracker;
+        globals.influx = null;
+    });
+
+    describe('writeToInfluxWithRetry', () => {
+        const nonRetryableError = () => new Error('400 Bad Request: field type conflict');
+        const retryableError = () => new Error('connect ECONNREFUSED 127.0.0.1:8086');
+        const fastRetries = { maxRetries: 1, initialDelayMs: 1 };
+
+        test('tracks a non-retryable failure by default', async () => {
+            const writeFn = jest.fn().mockRejectedValue(nonRetryableError());
+
+            await expect(
+                utils.writeToInfluxWithRetry(writeFn, 'test', 'v2', 'server1')
+            ).rejects.toThrow('400 Bad Request');
+
+            expect(globals.errorTracker.incrementError).toHaveBeenCalledTimes(1);
+            expect(globals.errorTracker.incrementError).toHaveBeenCalledWith(
+                'INFLUXDB_V2_WRITE',
+                'server1',
+                {},
+                expect.any(Error)
+            );
+        });
+
+        test('does not track a non-retryable failure when skipErrorTracking is set', async () => {
+            const writeFn = jest.fn().mockRejectedValue(nonRetryableError());
+
+            await expect(
+                utils.writeToInfluxWithRetry(
+                    writeFn,
+                    'test',
+                    'v2',
+                    'server1',
+                    {},
+                    {
+                        skipErrorTracking: true,
+                    }
+                )
+            ).rejects.toThrow('400 Bad Request');
+
+            expect(writeFn).toHaveBeenCalledTimes(1);
+            expect(globals.errorTracker.incrementError).not.toHaveBeenCalled();
+            // The failure is still logged
+            expect(globals.logger.warn).toHaveBeenCalledWith(
+                expect.stringContaining('Non-retryable error')
+            );
+        });
+
+        test('tracks a failure that outlasts all retries by default', async () => {
+            const writeFn = jest.fn().mockRejectedValue(retryableError());
+
+            await expect(
+                utils.writeToInfluxWithRetry(writeFn, 'test', 'v3', 'server1', {}, fastRetries)
+            ).rejects.toThrow('ECONNREFUSED');
+
+            expect(writeFn).toHaveBeenCalledTimes(2);
+            expect(globals.errorTracker.incrementError).toHaveBeenCalledTimes(1);
+            expect(globals.errorTracker.incrementError).toHaveBeenCalledWith(
+                'INFLUXDB_V3_WRITE',
+                'server1',
+                {},
+                expect.any(Error)
+            );
+        });
+
+        test('does not track a failure that outlasts all retries when skipErrorTracking is set', async () => {
+            const writeFn = jest.fn().mockRejectedValue(retryableError());
+
+            await expect(
+                utils.writeToInfluxWithRetry(
+                    writeFn,
+                    'test',
+                    'v3',
+                    'server1',
+                    {},
+                    {
+                        ...fastRetries,
+                        skipErrorTracking: true,
+                    }
+                )
+            ).rejects.toThrow('ECONNREFUSED');
+
+            expect(writeFn).toHaveBeenCalledTimes(2);
+            expect(globals.errorTracker.incrementError).not.toHaveBeenCalled();
+            expect(globals.logger.error).toHaveBeenCalledWith(
+                expect.stringContaining('All 2 attempts failed')
+            );
+        });
+    });
+
+    // Each batch writer, with an InfluxDB client whose writes all fail non-retryably
+    const batchWriters = [
+        {
+            version: 'v1',
+            setup: (writeMock) => {
+                globals.influx = { writePoints: writeMock };
+            },
+            write: (options) =>
+                utils.writeBatchToInfluxV1(
+                    [{ measurement: 'test', fields: { value: 1 } }],
+                    'test_data',
+                    'server1',
+                    1000,
+                    options
+                ),
+        },
+        {
+            version: 'v2',
+            setup: (writeMock) => {
+                globals.influx = {
+                    getWriteApi: jest.fn(() => ({
+                        writePoints: writeMock,
+                        close: jest.fn().mockResolvedValue(undefined),
+                    })),
+                };
+            },
+            write: (options) =>
+                utils.writeBatchToInfluxV2(
+                    [{}],
+                    'my-org',
+                    'my-bucket',
+                    'test_data',
+                    'server1',
+                    1000,
+                    options
+                ),
+        },
+        {
+            version: 'v3',
+            setup: (writeMock) => {
+                globals.influx = { write: writeMock };
+            },
+            write: (options) =>
+                utils.writeBatchToInfluxV3(
+                    [{ toLineProtocol: () => 'test value=1' }],
+                    'my-db',
+                    'test_data',
+                    'server1',
+                    1000,
+                    options
+                ),
+        },
+    ];
+
+    describe.each(batchWriters)('writeBatchToInflux $version', ({ version, setup, write }) => {
+        let writeMock;
+
+        beforeEach(() => {
+            writeMock = jest.fn().mockRejectedValue(new Error('400 Bad Request'));
+            setup(writeMock);
+        });
+
+        test('does not count failed writes itself, as the caller counts a failed batch once', async () => {
+            await expect(write()).rejects.toThrow('Failed to write 1 of 1 point(s)');
+
+            // One point is written once, not once per batch size, and the failure is left to
+            // the caller to count. Counting it here too counted every failure several times.
+            expect(writeMock).toHaveBeenCalledTimes(1);
+            expect(globals.errorTracker.incrementError).not.toHaveBeenCalled();
+        });
+
+        test(`passes maxRetries on to each chunk write (${version})`, async () => {
+            writeMock.mockRejectedValue(new Error('Request timed out'));
+
+            await expect(write({ maxRetries: 0 })).rejects.toThrow('Request timed out');
+
+            // A retryable error, but no retries were asked for
+            expect(writeMock).toHaveBeenCalledTimes(1);
+        });
+    });
+});
+
 describe('Shared Utils - sanitizeInfluxTagValue', () => {
     let utils;
 
@@ -638,8 +823,11 @@ describe('Shared Utils - writePointsToInfluxV2', () => {
         const point = { tag: jest.fn().mockReturnThis() };
         await utils.writePointsToInfluxV2(mockInfluxClient, 'my-org', 'my-bucket', [point]);
 
+        // Nothing is sent before close(), which sends it all and reports the result
         expect(mockInfluxClient.getWriteApi).toHaveBeenCalledWith('my-org', 'my-bucket', 'ns', {
-            flushInterval: 5000,
+            batchSize: 2,
+            maxBatchBytes: Number.MAX_SAFE_INTEGER,
+            flushInterval: 0,
             maxRetries: 0,
         });
     });

@@ -1,0 +1,19 @@
+# OSV-Scanner's configuration, read by osv-scanner-scheduled.yaml's scan of package-lock.json.
+#
+# Every entry here is an accepted finding, with the reason and an expiry. An expired entry is
+# reported again, so the scan fails and forces a fresh look rather than the exception outliving
+# its reason, as .trivyignore does for the release image.
+#
+# Remove an entry once OSV-Scanner reports it as an unused ignore: the package has gone, been
+# fixed, or the advisory has been withdrawn.
+
+# deepmerge: prototype poisoning of the object mergeObject() returns (medium).
+# Every release from 4.2.0 is affected, up to 4.3.1, the latest, and no fix exists to move to.
+# Butler SOS has one copy, dev-only and not in the built binary:
+#   4.3.1 via jest -> @jest/core -> jest-config
+# It runs only as part of the test tooling, in CI and on developers' machines, merging the
+# repository's own Jest configuration.
+[[IgnoredVulns]]
+id = "GHSA-gcqx-w48m-w2h4"
+ignoreUntil = 2027-02-13
+reason = "deepmerge has no fixed release; the only copy is dev-only (jest-config) and not in the binary"

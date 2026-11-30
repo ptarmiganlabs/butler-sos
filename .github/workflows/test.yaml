@@ -45,6 +45,8 @@ jobs:
         uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
         with:
           node-version: 24
+          # The newest 24.x, not whichever one this runner has cached.
+          check-latest: true
           cache: npm
 
       # --ignore-scripts blocks dependency lifecycle scripts, which are a supply-chain
@@ -59,6 +61,12 @@ jobs:
 
       - name: Test
         run: npm test
+
+      # The Windows release smoke test's --version match, fed every report shape the binary
+      # prints, with no build. It otherwise first runs in a release.
+      - name: Check the release smoke test's version match
+        shell: pwsh
+        run: ./scripts/diag/win-version-check.ps1
 
   dependency-audit:
     name: Dependency audit
@@ -77,6 +85,8 @@ jobs:
         uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
         with:
           node-version: 24
+          # The newest 24.x, not whichever one this runner has cached.
+          check-latest: true
           cache: npm
 
       # --ignore-scripts blocks dependency lifecycle scripts, which are a supply-chain
