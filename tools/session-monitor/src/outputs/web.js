@@ -6,6 +6,12 @@ const FILES = {
     '/': ['index.html', 'text/html; charset=utf-8'],
     '/style.css': ['style.css', 'text/css; charset=utf-8'],
     '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+    // A drawing that styles itself, opened full size in its own tab too: inline styles only, nothing else.
+    '/how-it-works.svg': [
+        'how-it-works.svg',
+        'image/svg+xml',
+        { 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'" },
+    ],
     ...Object.fromEntries(
         [
             'ptarmigan-labs-lockup-on-light.svg',
@@ -23,16 +29,19 @@ const SECURITY_HEADERS = {
 };
 
 /**
- * Live web page: per-user licence slots with countdowns, session timelines, entry points, licence
+ * Live web page: per-user slots with countdowns, session timelines, entry points, licence
  * totals and a live feed, pushed with Server-Sent Events. Binds to localhost by default; it has no
  * authentication, so put a reverse proxy with sign-in in front of it before exposing it further.
  *
  * @param {object} cfg The `outputs.web` section.
  * @param {string} site Shown in the page header (the Repository host).
  * @param {number} pollSeconds Poll interval, so the page can tell when data is stale.
+ * @param {object} [actions] What the page may change. Present only with --allow-session-delete.
+ * @param {(sessionId: string) => Promise<{ok: boolean, message: string}>} [actions.endSession]
+ *     Ends one proxy session the monitor can see.
  * @returns {{name: string, handle: Function, close: Function}} Output.
  */
-export function webOutput(cfg, site, pollSeconds) {
+export function webOutput(cfg, site, pollSeconds, actions = {}) {
     let latest = null; // full result, timelines included
     let slim = null; // what every browser gets: the result without per-user timelines
     // Two event buffers, so sign-ins on a busy site can't push refusals and alerts out of the feed.
@@ -59,14 +68,17 @@ export function webOutput(cfg, site, pollSeconds) {
     function route(req, res) {
         const url = new URL(req.url, 'http://x');
         const path = url.pathname;
-        if (req.method !== 'GET') {
+        if (req.method === 'POST' && path === '/api/end-session') {
+            endSession(req, res, url);
+        } else if (req.method !== 'GET') {
             res.writeHead(405, SECURITY_HEADERS).end();
         } else if (FILES[path]) {
-            const [file, type] = FILES[path];
+            const [file, type, headers] = FILES[path];
             res.writeHead(200, {
                 'Content-Type': type,
                 'Cache-Control': 'no-cache',
                 ...SECURITY_HEADERS,
+                ...headers,
             }).end(readWebFile(file));
         } else if (path === '/api/state') {
             // The current state plus the recent events, for a page that has just (re)connected.
@@ -79,10 +91,16 @@ export function webOutput(cfg, site, pollSeconds) {
             if (!u)
                 json(
                     res,
-                    { at: latest?.at ?? null, timeline: [], timelineTotal: 0 },
+                    { at: latest?.at ?? null, timeline: [], timelineTotal: 0, openSessions: [] },
                     latest ? 404 : 503
                 );
-            else json(res, { at: latest.at, timeline: u.timeline, timelineTotal: u.timelineTotal });
+            else
+                json(res, {
+                    at: latest.at,
+                    timeline: u.timeline,
+                    timelineTotal: u.timelineTotal,
+                    openSessions: u.openSessions,
+                });
         } else if (path === '/events') {
             res.writeHead(200, {
                 'Content-Type': 'text/event-stream',
@@ -96,6 +114,37 @@ export function webOutput(cfg, site, pollSeconds) {
         } else {
             res.writeHead(404, SECURITY_HEADERS).end();
         }
+    }
+
+    /**
+     * Ends a proxy session, when the monitor was started with --allow-session-delete. There is no
+     * sign-in: anyone who can open the page can do this, which is why the flag refuses a page bound to
+     * anything but this computer. What this does check is that the request comes from the page
+     * itself, opened on this computer: a loopback Host header, a custom header (which a form or another site's script can't send without a
+     * CORS preflight this server never approves) and, when the browser sends one, a matching Origin.
+     */
+    function endSession(req, res, url) {
+        if (!actions.endSession)
+            return json(res, { ok: false, message: 'Ending sessions is off.' }, 403);
+        const origin = req.headers.origin;
+        // The Host header must name this computer: a page on another domain that has rebound its
+        // name to 127.0.0.1 (DNS rebinding) would otherwise pass as same-origin.
+        const hostName = String(req.headers.host || '')
+            .replace(/:\d+$/, '')
+            .replace(/^\[|\]$/g, '');
+        if (
+            !['localhost', '127.0.0.1', '::1'].includes(hostName) ||
+            req.headers['x-session-monitor'] !== 'end-session' ||
+            (origin && origin !== `http://${req.headers.host}`)
+        )
+            return json(res, { ok: false, message: 'Refused: not sent by this page.' }, 403);
+        const id = String(url.searchParams.get('id') || '');
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
+            return json(res, { ok: false, message: 'Not a session id.' }, 400);
+        actions.endSession(id).then(
+            (r) => json(res, r, r.ok ? 200 : 409),
+            (err) => json(res, { ok: false, message: err.message }, 502)
+        );
     }
 
     // The page's address. 127.0.0.1 stays as it is: localhost may resolve to ::1 first, where
@@ -138,9 +187,10 @@ export function webOutput(cfg, site, pollSeconds) {
             handledAt = Date.now();
             slim = {
                 ...result,
-                users: result.users.map(({ timeline, ...u }) => u),
+                users: result.users.map(({ timeline, openSessions, ...u }) => u),
                 site: cfg.title || site,
                 pollSeconds,
+                canEndSessions: Boolean(actions.endSession),
             };
             // Each message carries the new state and only this poll's events.
             const msg = `data: ${JSON.stringify({ ...slim, now: result.at })}\n\n`;

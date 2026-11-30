@@ -113,7 +113,7 @@ jobs:
       id-token: write # the OIDC token azure/login exchanges for the signing credential
     steps:
       - name: Download the unsigned binary
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: unsigned-win-x64
           path: to-sign
@@ -188,7 +188,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Download the unsigned binary
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: unsigned-macos-arm64
           path: to-sign
@@ -282,7 +282,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Download the binaries
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: '{signed-win-x64,signed-macos-arm64,unsigned-linux-x64}'
           path: bin
@@ -333,7 +333,7 @@ jobs:
             echo
             echo "Anywhere other than the Sense server: \`qseow-session-monitor --host <central node> --certs <folder with the QMC's exported PEM certificates>\`. No Sense server at hand? \`qseow-session-monitor --simulate 300\`."
             echo
-            echo "How it works, and every option: [tools/session-monitor](https://github.com/$REPO/tree/$tag/tools/session-monitor). Check that a download came from this workflow with \`gh attestation verify <file> --repo $REPO\`."
+            echo "How it works, and every option: [tools/session-monitor](https://github.com/$REPO/tree/$tag/tools/session-monitor). Check that the unzipped program (not the zip) came from this workflow with \`gh attestation verify <program> --repo $REPO\`."
           } > notes.md
           gh release create "$tag" --repo "$REPO" --draft --latest=false --target "$SHA" \
             --title "Qlik Sense session monitor $VERSION" --notes-file notes.md \

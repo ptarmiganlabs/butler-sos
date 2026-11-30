@@ -85,21 +85,26 @@ not affected by this.
 
 If the `-c` option points at a file that is not there, Butler SOS used to say only
 `Error: Specified config file does not exist`, without saying where it had looked. It now names
-the full path it tried:
+the full path it tried, in the same report it uses for every other config file problem:
 
 ```text
-Error: Config file does not exist: /opt/butler-sos/src/config/production.yaml
-"src/config/production.yaml" was resolved from the current directory, /opt/butler-sos
+Config file /opt/butler-sos/src/config/production.yaml has 1 problem:
+
+  There is no config file at /opt/butler-sos/src/config/production.yaml. "src/config/production.yaml" was resolved from the current directory, /opt/butler-sos.
+
+Fix this and start Butler SOS again. Run with --help for the command-line options.
 ```
 
-The second line appears only when the path you gave is relative. A relative path is looked up
+The sentence about the current directory appears only when the path you gave is relative. A relative path is looked up
 from the directory Butler SOS was started in, not from where the Butler SOS program itself is
 installed. Starting it from a different directory — a service manager, a scheduled task, or a
 shortcut with a different working directory — is the usual reason a config file that plainly
 exists is reported as missing. Use an absolute path in service definitions to rule this out.
 
 This error is now written to standard error rather than standard output, and Butler SOS exits
-with code 1, as before.
+with code 1, as before. Started with `--on-invalid-config wait`, Butler SOS instead reports the
+missing file and stays up without starting any of its services, so that a service manager does
+not restart it in a loop.
 
 ---
 
