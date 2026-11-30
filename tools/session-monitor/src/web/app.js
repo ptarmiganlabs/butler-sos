@@ -261,7 +261,7 @@
                 warn ? 'caution' : ''
             );
         }
-        setKpi('users', connected, `holding ${slots} licence slot${slots === 1 ? '' : 's'}`);
+        setKpi('users', connected, `holding ${slots} slot${slots === 1 ? '' : 's'}`);
         setKpi(
             'proxy',
             s.proxySessions,
@@ -339,6 +339,8 @@
         }
         $('helpBody').replaceChildren(body);
         $('helpBody').scrollTop = 0;
+        // A topic with a large diagram (data-wide on its template) gets a wider dialog.
+        dialog.classList.toggle('wide', 'wide' in tpl.dataset);
         $('helpMore').textContent =
             topic === 'about' ? '' : 'Every ? on the page explains the part next to it.';
         dialog.showModal();
@@ -463,14 +465,19 @@
         }
         // Square-root heights: on a large site the few users at 4 or 5 slots would otherwise be invisible
         // next to the hundreds at 1. The exact counts are printed above each bar.
-        const max = Math.sqrt(Math.max(1, ...counts));
+        // The most users each bucket has held since the monitor started (kept by the monitor, so a
+        // reload doesn't lose it), drawn as a faint line. The scale takes it in, so the line fits.
+        const peaks = (state.slotPeaks || []).map((p) => p?.count || 0);
+        const max = Math.sqrt(Math.max(1, ...counts, ...peaks));
         if (box.children.length !== lim + 1) {
             box.replaceChildren();
             for (let k = 0; k <= lim; k++) {
                 const b = el('button', 'dbar');
                 b.type = 'button';
                 b.dataset.k = String(k);
-                b.append(el('span', 'dcount'), el('span', 'dcol'), el('span', 'dlab'));
+                const plot = el('span', 'dplot');
+                plot.append(el('span', 'dcol'), el('span', 'dpeak'));
+                b.append(el('span', 'dcount'), plot, el('span', 'dlab'));
                 b.addEventListener('click', () => mode !== 'wall' && setFilter(`slots:${k}`));
                 box.append(b);
             }
@@ -481,13 +488,21 @@
             b.querySelector('.dcount').textContent = String(counts[k]);
             b.querySelector('.dcol').style.height =
                 `${counts[k] ? Math.max(4, (Math.sqrt(counts[k]) / max) * 100) : 0}%`;
+            const peak = state.slotPeaks?.[k];
+            const pk = b.querySelector('.dpeak');
+            // Only drawn when it says something: a peak above the bar as it is now.
+            pk.hidden = !(peak?.count > counts[k]);
+            pk.style.bottom = `${peak?.count ? Math.max(4, (Math.sqrt(peak.count) / max) * 100) : 0}%`;
             b.querySelector('.dlab').textContent =
                 k === 0 ? '0 slots' : k === lim ? `${k}` : String(k);
             b.setAttribute(
                 'aria-label',
                 `${counts[k]} users with ${k} slot${k === 1 ? '' : 's'} in use`
             );
-            b.title = `${counts[k]} user${counts[k] === 1 ? '' : 's'} with ${k} slot${k === 1 ? '' : 's'} in use. Click to list them.`;
+            const highest = peak?.count
+                ? ` Highest since the monitor started: ${peak.count}, at ${clock(t(peak.at))}.`
+                : '';
+            b.title = `${counts[k]} user${counts[k] === 1 ? '' : 's'} with ${k} slot${k === 1 ? '' : 's'} in use.${highest} Click to list them.`;
         });
     }
     function renderChips() {
@@ -534,6 +549,7 @@
         node.querySelector('.detail').hidden = !isOpen;
         if (isOpen) {
             drawTimeline(node);
+            drawEndSessions(node);
             fetchTimeline(node);
         }
     }
@@ -583,7 +599,7 @@
             p.style.setProperty('--p', r != null ? Math.max(0.02, r / win).toFixed(3) : 0);
             p.title = r != null ? `Slot taken. Free again in ${dur(r)}` : 'Free slot';
         });
-        pips.setAttribute('aria-label', `${slots.length} of ${limit} licence slots in use`);
+        pips.setAttribute('aria-label', `${slots.length} of ${limit} slots in use`);
         const val = node.querySelector('.next-val');
         const lbl = node.querySelector('.next-lbl');
         if (slots.length >= limit) {
@@ -676,12 +692,95 @@
             if (r.ok) {
                 node._tl = await r.json();
                 node._tlFor = state.at;
-                if (open.has(key)) drawTimeline(node);
+                if (open.has(key)) {
+                    drawTimeline(node);
+                    drawEndSessions(node);
+                }
             }
         } catch {
             /* the next update tries again */
         } finally {
             node._tlLoading = false;
+        }
+    }
+
+    /* ---------- ending sessions (only with --allow-session-delete) ---------- */
+    // The user's open proxy sessions, each with an End button. Rebuilt when a new timeline arrives,
+    // not every second, so a button doesn't move under the pointer.
+    function drawEndSessions(node) {
+        const box = node.querySelector('.end-sessions');
+        const live = state.canEndSessions && node._tl ? node._tl.openSessions || [] : [];
+        box.hidden = !state.canEndSessions;
+        if (!state.canEndSessions) return;
+        // Rebuilt when a session or where it is changes, so End never names an old proxy.
+        const ids = live.map((e) => `${e.sessionId}@${e.virtualProxy}@${e.proxyNode}`).join(',');
+        if (box._ids === ids && box.childElementCount) return;
+        box._ids = ids;
+        const head = el(
+            'p',
+            'es-head',
+            live.length ? `Open sessions: ${live.length}` : 'No open sessions.'
+        );
+        const list = el('ul', 'es-list');
+        for (const e of live) {
+            const li = el('li');
+            const bits = [vpName(e.virtualProxy)];
+            if (e.proxyNode) bits.push(e.proxyNode);
+            if (e.firstSeen)
+                bits.push(
+                    `${e.seenAtStart ? 'open since before' : 'opened'} ${clockS(t(e.firstSeen))}`
+                );
+            li.append(
+                el('code', 'es-id', String(e.sessionId).slice(0, 8)),
+                el('span', 'es-meta', bits.join(' · '))
+            );
+            const b = el('button', 'es-end', 'End');
+            b.type = 'button';
+            b.title = `End session ${e.sessionId} in Sense`;
+            b.addEventListener('click', () => endSession(node, e, b));
+            li.append(b);
+            list.append(li);
+        }
+        const note = el(
+            'p',
+            'es-note',
+            'Ending a session signs that browser tab out of Sense. It does not free a slot: that stays taken until its six minutes run out.'
+        );
+        // The outcome of the last End press, kept when the list is rebuilt without that session.
+        const status = el('p', `es-status${box._bad ? ' bad' : ''}`, box._msg || '');
+        status.setAttribute('role', 'status');
+        box.replaceChildren(head, list, note, status);
+    }
+    async function endSession(node, e, button) {
+        const u = node._u;
+        const ok = window.confirm(
+            `End session ${e.sessionId} of ${who(u)} on ${vpName(e.virtualProxy)}?\n\n` +
+                'That browser tab is signed out of Sense at once. The slot stays taken until its six minutes run out.'
+        );
+        if (!ok) return;
+        const status = node.querySelector('.es-status');
+        button.disabled = true;
+        status.textContent = 'Ending…';
+        status.classList.remove('bad');
+        try {
+            const r = await fetch(`api/end-session?id=${encodeURIComponent(e.sessionId)}`, {
+                method: 'POST',
+                headers: { 'X-Session-Monitor': 'end-session' },
+            });
+            const body = await r.json().catch(() => ({ message: `HTTP ${r.status}` }));
+            say(body.message || (r.ok ? 'Ended.' : 'Failed.'), !r.ok);
+            if (!r.ok) button.disabled = false;
+        } catch {
+            say('The monitor did not answer.', true);
+            button.disabled = false;
+        }
+        function say(msg, bad) {
+            const box = node.querySelector('.end-sessions');
+            box._msg = msg;
+            box._bad = bad;
+            const st = node.querySelector('.es-status');
+            st.textContent = msg;
+            st.classList.toggle('bad', bad);
         }
     }
 
@@ -750,7 +849,7 @@
                     `${e.seenAtStart ? 'open when the monitor started' : 'opened'} ${clockS(t(e.firstSeen))}`
                 );
             if (e.endedAt) bits.push(`ended ${clockS(t(e.endedAt))}`);
-            if (e.state === 'refused') bits.push('refused: no licence slot');
+            if (e.state === 'refused') bits.push('refused: no free slot');
             if (e.latestActivity) bits.push(`last licence check ${clockS(t(e.latestActivity))}`);
             if (e.slotUntil)
                 bits.push(
@@ -774,7 +873,7 @@
                         )
                     );
             }
-            // Licence slot: held from the last licence check until six minutes later.
+            // Slot: held from the last licence check until six minutes later.
             if (e.latestActivity) {
                 const a = t(e.latestActivity);
                 const b = t(e.slotUntil);
@@ -913,11 +1012,7 @@
                     `${vp} · took slot ${e.slotsUsed ?? '?'} of ${e.slotsLimit}`,
                 ];
             case 'refused':
-                return [
-                    'f-refused',
-                    [u, ' was refused a session'],
-                    `${vp} · all licence slots in use`,
-                ];
+                return ['f-refused', [u, ' was refused a session'], `${vp} · all slots in use`];
             case 'session-ended':
                 return [
                     'f-ended',
@@ -1052,6 +1147,7 @@
     /* ---------- whole page ---------- */
     function render() {
         $('site').textContent = state.site || '';
+        $('endingOn').hidden = !state.canEndSessions;
         renderKpis();
         renderLicences();
         renderDist();

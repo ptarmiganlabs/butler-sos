@@ -38,6 +38,8 @@ export class Tracker {
         this.prevRecords = new Map();
         this.lastSweepAt = 0;
         this.prevUsers = new Set();
+        /** The most users there have been in each "slots in use" bucket (0…limit) since start. */
+        this.slotPeaks = Array.from({ length: limit.sessions + 1 }, () => ({ count: 0, at: null }));
         this.refusedTotal = new Map();
         /** @type {Map<string, number>} user key -> when the user was last refused */
         this.lastRefusedAt = new Map();
@@ -135,7 +137,15 @@ export class Tracker {
 
         // Track proxy sessions: first and last seen, whether they ever had a usage record.
         const live = new Set();
-        for (const s of snap.sessions) {
+        // A session listed on two proxies counts once. Where it does, the listing from a proxy
+        // read this time wins over one remembered from a proxy that couldn't be read.
+        const stale = new Set(snap.failedTargets || []);
+        const fresh = (x) => !stale.has(`${x.proxyHost}/${x.virtualProxy}`);
+        const sessions = [
+            ...snap.sessions.filter(fresh),
+            ...snap.sessions.filter((x) => !fresh(x)),
+        ];
+        for (const s of sessions) {
             if (live.has(s.sessionId)) continue; // same session listed on two proxies
             live.add(s.sessionId);
             const key = userKey(s.userDirectory, s.userId);
@@ -173,6 +183,12 @@ export class Tracker {
             }
             t.lastSeen = now;
             t.endedAt = null;
+            // Where the session was seen this time, which is where ending it must go.
+            t.seenOn = {
+                proxyHost: s.proxyHost,
+                virtualProxy: s.virtualProxy,
+                proxyNode: s.proxyNode,
+            };
         }
         // A session missing from the proxies has ended, except on a proxy that couldn't be read this
         // time: one proxy being down must not stop ended sessions elsewhere from being noticed.
@@ -342,6 +358,11 @@ export class Tracker {
                 sessionId: t.sessionId,
                 virtualProxy: t.virtualProxy,
                 proxyNode: t.proxyNode,
+                // Where an open session was seen in this poll, for ending it; dropped from the timeline.
+                seenOn:
+                    isLive && t.seenOn
+                        ? { virtualProxy: t.seenOn.virtualProxy, proxyNode: t.seenOn.proxyNode }
+                        : undefined,
                 firstSeen: iso(t.firstSeen),
                 lastSeen: iso(t.lastSeen),
                 endedAt: iso(t.endedAt),
@@ -387,8 +408,13 @@ export class Tracker {
                 atLimitUntil: iso(fullUntil),
                 refusedTotal: this.refusedTotal.get(u.key) || 0,
                 lastRefusedAt: iso(this.lastRefusedAt.get(u.key)),
-                timeline: u.timeline.slice(0, MAX_TIMELINE_SESSIONS),
+                timeline: u.timeline.slice(0, MAX_TIMELINE_SESSIONS).map(({ seenOn, ...e }) => e),
                 timelineTotal: u.timeline.length,
+                // Every open session, however many: the timeline above is capped, and a session
+                // that has been open long can fall off it while it is still there to be ended.
+                openSessions: u.timeline
+                    .filter((e) => e.live)
+                    .map(({ seenOn, ...e }) => ({ ...e, ...seenOn })),
                 key: u.key,
             });
         }
@@ -484,6 +510,7 @@ export class Tracker {
                 lastRefusedAt: iso(this.lastRefusedAt.get(key)),
                 timeline: [],
                 timelineTotal: 0,
+                openSessions: [],
                 key,
                 gone: true,
             });
@@ -535,6 +562,7 @@ export class Tracker {
                 refusalGraceSeconds,
             },
             users: rows,
+            slotPeaks: this.updateSlotPeaks(rows, now, licencesUnknown || licencesStale),
             events,
             breakdown,
             licences: snap.licenceOverview || null,
@@ -552,5 +580,29 @@ export class Tracker {
                 errors: snap.errors,
             },
         };
+    }
+
+    /**
+     * Counts the licensed users with sessions by how many slots they hold, as the page's "Users by
+     * slots in use" chart does, and keeps the highest count each bucket has reached since start.
+     * Slot counts are only trusted when the licence records were just read.
+     *
+     * @param {object[]} rows This update's users.
+     * @param {number} now Time of this update, in ms.
+     * @param {boolean} unsure The licence records are unknown or stale.
+     * @returns {Array<{count: number, at: string | null}>} The peaks, one per bucket.
+     */
+    updateSlotPeaks(rows, now, unsure) {
+        if (!unsure) {
+            const lim = this.slotPeaks.length - 1;
+            const counts = Array(lim + 1).fill(0);
+            for (const r of rows)
+                if (!r.gone && r.licence && (r.proxySessions || r.slotsUsed))
+                    counts[Math.min(lim, r.slotsUsed)]++;
+            counts.forEach((n, k) => {
+                if (n > this.slotPeaks[k].count) this.slotPeaks[k] = { count: n, at: iso(now) };
+            });
+        }
+        return this.slotPeaks.map((p) => ({ ...p }));
     }
 }
