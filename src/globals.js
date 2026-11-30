@@ -12,10 +12,13 @@ import {
 import { initAppInfo } from './lib/globals/app-info.js';
 import { initCommandLine } from './lib/globals/command-line.js';
 import { initConfig } from './lib/globals/config-loader.js';
-import { initLogging } from './lib/globals/logging.js';
+import { initFallbackLogging, initLogging } from './lib/globals/logging.js';
 import { initUdp } from './lib/globals/udp-servers.js';
 import { initInfluxDBClient, initInfluxDB } from './lib/globals/influxdb.js';
 import { initHostInfo } from './lib/globals/host-info.js';
+import { extensions } from '#extensions';
+import { createStartContext, isExpectedFailure, runBeforeStart } from './lib/extensions/apply.js';
+import { redactSensitivePatterns } from './lib/secret-patterns.js';
 
 let instance = null;
 
@@ -96,6 +99,12 @@ export class Settings {
         // Set up array for storing app ids and names
         this.appNames = [];
 
+        // A config that is not valid, under --on-invalid-config wait: nothing that reads the config
+        // is set up. Only a variant build's startup step runs, told that the config is not usable.
+        if (this.configValid === false) {
+            return this.#initWithInvalidConfig();
+        }
+
         // Logging
         initLogging(this);
 
@@ -149,6 +158,22 @@ export class Settings {
         this.keyPath = upath.resolve(dirname, this.config.get('Butler-SOS.cert.clientCertKey'));
         this.caPath = upath.resolve(dirname, this.config.get('Butler-SOS.cert.clientCertCA'));
 
+        // A variant build's startup step, if it has one. It runs here - config loaded, logging up,
+        // certificate paths resolved - and before any UDP port, InfluxDB or MQTT connection, or
+        // service, so a step that refuses to start stops Butler SOS before it touches anything.
+        // The stock build has no step, and this does nothing.
+        try {
+            await runBeforeStart(extensions, createStartContext(this));
+        } catch (err) {
+            if (isExpectedFailure(err)) {
+                // Redacted like every other fatal message: a step may fold an underlying error,
+                // with a URL and its credentials, into its own.
+                this.logger.error(redactSensitivePatterns(err.message ?? String(err)));
+                err.logged = true;
+            }
+            throw err;
+        }
+
         // UDP servers and queue managers
         initUdp(this);
 
@@ -173,6 +198,32 @@ export class Settings {
         this.initialised = true;
 
         this.logger.verbose('GLOBALS: Init done');
+
+        return instance;
+    }
+
+    /**
+     * Finishes `init()` for a config that is not valid, when Butler SOS was told to wait.
+     *
+     * Logging goes to the console only, and a variant build's startup step runs with `configValid`
+     * false and the problems. Nothing else is set up: no certificate paths, UDP servers, InfluxDB,
+     * MQTT or host info. `initialised` stays false, as Butler SOS is not ready to run.
+     *
+     * @returns {Promise<Settings>} The singleton instance.
+     */
+    async #initWithInvalidConfig() {
+        initFallbackLogging(this);
+        this.logger.info(`Using config file: ${this.configFile}`);
+
+        try {
+            await runBeforeStart(extensions, createStartContext(this));
+        } catch (err) {
+            if (isExpectedFailure(err)) {
+                this.logger.error(redactSensitivePatterns(err.message ?? String(err)));
+                err.logged = true;
+            }
+            throw err;
+        }
 
         return instance;
     }

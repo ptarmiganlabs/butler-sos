@@ -1,5 +1,464 @@
 # Changelog
 
+## [15.5.0](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.4.0...butler-sos-v15.5.0) (2026-11-30)
+
+
+### Features
+
+* install several Windows services on one server, each with its own name ([94ecaac](https://github.com/ptarmiganlabs/butler-sos/commit/94ecaac51e9e2c534b4536b0b47e17f5f602d7ac)), closes [#1676](https://github.com/ptarmiganlabs/butler-sos/issues/1676)
+
+
+### Bug Fixes
+
+* check which service a wrapper removes before running it ([4cbdfcc](https://github.com/ptarmiganlabs/butler-sos/commit/4cbdfcc423a4d118697d4e926723786dcdfb5ff7))
+* name the host and port when the config visualisation server cannot start ([f58309c](https://github.com/ptarmiganlabs/butler-sos/commit/f58309c1a1e1cd3b8ac592815b7f67b74a45234c))
+* rethrow the config visualisation server's ready() error, not the listen one ([5a7a1e8](https://github.com/ptarmiganlabs/butler-sos/commit/5a7a1e839f18e9083aa7bb49e13136e690dd14ba))
+* show an IPv6 config visualisation host in brackets in the start-up error ([f9fce6d](https://github.com/ptarmiganlabs/butler-sos/commit/f9fce6dc3a8e4405aec2fdb2c83741848a9823b5))
+* tighten the checks on service names and display names ([cd7fd2d](https://github.com/ptarmiganlabs/butler-sos/commit/cd7fd2dd9daa2c50b1ba286b18f43dee4c2be92b))
+* write plain console log lines when output is not a colour terminal ([f6c62e8](https://github.com/ptarmiganlabs/butler-sos/commit/f6c62e86680b754b47990068282ed2ef2edd310b))
+
+
+### Miscellaneous
+
+* accept the Debian PAM and zstd findings until a slim image has the fixes ([53a1d0f](https://github.com/ptarmiganlabs/butler-sos/commit/53a1d0f4d336a27c0df726c7d9c20e82d6f90039))
+* close the config visualisation server and fail fast in its listen test ([554cf92](https://github.com/ptarmiganlabs/butler-sos/commit/554cf92d6575d53643eb74d5e9793996d31ae9eb))
+* cover --service-name with --check-config, and a named service that will not stop ([0037403](https://github.com/ptarmiganlabs/butler-sos/commit/00374035cd52fb26c47b7664966d2c49c691b1e6))
+* move the Docker image to Debian bookworm-20261104-slim ([ba07fa2](https://github.com/ptarmiganlabs/butler-sos/commit/ba07fa2e0797d904cb222bb0a08942be83a722f3))
+
+
+### Refactoring
+
+* read the service id from WinSW's XML without backtracking ([12e129b](https://github.com/ptarmiganlabs/butler-sos/commit/12e129bb5ebdf64f02e7424b9397abae44c6796c))
+* share the colour-terminal check ([76f601a](https://github.com/ptarmiganlabs/butler-sos/commit/76f601a050e3565798b12378312b630024dc055f))
+
+
+### Documentation
+
+* describe the Docker image's remaining scan findings ([efa42e5](https://github.com/ptarmiganlabs/butler-sos/commit/efa42e5b37bf6c415119e60540e1d00a006877c2))
+* explain running several Butler SOS services on one server ([9c32554](https://github.com/ptarmiganlabs/butler-sos/commit/9c3255447d5d5673d4480c25b740f7dd90aa96d7))
+* make the port check quiet when the port is free ([77474c9](https://github.com/ptarmiganlabs/butler-sos/commit/77474c9ab0ba50994d47d1fb21396b1b86b7aa73))
+* note FORCE_COLOR precedence and tty: true in the console colour page ([74c57b6](https://github.com/ptarmiganlabs/butler-sos/commit/74c57b65c92534754c2ce5377a72b8b0e58bfc97))
+* say that the Node.js metrics port needs setting for each service ([d02c0c2](https://github.com/ptarmiganlabs/butler-sos/commit/d02c0c2365e202961dab7b3e32f122c26e60a01c))
+* show how to allow the unsigned service wrapper in AppLocker and WDAC ([2203bfc](https://github.com/ptarmiganlabs/butler-sos/commit/2203bfcef6e05ea0f6bf2b6172ae3686abf54886))
+* update the service page for the review fixes ([9f6ef87](https://github.com/ptarmiganlabs/butler-sos/commit/9f6ef8700605ddcd010fdaa712fa48195a703985))
+
+## [15.4.0](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.3.0...butler-sos-v15.4.0) (2026-11-29)
+
+
+### Features
+
+* check a config without starting, and wait on an invalid one ([23c49f0](https://github.com/ptarmiganlabs/butler-sos/commit/23c49f06087d2e263f0e49c9a81ca917f2bac7d8)), closes [#1657](https://github.com/ptarmiganlabs/butler-sos/issues/1657)
+* install and uninstall Butler SOS as a Windows service ([a3d05df](https://github.com/ptarmiganlabs/butler-sos/commit/a3d05dfe3b4f6e9046e41a8b7d62bdc610c46f89)), closes [#1664](https://github.com/ptarmiganlabs/butler-sos/issues/1664)
+* report config file errors in plain language with setting, line and fix ([35189b0](https://github.com/ptarmiganlabs/butler-sos/commit/35189b0e604e2b576b29baa99d98bdc6e2711e5b)), closes [#1656](https://github.com/ptarmiganlabs/butler-sos/issues/1656)
+* stop cleanly on Ctrl+C and SIGTERM ([80f60f1](https://github.com/ptarmiganlabs/butler-sos/commit/80f60f19540e75873554a8316e5b73bb7bb9ee31))
+
+
+### Bug Fixes
+
+* add the settings the docker-compose example configs were missing ([69bb752](https://github.com/ptarmiganlabs/butler-sos/commit/69bb752e1487ea8e9f31d8a39049b71dc7bc7fc1))
+* address review findings on the config check and wait state ([1036e79](https://github.com/ptarmiganlabs/butler-sos/commit/1036e79067310c3d7dc8e5487cf61a79333f21f2))
+* keep secret values out of the config error report ([6fdc125](https://github.com/ptarmiganlabs/butler-sos/commit/6fdc125458bfd47e3012aa10a817ad0901680578)), closes [#1656](https://github.com/ptarmiganlabs/butler-sos/issues/1656)
+* let the Docker image start without a volume for its log folder ([1e4fae7](https://github.com/ptarmiganlabs/butler-sos/commit/1e4fae7d92f7301bc8aca5fdeb6dbc1e66c0d88b)), closes [#1600](https://github.com/ptarmiganlabs/butler-sos/issues/1600)
+* list every bundled package in the third-party notices ([fb3453e](https://github.com/ptarmiganlabs/butler-sos/commit/fb3453e7ded7e63aa7c55f655b76c9e6b51a2e52)), closes [#1662](https://github.com/ptarmiganlabs/butler-sos/issues/1662)
+* make the Docker healthcheck follow the config's healthcheck settings ([c8999c8](https://github.com/ptarmiganlabs/butler-sos/commit/c8999c8eb2618ffb4a49768a5863ec03b63b1717)), closes [#1553](https://github.com/ptarmiganlabs/butler-sos/issues/1553)
+* make the service install and uninstall safe when a step fails ([b17ad0c](https://github.com/ptarmiganlabs/butler-sos/commit/b17ad0cabdd5efd93cbcc93e57fc4eeaf81040ac))
+* only warn about an unresolvable app names host in a config check ([aadb49d](https://github.com/ptarmiganlabs/butler-sos/commit/aadb49d0f79b3a954c7e5cd2ee74bccd4237b52a))
+* put the server tags back on InfluxDB v2 user session points ([a248d47](https://github.com/ptarmiganlabs/butler-sos/commit/a248d473ddf7f6724a3ba222d9a20deda65fc357)), closes [#1538](https://github.com/ptarmiganlabs/butler-sos/issues/1538)
+* read the partial-write reason the way InfluxDB 1.12 words it ([7cc3315](https://github.com/ptarmiganlabs/butler-sos/commit/7cc331500694ec1f709e08e21c8919ce4e501cf5)), closes [#1663](https://github.com/ptarmiganlabs/butler-sos/issues/1663)
+* refuse --uninstall-service together with --check-config ([d2d0d8a](https://github.com/ptarmiganlabs/butler-sos/commit/d2d0d8afffaca8820632f8d217528316a104da96))
+* refuse interval settings that would run their timer every millisecond ([2ab957f](https://github.com/ptarmiganlabs/butler-sos/commit/2ab957fe93f657a2061797ee6ff7bfedcf490e32)), closes [#1556](https://github.com/ptarmiganlabs/butler-sos/issues/1556)
+* report an app names host that does not resolve instead of crashing ([f7db54a](https://github.com/ptarmiganlabs/butler-sos/commit/f7db54ab46730f6f64a75cb6338f57a67f73c420))
+* tell a stop during startup from a clean stop ([cc9b43e](https://github.com/ptarmiganlabs/butler-sos/commit/cc9b43ec2f209a101dbbfb534a9596f2a7af8a18))
+* treat an InfluxDB v1 partial write as written, and log it once ([a49c439](https://github.com/ptarmiganlabs/butler-sos/commit/a49c43916d16ff28adc5b4085647c0d481d8b723)), closes [#1663](https://github.com/ptarmiganlabs/butler-sos/issues/1663)
+* use documentation addresses in config error examples ([338a34c](https://github.com/ptarmiganlabs/butler-sos/commit/338a34c25d7403977313fa39709fac26571247a5)), closes [#1656](https://github.com/ptarmiganlabs/butler-sos/issues/1656)
+* write one flag of a --x/--no-x pair on the service command line ([f4f6e38](https://github.com/ptarmiganlabs/butler-sos/commit/f4f6e389a26c287651236d72a4215ccfa91f8a9f))
+
+
+### Miscellaneous
+
+* check the shipped config files against the config schema ([7ecb2db](https://github.com/ptarmiganlabs/butler-sos/commit/7ecb2db09429ff98ce390fcea876110d00295ddd)), closes [#1569](https://github.com/ptarmiganlabs/butler-sos/issues/1569)
+* **ci:** remove the Copilot coding agent setup workflow ([b1d3988](https://github.com/ptarmiganlabs/butler-sos/commit/b1d398879af07bf9d1d61056e9579a1bf63b6695))
+* match the new config error report in the extensions canary ([ac05727](https://github.com/ptarmiganlabs/butler-sos/commit/ac0572739aa172139eda092cc664ec5eb78de816)), closes [#1656](https://github.com/ptarmiganlabs/butler-sos/issues/1656)
+
+
+### Refactoring
+
+* clear SonarCloud findings in the config error formatter ([c35c733](https://github.com/ptarmiganlabs/butler-sos/commit/c35c73394cc2531dee01d4b5245dc59fdeb81c3a)), closes [#1656](https://github.com/ptarmiganlabs/butler-sos/issues/1656)
+* clear SonarCloud's new complexity findings on the service code ([63cc531](https://github.com/ptarmiganlabs/butler-sos/commit/63cc53167f693e0cc7b4fa6ed6ba07c0d435dc96))
+* clear SonarCloud's reliability findings on the service code ([8272908](https://github.com/ptarmiganlabs/butler-sos/commit/82729084dda199d9572fd5293ebae7afe0c0d9f9))
+* clear SonarCloud's remaining findings on the service code ([68dcb15](https://github.com/ptarmiganlabs/butler-sos/commit/68dcb157cdd5dab2e3b7df66f1547a89ae05a9f7))
+* cut the partial-write count from the reason without a backtracking regex ([08e1981](https://github.com/ptarmiganlabs/butler-sos/commit/08e198111b3e235557d83c8ec1770c49a8fb518e)), closes [#1663](https://github.com/ptarmiganlabs/butler-sos/issues/1663)
+* define the queue metrics schema once for all three queues ([e732085](https://github.com/ptarmiganlabs/butler-sos/commit/e732085f1ff9646860c46d8c8ff30ed7ee604532)), closes [#1556](https://github.com/ptarmiganlabs/butler-sos/issues/1556)
+* move the healthcheck's default-port plan to module scope ([6f52b01](https://github.com/ptarmiganlabs/butler-sos/commit/6f52b0180f83df87ab00f03073c267c71fb9f17b)), closes [#1553](https://github.com/ptarmiganlabs/butler-sos/issues/1553)
+* name the log field types that keep their own text form ([e469211](https://github.com/ptarmiganlabs/butler-sos/commit/e4692111f13cb7f5d2adcf81d90d012bae7804ec))
+* return config check results instead of printing them ([4ff2fca](https://github.com/ptarmiganlabs/butler-sos/commit/4ff2fca3461605936f565b85ae9e6417c177e220))
+* split verifyAppConfig into one function per check ([d830ee1](https://github.com/ptarmiganlabs/butler-sos/commit/d830ee16f9a3bc66cda21347aaa7d2064d3aeed6)), closes [#1656](https://github.com/ptarmiganlabs/butler-sos/issues/1656)
+* write every log line through one formatter ([3eadef1](https://github.com/ptarmiganlabs/butler-sos/commit/3eadef1ea3d1cd0fdd59085efa78eecfdf5790d2))
+
+
+### Documentation
+
+* add WinSW's MIT notice to the third-party notices ([a8f1d31](https://github.com/ptarmiganlabs/butler-sos/commit/a8f1d313fc6de2b0c4d613559a2f190327cd30af))
+* explain --check-config and --on-invalid-config ([42965a0](https://github.com/ptarmiganlabs/butler-sos/commit/42965a0ffba676eb3834af847a03378b87784937))
+* explain how InfluxDB v1 partial writes are logged ([163d5b6](https://github.com/ptarmiganlabs/butler-sos/commit/163d5b651f84933ae51f529358c00dca000f91c9))
+* explain how to read a config file error ([33ae5be](https://github.com/ptarmiganlabs/butler-sos/commit/33ae5be4d4b6a566fe4bfd05b02d8436f2d65fd1)), closes [#1656](https://github.com/ptarmiganlabs/butler-sos/issues/1656)
+* explain the bounds on interval settings ([c9c1706](https://github.com/ptarmiganlabs/butler-sos/commit/c9c1706cb52e1f2e6c08e294c82553568e69317f))
+* explain the complete third-party notices ([e7207f9](https://github.com/ptarmiganlabs/butler-sos/commit/e7207f9fd76bae803e17abaf48d7de4bb2ae1552))
+* explain the Docker log folder and the healthcheck that follows the config ([ca4394c](https://github.com/ptarmiganlabs/butler-sos/commit/ca4394c7ad41ddabe69e8514c9c14567b9b6da96))
+* explain the fixed docker-compose example configs ([48c2434](https://github.com/ptarmiganlabs/butler-sos/commit/48c2434e51396606f5f8e146292bb6a18787797a))
+* explain the restored server tags on InfluxDB v2 session data ([2b44e15](https://github.com/ptarmiganlabs/butler-sos/commit/2b44e15c47a9f117ef43d9a835c774538f22a8fd))
+* show the InfluxDB 1.12 wording of a partial write ([beccf6f](https://github.com/ptarmiganlabs/butler-sos/commit/beccf6fbc81004c4edd2afff58b7e33fd2593813))
+
+## [15.3.0](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.2.0...butler-sos-v15.3.0) (2026-11-21)
+
+
+### Features
+
+* let an extension write through Butler SOS's outputs once its services are up ([699dedf](https://github.com/ptarmiganlabs/butler-sos/commit/699dedf07ed217867ca0ec65b1932de795569097)), closes [#1649](https://github.com/ptarmiganlabs/butler-sos/issues/1649)
+
+
+### Miscellaneous
+
+* check the step after startup in the extension canary ([e77731b](https://github.com/ptarmiganlabs/butler-sos/commit/e77731b7a60a819467308d3eadc7de9ca7cbd38a)), closes [#1649](https://github.com/ptarmiganlabs/butler-sos/issues/1649)
+
+## [15.2.0](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.1.3...butler-sos-v15.2.0) (2026-11-20)
+
+
+### Features
+
+* add --port to the session monitor, and give advice that works without a config file ([9d466e8](https://github.com/ptarmiganlabs/butler-sos/commit/9d466e8f93a9d3625a5c1d6b4f53396eb2eeb7a9))
+* add a build-time extension point for variant builds ([1785d50](https://github.com/ptarmiganlabs/butler-sos/commit/1785d5013d08978fa09897ccf0b25dd4d49fcd65))
+* add QSEoW session monitor with live view ([80962dd](https://github.com/ptarmiganlabs/butler-sos/commit/80962dd73c1795a587b8064f0083cf9e3128d4af))
+* add the Ptarmigan Labs logo to the session monitor ([ac30d7c](https://github.com/ptarmiganlabs/butler-sos/commit/ac30d7ceb8e37ffcc39b7d274a3fc5059b34564f))
+* let the session monitor end proxy sessions from the page with --allow-session-delete ([2250d7f](https://github.com/ptarmiganlabs/butler-sos/commit/2250d7fdb7d27af1bde41b4cce092458bb174b51))
+* show each slot bucket's highest count since the session monitor started ([6d1a033](https://github.com/ptarmiganlabs/butler-sos/commit/6d1a0331b2c6ef0a7cdaa12aedf54c2ebc657e9d))
+* start the session monitor with no configuration on a Sense server ([af91f6b](https://github.com/ptarmiganlabs/butler-sos/commit/af91f6bf9b803fe7ebd829a9a9fb949b04cd9678))
+
+
+### Bug Fixes
+
+* avoid false refusals and stale MQTT rows after outages and restarts ([4a49362](https://github.com/ptarmiganlabs/butler-sos/commit/4a49362fce3c58db2feb9bfef26fb610cb4bb860))
+* avoid MQTT identity clashes and held webhook connections ([f29af4d](https://github.com/ptarmiganlabs/butler-sos/commit/f29af4d438f33206a84cb0d98a07f4dc55d816d0))
+* call a session monitor slot a slot, and say it isn't a licence ([2fa64df](https://github.com/ptarmiganlabs/butler-sos/commit/2fa64dfa6fe9fc3dde7f6409b9853b1a2a54321c))
+* close the remaining review gaps in the session monitor ([19fe445](https://github.com/ptarmiganlabs/butler-sos/commit/19fe445ff49d9e83f2fe8d892f4462c7132e63bb))
+* **deps:** update @fastify/static to 10.1.10 for patched glob ([6915e81](https://github.com/ptarmiganlabs/butler-sos/commit/6915e81f759bcb2214d5995531d0558cff2cdcb0))
+* **deps:** update fast-uri to 3.1.9 ([da2fead](https://github.com/ptarmiganlabs/butler-sos/commit/da2fead290cbdddb0c8e2104ab246ed55c52d4a9))
+* don't take sessions on new proxies or from licence outages for refused ([3d9b06b](https://github.com/ptarmiganlabs/butler-sos/commit/3d9b06b3a56f81add5cc6e04fc7761673993ec6f))
+* end a session on the proxy where the monitor last saw it ([5fcce88](https://github.com/ptarmiganlabs/butler-sos/commit/5fcce8860ac2e6d39d9886a519263dd50df9957f))
+* explain that a session in use keeps its slot ([d738ac0](https://github.com/ptarmiganlabs/butler-sos/commit/d738ac094b3cb6e12d483213e75413ee185d3eb3))
+* harden the session monitor after review ([cfa9c66](https://github.com/ptarmiganlabs/butler-sos/commit/cfa9c66cfcfea1b90a4573cb0789a18d43b7cec6))
+* keep the open-session list out of the session monitor's MQTT user state ([ca17f12](https://github.com/ptarmiganlabs/butler-sos/commit/ca17f12db441747d1453769e411b356a4b73f883))
+* keep the session monitor's layout inside the screen at laptop widths ([796d52b](https://github.com/ptarmiganlabs/butler-sos/commit/796d52b2b1597cd9f01179ad05d3008fd573369b))
+* keep the session monitor's web page from stopping or bloating the monitor ([adb63ee](https://github.com/ptarmiganlabs/butler-sos/commit/adb63eeb95985507ce9e152d43f8d0b71a63741a))
+* keep the simulated demo site from growing when left running ([0336916](https://github.com/ptarmiganlabs/butler-sos/commit/0336916acdca5672ad0f4b0740c0f9e789a06bfb))
+* lay out the session monitor's Live feed help as readable sentences ([ba6450e](https://github.com/ptarmiganlabs/butler-sos/commit/ba6450ed07b46d787dbef3d8c2f48e16b0a2e239))
+* let Ctrl+C stop the session monitor at once ([84f1de8](https://github.com/ptarmiganlabs/butler-sos/commit/84f1de8799358a5f1e92f08383c3308abc72a84a))
+* list every open session for ending, not only those on the capped timeline ([4724dc0](https://github.com/ptarmiganlabs/butler-sos/commit/4724dc0ff1e1949e020524dbe2b8ed0fa1b57e32))
+* make active user filters obvious in the session monitor ([4fcfa43](https://github.com/ptarmiganlabs/butler-sos/commit/4fcfa436340b5363206d5d262ae3c99c7ff24074))
+* make the session monitor robust to odd names and proxy outages ([e3027f1](https://github.com/ptarmiganlabs/butler-sos/commit/e3027f12a308440fe6378ea089329862352bae12))
+* make the simulated site renew slots like Sense does ([0373745](https://github.com/ptarmiganlabs/butler-sos/commit/03737450e1b53fdfd70ff45a195c5f9d755dceed))
+* notice ended sessions on working proxies while another is down ([abd775f](https://github.com/ptarmiganlabs/butler-sos/commit/abd775fdd5154bcfd47bf5fc2e84c2b30c8a239d))
+* put an IPv6 address in brackets in the session monitor's page address ([5f109ab](https://github.com/ptarmiganlabs/butler-sos/commit/5f109ab37b91a445212366fecb46c9fcbaf4959f))
+* read relative certificate paths in a session monitor config file from its own folder ([297f74a](https://github.com/ptarmiganlabs/butler-sos/commit/297f74ae70ae1f48d96e343754af6b3034af4fe1))
+* read the Sense host name from Host.cfg in more encodings ([ab55652](https://github.com/ptarmiganlabs/butler-sos/commit/ab556527a27dcaa9b7bc8a508fc685bdbc1deb1e))
+* refuse a session monitor config file that was named but is missing ([ad6546d](https://github.com/ptarmiganlabs/butler-sos/commit/ad6546daa26141e8de5d58de001442ebee07f051))
+* show and use one up-to-date location for each session the page can end ([00717da](https://github.com/ptarmiganlabs/butler-sos/commit/00717da8199a70c757dc5e8f5b9884371282b94e))
+* show every session monitor startup failure before its window closes ([c3ef97f](https://github.com/ptarmiganlabs/butler-sos/commit/c3ef97f55b7d84deddd5259d800a3a13f609b603))
+* show slot counts as unknown until licences have been read once ([7782e35](https://github.com/ptarmiganlabs/butler-sos/commit/7782e356c5a7a587af3ff978aa92caa0f7ef94f1))
+
+
+### Miscellaneous
+
+* accept a variant build's version headline in the Windows release smoke test ([3903c22](https://github.com/ptarmiganlabs/butler-sos/commit/3903c22ec95be5abae41021b30da29d3aa0f3037))
+* build the Docker image only for Butler SOS releases ([09139d0](https://github.com/ptarmiganlabs/butler-sos/commit/09139d0bea3cd749364fd0ffca665cd7cb9ec775))
+* build the session monitor into a single executable ([1863555](https://github.com/ptarmiganlabs/butler-sos/commit/186355542f1aa25f362518db4475cf4f09d316f4))
+* bump the session monitor to 0.2.0 ([dc8aead](https://github.com/ptarmiganlabs/butler-sos/commit/dc8aead23dc717356f0acaf0fb57a64ca58afe34))
+* bump the session monitor to 0.3.0 ([2f6f5b5](https://github.com/ptarmiganlabs/butler-sos/commit/2f6f5b547f1676000face76f2be80f16473edd8d))
+* bump the session monitor to 0.4.0 ([7e38199](https://github.com/ptarmiganlabs/butler-sos/commit/7e38199d863484433493b5b23644f71a211d22d6))
+* canary the extensions override in packaged binaries ([f37b305](https://github.com/ptarmiganlabs/butler-sos/commit/f37b305dfb8e230710ad9362124d521ab6a88dca))
+* define the esbuild bundle and postject inject steps once, in scripts/bundle.mjs ([e61b891](https://github.com/ptarmiganlabs/butler-sos/commit/e61b8916a52ce918f9b5b29a24151bf1c42137a9))
+* **deps:** bump follow-redirects from 1.16.1 to 1.16.3 ([7636ce0](https://github.com/ptarmiganlabs/butler-sos/commit/7636ce0b594a91071e3ccd51b6927c368ef4c361))
+* **deps:** bump follow-redirects from 1.16.1 to 1.16.3 ([5f3f1bc](https://github.com/ptarmiganlabs/butler-sos/commit/5f3f1bc393f10c6d3fbffdabb0b05dfbb25b8509))
+* **deps:** bump systeminformation from 5.33.1 to 5.33.16 ([5081aae](https://github.com/ptarmiganlabs/butler-sos/commit/5081aaee98e82452a26ebef73a616bf98bda6ff9))
+* **deps:** bump systeminformation from 5.33.1 to 5.33.16 ([5ccc73e](https://github.com/ptarmiganlabs/butler-sos/commit/5ccc73e906ea1119c781ff9e5956f64bf78d80b4))
+* **deps:** override vulnerable glob and minimatch in dev tooling ([4ffddcb](https://github.com/ptarmiganlabs/butler-sos/commit/4ffddcb4f2d37ff1d3e637d09d34a4d68baaff88))
+* fail the session monitor release when Apple rejects notarisation ([aacdee2](https://github.com/ptarmiganlabs/butler-sos/commit/aacdee2604ba729fd83042978157b9cb8b1aaf05))
+* guard the extension point's boundary in lint and at commit time ([3a757cc](https://github.com/ptarmiganlabs/butler-sos/commit/3a757ccb43e6f373c993bad927479d1a82583c3c))
+* ignore every release archive, not only the Windows one ([d099c88](https://github.com/ptarmiganlabs/butler-sos/commit/d099c888e0ab2915f294e186e31126890689d288))
+* keep jest out of tools/ ([7b7eeed](https://github.com/ptarmiganlabs/butler-sos/commit/7b7eeed437fad4bac1936c217e3d115fc34b4423))
+* let the macOS session monitor build run, and keep its signing credentials from it ([15043c1](https://github.com/ptarmiganlabs/butler-sos/commit/15043c199bc2007a7e27e77e83af3a38c9dc61d0))
+* make the slot-peak test fail if peaks move during a failed licence read ([d1923ad](https://github.com/ptarmiganlabs/butler-sos/commit/d1923ade7fd6636157422b019d612436aed52d8d))
+* pin the diagram's narrow security policy and the page's own ([95aa5fa](https://github.com/ptarmiganlabs/butler-sos/commit/95aa5fa0fd07a6ef472b90e945d305d812f10a5a))
+* release the session monitor as signed binaries ([001d931](https://github.com/ptarmiganlabs/butler-sos/commit/001d931b2f79da831fe8d28b51a8c0e1530ac01e))
+* say in session monitor release notes to verify the unzipped program ([e430dd8](https://github.com/ptarmiganlabs/butler-sos/commit/e430dd823eb90a40e8033718fe3cd6f1a56cbee3))
+* stop the local and insider Windows builds when the SEA blob step fails ([5708151](https://github.com/ptarmiganlabs/butler-sos/commit/5708151e2d1ca0eafcbcfb8681a6ca4f2e6db2e9))
+
+
+### Refactoring
+
+* read the session monitor's page files from the binary once ([d765474](https://github.com/ptarmiganlabs/butler-sos/commit/d7654743056fb343102c0e6263275734bbec7861))
+
+
+### Documentation
+
+* add a diagram of how the session monitor works ([39aaa30](https://github.com/ptarmiganlabs/butler-sos/commit/39aaa301a7b230fb7dee4f122bc5647cd0bb64c2))
+* add a portrait cut of the session monitor diagram for narrow columns ([d525bde](https://github.com/ptarmiganlabs/butler-sos/commit/d525bdedbaa81f99f357f156c23f5e5c7b356b7b))
+* add sponsor section to README ([730cde5](https://github.com/ptarmiganlabs/butler-sos/commit/730cde538a3bba9bc6b50b242ba2c139242a403a))
+* describe the session monitor's download-and-run quick start ([3650fce](https://github.com/ptarmiganlabs/butler-sos/commit/3650fce7fce58b11e1c711b2cea40375b416aebf))
+* explain the session monitor's testing-only session ending ([b9db94f](https://github.com/ptarmiganlabs/butler-sos/commit/b9db94fc173afb358c6ea64c82638bc374ed9ab1))
+* link the session limit blog post from the session monitor README ([db4f982](https://github.com/ptarmiganlabs/butler-sos/commit/db4f982ae107363ff9dbbf71d381b6e0aa7759ca))
+* link the session monitor video from its README ([73baa11](https://github.com/ptarmiganlabs/butler-sos/commit/73baa110494bf1867cb92f0bdeb713882f6c9ee1))
+* mark the session monitor diagram's intervals as defaults, and the webhook as JSON ([f47b46b](https://github.com/ptarmiganlabs/butler-sos/commit/f47b46b578c93ede8bfa7340cf8b4cab345bfd51))
+* point the session monitor's quick start at its 0.2.0 release ([f9793d6](https://github.com/ptarmiganlabs/butler-sos/commit/f9793d6ce531069de95321579f0fec48378a15c2))
+* point the session monitor's quick start at its 0.4.0 release ([9f8153b](https://github.com/ptarmiganlabs/butler-sos/commit/9f8153b75920cb07ed450955a7b672fb73218759))
+* say that a relative certDir is relative to the session monitor's config file ([e63c450](https://github.com/ptarmiganlabs/butler-sos/commit/e63c450f105dbec3930df9551501c1f40bc625b5))
+* say the session monitor keeps everything in memory, not only a half hour ([ac35e43](https://github.com/ptarmiganlabs/butler-sos/commit/ac35e43f9126d2b9589bcf6c30f83a48106764be))
+* say the session monitor's attestation is checked on the unzipped program ([04180a9](https://github.com/ptarmiganlabs/butler-sos/commit/04180a9e86fb3b172504d239134272547bbcb328))
+* say the session monitor's hourly clean-up never frees a slot early ([9f1d608](https://github.com/ptarmiganlabs/butler-sos/commit/9f1d608aafbc748859c33597222baf79b089362a))
+* say which Sense version the clean-up measurement was made on ([e7447d8](https://github.com/ptarmiganlabs/butler-sos/commit/e7447d8d50a3ede7e67ae7f102ada749aee1e920))
+* tidy the session monitor README's closing sections ([706bc7a](https://github.com/ptarmiganlabs/butler-sos/commit/706bc7ae66c2252b4ec15ca13694bb062c695772))
+
+## [15.1.3](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.1.2...butler-sos-v15.1.3) (2026-10-24)
+
+
+### Bug Fixes
+
+* **deps:** build the Docker image on Node 24.22.1, for its security fixes ([7ae3788](https://github.com/ptarmiganlabs/butler-sos/commit/7ae3788537d2611a6c67ce2ea44ebbe0df849e8a))
+
+
+### Miscellaneous
+
+* allow LadybugDB's install script in gitnexus:install ([de6347d](https://github.com/ptarmiganlabs/butler-sos/commit/de6347d6b3567d09685f040794ed32de6e85c587))
+* bump pinned GitNexus to 1.6.12 ([96c3f6c](https://github.com/ptarmiganlabs/butler-sos/commit/96c3f6c7d8431a36894394fd8be87b61b71fc1ca))
+* **deps-dev:** bump markdown-it from 14.3.2 to 14.3.3 ([d6bd7ea](https://github.com/ptarmiganlabs/butler-sos/commit/d6bd7ea5010f15cb5ceb75279a78e44edc2cac89))
+* **deps-dev:** bump markdown-it from 14.3.2 to 14.3.3 ([a344020](https://github.com/ptarmiganlabs/butler-sos/commit/a34402027832373fa89d8d7dc172eae41ae93723))
+* **deps:** bump follow-redirects from 1.16.0 to 1.16.1 ([b406830](https://github.com/ptarmiganlabs/butler-sos/commit/b4068308472afb0f12baa6d4eac82c2ef1c5131a))
+* **deps:** bump follow-redirects from 1.16.0 to 1.16.1 ([03b620c](https://github.com/ptarmiganlabs/butler-sos/commit/03b620c9ab38e6bdc237015e9efaef2565c81b73))
+* **deps:** clear the high-severity npm audit findings ([f42d334](https://github.com/ptarmiganlabs/butler-sos/commit/f42d334ae90b39115e0739e09ec97b074a02fcb3))
+* move the GitNexus area skills to 1.6.12's layout ([b3c4bfc](https://github.com/ptarmiganlabs/butler-sos/commit/b3c4bfc09b63c850d5356d0bdfb99d2249b824c2))
+
+
+### Documentation
+
+* format the Node 24.22.1 note with Prettier ([2a17bec](https://github.com/ptarmiganlabs/butler-sos/commit/2a17bec30d77819038d3606c430a5efc9846ebbd))
+* narrow the Node 24.22.1 note to the eight blocked emSign intermediates ([ba7419d](https://github.com/ptarmiganlabs/butler-sos/commit/ba7419d20501832e154f908f25a0dbe9610aca05))
+* stage the doc-site note for the Node 24.22.1 Docker image ([f0d3c6a](https://github.com/ptarmiganlabs/butler-sos/commit/f0d3c6a536e68d42a7571f3b63fe4efb47e3053e))
+* treat an empty certificate check as inconclusive ([ed53cd1](https://github.com/ptarmiganlabs/butler-sos/commit/ed53cd197e9565125a94b4f91af471d87c6b5def))
+
+## [15.1.2](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.1.1...butler-sos-v15.1.2) (2026-10-19)
+
+
+### Bug Fixes
+
+* accept Audit.qs 0.6.x in Butler SOS 15.x ([e26e1d0](https://github.com/ptarmiganlabs/butler-sos/commit/e26e1d010dccc2ab9fdccc71239efb0bd2960843))
+* count failed v1 user-event queue-metrics writes ([121617c](https://github.com/ptarmiganlabs/butler-sos/commit/121617c76303d1657e5e5a4ee68ca8163616dc11)), closes [#1524](https://github.com/ptarmiganlabs/butler-sos/issues/1524)
+* count failed v2 health, session and user-event writes once ([d51e00d](https://github.com/ptarmiganlabs/butler-sos/commit/d51e00d9cef88b59570ff04cafddde85c48c56f0)), closes [#1524](https://github.com/ptarmiganlabs/butler-sos/issues/1524)
+* decide colour from the stream, not FORCE_COLOR, in the config error ([950b7d6](https://github.com/ptarmiganlabs/butler-sos/commit/950b7d68f8ef5a4890a43565fe9f1ed02ddb7608))
+* do not write a failed short last chunk again unchanged ([ce90bc9](https://github.com/ptarmiganlabs/butler-sos/commit/ce90bc9741be2b7d54bd9dd6f17577d9dc2ec31d)), closes [#1524](https://github.com/ptarmiganlabs/butler-sos/issues/1524)
+* honour an HTTP-date Retry-After from the InfluxDB v2 client ([892fe9f](https://github.com/ptarmiganlabs/butler-sos/commit/892fe9fd5cd773f469aa1d06b8875aea27e55533)), closes [#1524](https://github.com/ptarmiganlabs/butler-sos/issues/1524)
+* keep failed chunks apart so a failed single point is not retried ([59b4e54](https://github.com/ptarmiganlabs/butler-sos/commit/59b4e54ba7165da2af579cec2262485d5e3576f3)), closes [#1524](https://github.com/ptarmiganlabs/butler-sos/issues/1524)
+* keep point timestamps unique when the clock is set back ([a5c5871](https://github.com/ptarmiganlabs/butler-sos/commit/a5c587151033bf1d14080a655eb92edd7f30bae6)), closes [#1524](https://github.com/ptarmiganlabs/butler-sos/issues/1524)
+* keep stack traces out of error log lines in Docker ([797b36a](https://github.com/ptarmiganlabs/butler-sos/commit/797b36ab7c16faaf1da0edd5dc710934f03d1667))
+* keep the original error name on a failed batch write ([6755b41](https://github.com/ptarmiganlabs/butler-sos/commit/6755b41d72c0776585063b7a9ca414b4d496af52)), closes [#1524](https://github.com/ptarmiganlabs/butler-sos/issues/1524)
+* name Butler-SOS.logDirectory when the log folder cannot be used ([20106bd](https://github.com/ptarmiganlabs/butler-sos/commit/20106bdadd7b6cb4e6df02ae6cb8d0d23e4a3b02))
+* name the full path when the config file does not exist ([50e8127](https://github.com/ptarmiganlabs/butler-sos/commit/50e81276e42e4032fc7060066a1d02da660c2445))
+* quote a config path with spaces in the npm hint ([a5ae2d1](https://github.com/ptarmiganlabs/butler-sos/commit/a5ae2d1b49fc30d5da55f34fb148572067e6f2f0))
+* quote backslashes in the npm hint on macOS and Linux ([d9148f6](https://github.com/ptarmiganlabs/butler-sos/commit/d9148f6f535767de4e88eeb64fb4568c82b3ba0c))
+* report failed InfluxDB v2 writes of full batches ([9851a4a](https://github.com/ptarmiganlabs/butler-sos/commit/9851a4ab465585f9ca9ad0b4a1d1eca430d95e3c)), closes [#1524](https://github.com/ptarmiganlabs/butler-sos/issues/1524)
+* retry InfluxDB writes on 429 and 503, and stop if they persist ([b3ab5bc](https://github.com/ptarmiganlabs/butler-sos/commit/b3ab5bca3b1e0b7494d1cf5a78afa619b4c4ce52)), closes [#1524](https://github.com/ptarmiganlabs/butler-sos/issues/1524)
+* retry only failed InfluxDB writes, and stop when InfluxDB is unreachable ([e6bebd3](https://github.com/ptarmiganlabs/butler-sos/commit/e6bebd3e9cbdafc7a56558482174cbcb56cec5cf)), closes [#1524](https://github.com/ptarmiganlabs/butler-sos/issues/1524)
+* retry temporary DNS and routing failures before giving up a batch ([0b073a8](https://github.com/ptarmiganlabs/butler-sos/commit/0b073a8b84f975dfedf4234248daf40149158aa6)), closes [#1524](https://github.com/ptarmiganlabs/butler-sos/issues/1524)
+* say why Butler SOS does not start when no config file is given ([de987f3](https://github.com/ptarmiganlabs/butler-sos/commit/de987f37ab475d17ba4b51da40d2d0d61c7a589a))
+* timestamp InfluxDB points once, before the first write attempt ([affe40c](https://github.com/ptarmiganlabs/butler-sos/commit/affe40cd4a0c50e2239837b675a4fe209d82a034)), closes [#1524](https://github.com/ptarmiganlabs/butler-sos/issues/1524)
+* use a placeholder in the npm hint for Windows paths with $ or % ([5345610](https://github.com/ptarmiganlabs/butler-sos/commit/5345610ba2de34679475ede64977aff0c9cba5aa))
+* write InfluxDB v2 session snapshots in batches ([aa384ea](https://github.com/ptarmiganlabs/butler-sos/commit/aa384ea4c5ecb1890b00c790ff8dbadbcad1f984)), closes [#1524](https://github.com/ptarmiganlabs/butler-sos/issues/1524)
+
+
+### Miscellaneous
+
+* accept the sprintf-js advisory in the OSV scan until 2026-11-30 ([d5c7dff](https://github.com/ptarmiganlabs/butler-sos/commit/d5c7dff80f3e144ffe87ceae75cd33c6f951fcc5))
+
+
+### Refactoring
+
+* import node:path in the shared directory helper ([72650e6](https://github.com/ptarmiganlabs/butler-sos/commit/72650e62c58a999ea5e5ae4d88134497bd75efa4))
+* keep the transient HTTP statuses in a Set ([c228364](https://github.com/ptarmiganlabs/butler-sos/commit/c228364fc15a750c92e393c4e7e206d9fcf9299b))
+* resolve log and crash dump folders with one shared helper ([5649cbc](https://github.com/ptarmiganlabs/butler-sos/commit/5649cbc0a6582dd84131d0bdc4fd175a8041fbf6))
+* split the progressive batch writer to cut its complexity ([6c1a3b0](https://github.com/ptarmiganlabs/butler-sos/commit/6c1a3b05e88645a8ff9b63a5e75b48831283a3a7))
+
+
+### Documentation
+
+* mark the error tracking staging page as migrated ([d42b585](https://github.com/ptarmiganlabs/butler-sos/commit/d42b5853fdc09a17697a3661e9420214d3bc5061)), closes [#1522](https://github.com/ptarmiganlabs/butler-sos/issues/1522)
+* quote the startup error as packaged and Docker runs print it ([efe4f45](https://github.com/ptarmiganlabs/butler-sos/commit/efe4f45205b33146ce735d39f2062a44ca098117))
+* remove the insiders deploy and log-monitor documentation ([64c840b](https://github.com/ptarmiganlabs/butler-sos/commit/64c840b2553d77654ca1e304e3a54bf5d4f7d8e3))
+* say how the InfluxDB retry changes reach audit events ([1bf1d8f](https://github.com/ptarmiganlabs/butler-sos/commit/1bf1d8f8fe364fe25c9617ac03dae28f5bfd625b))
+
+## [15.1.1](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.1.0...butler-sos-v15.1.1) (2026-10-16)
+
+
+### Bug Fixes
+
+* attest Windows provenance only when it names the built commit ([0589080](https://github.com/ptarmiganlabs/butler-sos/commit/05890803a414e7b3528b1c0fd96e6197e4c11cbe))
+* build the Docker image on a base with a patched libpcre2 ([6f71ebc](https://github.com/ptarmiganlabs/butler-sos/commit/6f71ebca6e8fc388fad99b978629953ed5b8e239))
+* build the Docker runtime stage on plain Debian ([dc0fcbd](https://github.com/ptarmiganlabs/butler-sos/commit/dc0fcbd3d9466fe842f91ddcbc8b5eefda28c9c8))
+* compare the Windows signer's name exactly ([ce5e2aa](https://github.com/ptarmiganlabs/butler-sos/commit/ce5e2aac4ae628c4e17c0a8ed082014fb25c1286))
+* harden the Windows release jobs found in review ([af35b2f](https://github.com/ptarmiganlabs/butler-sos/commit/af35b2f16b407716598c7861c4228cbd64bc0986))
+* keep the Node.js license notices in the Docker image ([d453f84](https://github.com/ptarmiganlabs/butler-sos/commit/d453f84fa422093876f9380b122c3c82657ee664))
+* log each day's final error totals once, whichever path ends the day ([685bf8f](https://github.com/ptarmiganlabs/butler-sos/commit/685bf8fe386587ddbdf54912b0a8912638be44cb)), closes [#1522](https://github.com/ptarmiganlabs/butler-sos/issues/1522)
+* log the running error summary at most once a minute ([67e091c](https://github.com/ptarmiganlabs/butler-sos/commit/67e091cc36331d5e5f7dd9ba61a17567228011ff)), closes [#1522](https://github.com/ptarmiganlabs/butler-sos/issues/1522)
+* never log the running error summary twice within a minute ([07ed2d5](https://github.com/ptarmiganlabs/butler-sos/commit/07ed2d5c5232d382a864070b20765452052696e5)), closes [#1522](https://github.com/ptarmiganlabs/butler-sos/issues/1522)
+* remove npm from the Docker runtime image ([c7f8bea](https://github.com/ptarmiganlabs/butler-sos/commit/c7f8bea6a6771c48cdd593e8dc616b47c2a3472a))
+* sign the Windows binary through Azure Artifact Signing ([ec4c45d](https://github.com/ptarmiganlabs/butler-sos/commit/ec4c45d20ed18cb3a51042ddf7b9f28179d67497))
+* stop error tracker from tracking its own InfluxDB write failures ([c718a2b](https://github.com/ptarmiganlabs/butler-sos/commit/c718a2bdbbae6d86d204d2c3ab33bf68c519c912)), closes [#1522](https://github.com/ptarmiganlabs/butler-sos/issues/1522)
+
+
+### Miscellaneous
+
+* accept the perl-base findings in the release image scan until 2026-11-30 ([9090ae1](https://github.com/ptarmiganlabs/butler-sos/commit/9090ae1abc6cccddacadad8c94b7ef3e7515a321))
+* **deps-dev:** update http-cache-semantics to 4.3.0 ([fc33bfb](https://github.com/ptarmiganlabs/butler-sos/commit/fc33bfbb4ae5403c1dc5e7585cc72b41faa86a94))
+* **deps:** bump handlebars from 4.7.9 to 4.7.10 ([2dff326](https://github.com/ptarmiganlabs/butler-sos/commit/2dff3269dd807c8021c9a4803d82688b23fe7768))
+* ignore Node major updates for the Docker base image ([d739b4a](https://github.com/ptarmiganlabs/butler-sos/commit/d739b4aa7b3727d3eb45ff076ea3e2906a0085a3))
+* keep published releases published when release jobs re-run ([f867f17](https://github.com/ptarmiganlabs/butler-sos/commit/f867f170ecc558203c218ee48f46b9591e0fa1e1))
+* move the macOS release and insiders builds to GitHub-hosted runners ([3b29357](https://github.com/ptarmiganlabs/butler-sos/commit/3b29357bf8448f53c6582fe53c9dd35ee01c4a23))
+* pin the Docker base images by exact version tag ([2644595](https://github.com/ptarmiganlabs/butler-sos/commit/26445956c56c6ab7e8587c7c2e56bea5bce40581))
+* run the macOS signing jobs in the release-signing environment ([4aba393](https://github.com/ptarmiganlabs/butler-sos/commit/4aba393c1764f84b0c9cd3d50a72bc5c3bdc9893))
+* tag each release when release-please creates its draft ([76662e4](https://github.com/ptarmiganlabs/butler-sos/commit/76662e4e06be5a99106aaff6f4596551f2572f22))
+* update release-please-action to v5.0.0 ([cc997de](https://github.com/ptarmiganlabs/butler-sos/commit/cc997dea4a8bdcdf1e26f87b5b8d180b519debf3))
+
+
+### Refactoring
+
+* move failed-write tracking out of writeToInfluxWithRetry ([7a5446b](https://github.com/ptarmiganlabs/butler-sos/commit/7a5446be7364a86aa1970ac2901cd3a502041e9e)), closes [#1522](https://github.com/ptarmiganlabs/butler-sos/issues/1522)
+* track a failed InfluxDB write once, after the retry loop ([ee7a9b5](https://github.com/ptarmiganlabs/butler-sos/commit/ee7a9b5c48524aa19e3c556b5a09b5cc3e9c4d1c)), closes [#1522](https://github.com/ptarmiganlabs/butler-sos/issues/1522)
+
+
+### Documentation
+
+* describe how releases are tagged and published ([2df7295](https://github.com/ptarmiganlabs/butler-sos/commit/2df7295e6e6832fff0dcdb3daa7670c29f8affd1))
+* describe how the macOS binaries are built and signed ([9a0d577](https://github.com/ptarmiganlabs/butler-sos/commit/9a0d577aefb9a54ae10364b9f1eb77d10ddeb15a))
+* describe how the Windows binary is signed ([72dc1fe](https://github.com/ptarmiganlabs/butler-sos/commit/72dc1fea56ae48ad8825d7dbb7545ba0da539f0a))
+* describe when the last running error summary is written ([d359752](https://github.com/ptarmiganlabs/butler-sos/commit/d359752a0427a54d51afb18fbdf805dc50a1de56)), closes [#1522](https://github.com/ptarmiganlabs/butler-sos/issues/1522)
+* give the base-image update its own staging page ([d223fbf](https://github.com/ptarmiganlabs/butler-sos/commit/d223fbf40e312004a7181604fea2f332592b5070))
+* stage error-tracking changes for the doc site ([df4e2a6](https://github.com/ptarmiganlabs/butler-sos/commit/df4e2a6fbd4fa2ae8ff177d4df85f703a4e4b31c)), closes [#1522](https://github.com/ptarmiganlabs/butler-sos/issues/1522)
+
+## [15.1.0](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.0.1...butler-sos-v15.1.0) (2026-10-07)
+
+
+### Features
+
+* Add AI-generated wiki explaining the Butler SOS codebase ([2f5430c](https://github.com/ptarmiganlabs/butler-sos/commit/2f5430cd29cc16844b054109bc1ccd24382445c9))
+* Add initial documentation and configuration files for Butler SOS OpenWiki ([d0a3b6f](https://github.com/ptarmiganlabs/butler-sos/commit/d0a3b6fbdaf9e97978de7a61a2e62bfdc12c8a84))
+* **audit:** enhance rate limit feature of audit API, incl of for rate limit violations ([b0ee993](https://github.com/ptarmiganlabs/butler-sos/commit/b0ee9931781ebd6863c38b3d0482cb2d3114dac5))
+* Improve error handling for InfluxDB v2 ([ae01582](https://github.com/ptarmiganlabs/butler-sos/commit/ae01582c9e27cc58a857d5030a181ea3f2eb20a0))
+* make the Node.js metrics endpoint host and port configurable ([5ecc731](https://github.com/ptarmiganlabs/butler-sos/commit/5ecc7314c489a75ac4b63182b9fcfe164b9df994))
+
+
+### Bug Fixes
+
+* accept Audit.qs 0.5.x in Butler SOS 15.x ([93b810b](https://github.com/ptarmiganlabs/butler-sos/commit/93b810bb0fa0e02846f9a34defca8897bfc19e94))
+* accept Audit.qs 0.5.x in Butler SOS 15.x ([887e217](https://github.com/ptarmiganlabs/butler-sos/commit/887e217a1b5778de3924ff336fa79d140601b1f7))
+* accept fractional crop geometry from zoomed browsers ([a51fed6](https://github.com/ptarmiganlabs/butler-sos/commit/a51fed6013f545060881720151cab0a0756f478e))
+* accept fractional ttlSeconds in screenshot session cache ([0d40ecd](https://github.com/ptarmiganlabs/butler-sos/commit/0d40ecdf4c87627df72bc0b1b875cee974aefc0e))
+* accept null crop and deep table scroll offsets on screenshot events ([7edd007](https://github.com/ptarmiganlabs/butler-sos/commit/7edd0073714762fa73913acc32f9c549435770d9))
+* accept null crop and deep table scroll offsets on screenshot events ([d8bb185](https://github.com/ptarmiganlabs/butler-sos/commit/d8bb185e6accc7041c6f4ea2de66468a15112b17))
+* add logging for DNS lookup failures in host-utils ([60b230f](https://github.com/ptarmiganlabs/butler-sos/commit/60b230f0c197779eb2c14ea59c9814e1bb552390))
+* address CodeQL and SonarCloud findings on the new CI and test code ([4c29c59](https://github.com/ptarmiganlabs/butler-sos/commit/4c29c59ddb55209e594d61935170c9ee2f08ae66))
+* close three credential-disclosure gaps found in review ([a0a7853](https://github.com/ptarmiganlabs/butler-sos/commit/a0a78539514f54dc07387b17a867bf09a79579ee))
+* correct and bound screenshot session cache TTL handling ([9171061](https://github.com/ptarmiganlabs/butler-sos/commit/917106103f7658439c6b2bf5db109ab9db240c80))
+* correct the hook's diagnostics and restore argument passthrough ([e29ea8d](https://github.com/ptarmiganlabs/butler-sos/commit/e29ea8df4d371b37f9f8479d493e11c7e4a954f9))
+* correct two JSDoc tags flagged by eslint-plugin-jsdoc 63.3.3 ([2cdf734](https://github.com/ptarmiganlabs/butler-sos/commit/2cdf73431b6a3b26de0d461256eabf062dfc3920))
+* **deps:** resolve 16 of 17 high advisories in fastify, axios, js-yaml and transitive deps ([e3bc084](https://github.com/ptarmiganlabs/butler-sos/commit/e3bc0842365c93ddbf5322cce3e01407bebe7ff4))
+* **deps:** resolve 16 of 17 high advisories in fastify, axios, js-yaml and transitive deps ([64e929c](https://github.com/ptarmiganlabs/butler-sos/commit/64e929ce84625f71a2d17291a68b9822667c7d2c))
+* **deps:** resolve security advisories and declare undeclared dependencies ([ad6c6de](https://github.com/ptarmiganlabs/butler-sos/commit/ad6c6de8695e5e1a639fdd1778a19449b5937907))
+* keep the Sonar token out of the test step's environment ([fb28a1c](https://github.com/ptarmiganlabs/butler-sos/commit/fb28a1c74b8f79f2fe8864074f72ea53d935147a))
+* let stderr drain before the wrapper exits ([f023147](https://github.com/ptarmiganlabs/butler-sos/commit/f02314704cc310d370e0a2df3435eb67540d9fad))
+* lock the build-time postject dependency and harden the OSV workflow ([636bb75](https://github.com/ptarmiganlabs/butler-sos/commit/636bb752eacef95dcd91e19dd90369c87b5ad2a0))
+* log unhandled promise rejections instead of discarding them ([da9d1b9](https://github.com/ptarmiganlabs/butler-sos/commit/da9d1b91ba8f77e9ca67e48e4a21cfb78b376bb2))
+* mask all credentials in the config visualisation UI ([6d8db7f](https://github.com/ptarmiganlabs/butler-sos/commit/6d8db7fb470ad657a75e09838bef04fbdff0639a))
+* refine the screenshot size limit for 16-bit and interlaced images ([10c2b18](https://github.com/ptarmiganlabs/butler-sos/commit/10c2b18fb180afdce57ce9a55518d144d87d3c79))
+* refuse PNGs with an extreme chunk count before decoding them ([3784103](https://github.com/ptarmiganlabs/butler-sos/commit/37841034cae5d78fd786a99acdd74a246fc6b51f))
+* refuse PNGs with an invalid palette before decoding them ([d50aab7](https://github.com/ptarmiganlabs/butler-sos/commit/d50aab7db585c92b927fd4f28a2599df7d253855))
+* refuse to decode oversized or malformed screenshots ([cd8e727](https://github.com/ptarmiganlabs/butler-sos/commit/cd8e7271f136ce9ff853235bf1bd1bd4d35e907f))
+* reject and clamp out-of-range screenshot session cache TTLs ([13bc34d](https://github.com/ptarmiganlabs/butler-sos/commit/13bc34d3301c584acf0e0fc5f126c4d8643441d4))
+* resolve the four deferred P2 audit findings ([7935d83](https://github.com/ptarmiganlabs/butler-sos/commit/7935d83f0845077bff6818950621bf15f7c12076))
+* restore Docker image publishing and close the ncu supply-chain path ([ef2bdac](https://github.com/ptarmiganlabs/butler-sos/commit/ef2bdac48f81277ec4095c49d3170ebc60a00538))
+* restore Docker image publishing and close the ncu supply-chain path ([de8ff7c](https://github.com/ptarmiganlabs/butler-sos/commit/de8ff7cbf33da80de1cb3c0b55ed3e8885735c3a))
+* restrict appNames host validation to IPv4 ([ecc2253](https://github.com/ptarmiganlabs/butler-sos/commit/ecc2253245b3b6cc17d4224302abf650ef5d1b8e))
+* security and stability audit remediation ([bf234d9](https://github.com/ptarmiganlabs/butler-sos/commit/bf234d9d37c99cd193094aa3f6091f113e276cdc))
+* start cleanly when optional config lists are left empty ([01abf3c](https://github.com/ptarmiganlabs/butler-sos/commit/01abf3c69dea841ccffa5d6cde36f1e1ed97399c))
+* start cleanly when optional config lists are left empty ([ee1aff1](https://github.com/ptarmiganlabs/butler-sos/commit/ee1aff103a2eee6733a05b2adb8fb5549023ab68))
+* stop the GitNexus hook installing packages on demand ([da0f6da](https://github.com/ptarmiganlabs/butler-sos/commit/da0f6da58d056d5def736b6cb52a429584aa10bd))
+* stop writing screenshot debug images at every log level ([6b75771](https://github.com/ptarmiganlabs/butler-sos/commit/6b75771b7e6a818b33c1c3cde036b4fc5a05d4d4))
+* trim partial rows on screenshots of colour-coded Sense tables ([f4bbee5](https://github.com/ptarmiganlabs/butler-sos/commit/f4bbee5a24773181e5419719b8cd97509404590b))
+* trim partial rows on screenshots of colour-coded Sense tables ([d9070e6](https://github.com/ptarmiganlabs/butler-sos/commit/d9070e615896d49952e5919bf7535f720046c66e))
+* validate screenshot crop geometry from the browser extension ([c03ea36](https://github.com/ptarmiganlabs/butler-sos/commit/c03ea36e9f552f29bc4cc0ed494071aa0ae185bb))
+
+
+### Miscellaneous
+
+* add mocked dns.lookup tests for hostname resolution path ([ed28d2b](https://github.com/ptarmiganlabs/butler-sos/commit/ed28d2bbeb31fd14ad163a802fffefe9c3dfba66))
+* add the missing audit-ci config so deps:audit can run ([bd08281](https://github.com/ptarmiganlabs/butler-sos/commit/bd08281a1577db97babb8c169b61cfcdfc8b5938))
+* automate GitNexus index freshness, backfill doc-site staging for [#1439](https://github.com/ptarmiganlabs/butler-sos/issues/1439) ([32cf454](https://github.com/ptarmiganlabs/butler-sos/commit/32cf45429a688c46c47fece90b8475b84a6c372f))
+* bump pinned GitNexus to 1.6.9 ([c85998e](https://github.com/ptarmiganlabs/butler-sos/commit/c85998e1a670c0d7e8683ccf2b7544f0f6c2bb77))
+* cache npm downloads in the build jobs ([c741f2c](https://github.com/ptarmiganlabs/butler-sos/commit/c741f2c12f55284e1fd64e4690e1020cfc5ec867))
+* close out most open medium code-scanning alerts and CI housekeeping ([077386e](https://github.com/ptarmiganlabs/butler-sos/commit/077386e7c0db2e6f19bb509230f6a8d774473189))
+* close out the open medium code-scanning alerts and CI housekeeping ([a0b3a09](https://github.com/ptarmiganlabs/butler-sos/commit/a0b3a09b7284015e52c3e69a742c08b74aa9a8ad))
+* close three gaps in the GitNexus guard tests ([29f7442](https://github.com/ptarmiganlabs/butler-sos/commit/29f7442c85a625be64e76120a932c2a0a738ef1d))
+* cover the grid-line brightness fallback and the blue channel ([9c8d968](https://github.com/ptarmiganlabs/butler-sos/commit/9c8d9688181762a5da9d4a5b8dc5a04438cf868d))
+* **deps-dev:** bump npm-check-updates from 22.2.9 to 23.0.1 ([b114520](https://github.com/ptarmiganlabs/butler-sos/commit/b114520db7e0c79633e13fbbc8b6ffd2edb80c0d))
+* **deps-dev:** remove the unused typescript dependency ([a6b5a84](https://github.com/ptarmiganlabs/butler-sos/commit/a6b5a84a6ddce7cf6c87469d61791055aa7984d8))
+* **deps:** bump 20 dependencies to latest minor/patch ([eff55fc](https://github.com/ptarmiganlabs/butler-sos/commit/eff55fc821873e7c5173783d90c0a02199745295))
+* **deps:** bump config from 4.4.2 to 5.0.0 ([6ded0df](https://github.com/ptarmiganlabs/butler-sos/commit/6ded0df11bd755d084e1b32a1d265946d5a32735))
+* **deps:** bump config from 4.4.2 to 5.0.0 ([5583361](https://github.com/ptarmiganlabs/butler-sos/commit/55833617af41ef7743df36b7948c0fdf6e317cb4))
+* **deps:** bump fastify-plugin from 5.1.0 to 6.0.0 ([494d5ad](https://github.com/ptarmiganlabs/butler-sos/commit/494d5addb9d2198213435f0e6763bd190c501344))
+* **deps:** resolve three of the four held-back major updates ([8805453](https://github.com/ptarmiganlabs/butler-sos/commit/88054537c93cdf4d3117431295db2dc112d61f9c))
+* give SonarCloud a coverage report to read ([3536a4f](https://github.com/ptarmiganlabs/butler-sos/commit/3536a4f621edb89a2690d835fcd282f4e37ba545))
+* guard the schema-walk path helpers against prototype pollution ([b977a0a](https://github.com/ptarmiganlabs/butler-sos/commit/b977a0a0cbf093e3dfa3a2336a10345bdb15c72f))
+* keep the GitNexus index fresh with git hooks ([11512dd](https://github.com/ptarmiganlabs/butler-sos/commit/11512dd1d2762e44364be1737f9084a08265e01f))
+* make the SonarCloud coverage gate real, plus CI and test-coverage cleanup ([64f090a](https://github.com/ptarmiganlabs/butler-sos/commit/64f090ab74034c3f4cfa774e24e4c5c3d15dacc5))
+* regenerate GitNexus skill files for 1.6.9 ([8931be9](https://github.com/ptarmiganlabs/butler-sos/commit/8931be95ca3435355c13b7d57b57f5bbff10a45e))
+* remove dead commented-out MQTT notification steps ([77285a6](https://github.com/ptarmiganlabs/butler-sos/commit/77285a6766a4e2322050e63459bcfb7a18291374))
+* run lint, tests and dependency audit in CI ([f4656ae](https://github.com/ptarmiganlabs/butler-sos/commit/f4656aed9b71ce7ac9d5e7b6b0a488e78b0a9445))
+* update @fastify/rate-limit and js-yaml dependencies ([50988fa](https://github.com/ptarmiganlabs/butler-sos/commit/50988fa6292a44bcb69ce7c4302f075f15ca810a))
+* update @types/node to version 26.1.0 in package.json and package-lock.json ([65e3f7f](https://github.com/ptarmiganlabs/butler-sos/commit/65e3f7fe2b17f5d4980d0017a30a0dcaece3f2f2))
+* update dependencies and fix associated tests ([98a377f](https://github.com/ptarmiganlabs/butler-sos/commit/98a377fe361c2b47f5bbb6b268c1d8fed742b414))
+* update dependencies in package.json ([0c855b3](https://github.com/ptarmiganlabs/butler-sos/commit/0c855b3313a183f85d0dd1ef4c3a63818124d149))
+* upgrade gh-aw to v0.85.0 to fix workflow template injection ([79c858e](https://github.com/ptarmiganlabs/butler-sos/commit/79c858e312646164d80c9d024f2fc0dcd0d1eaca))
+* upgrade gh-aw to v0.85.0 to fix workflow template injection ([9ff63e2](https://github.com/ptarmiganlabs/butler-sos/commit/9ff63e20434eaddfeb5a543c57c9b3791ffa9b09))
+
+
+### Refactoring
+
+* Centralize event publishing to enabled destinations ([b9838d0](https://github.com/ptarmiganlabs/butler-sos/commit/b9838d0da6bd46d20d21b1d21ec25def19d3bad4))
+* define the pinned GitNexus version in one place ([51b8986](https://github.com/ptarmiganlabs/butler-sos/commit/51b89864dbc2a4fff1a2b279a693836178b47c99))
+* define the pinned GitNexus version in one place ([7111f8c](https://github.com/ptarmiganlabs/butler-sos/commit/7111f8cc6e236e4cf92310a823ae75ed5bdded40))
+* Improve startup validation of hosts specified in config  file ([1523e4d](https://github.com/ptarmiganlabs/butler-sos/commit/1523e4de21feab2a83367b30ff0273c2a0057ada))
+* Improve validation of incoming user event UDP messages ([e9d8847](https://github.com/ptarmiganlabs/butler-sos/commit/e9d88474b0e0f2bd5940140bac088eca2586cb27))
+* simplify DNS check during startup ([a0b303d](https://github.com/ptarmiganlabs/butler-sos/commit/a0b303d2cd4d873b480e1e381c96b89da13d9314))
+
+
+### Documentation
+
+* collapse duplicated agent instructions into single sources of truth ([8180972](https://github.com/ptarmiganlabs/butler-sos/commit/8180972d930f600658e4ee7644724f443914e4b0))
+* collapse duplicated agent instructions into single sources of truth ([5b36d54](https://github.com/ptarmiganlabs/butler-sos/commit/5b36d54598151c8c4cbb0d0f8658b7ab1c4630e1))
+* describe the GitNexus wrapper in the file that now owns the subject ([3cc7255](https://github.com/ptarmiganlabs/butler-sos/commit/3cc7255658e1478f6b4fb97830edde24296e3047))
+* keep the API token off the command line in the manual connection check ([e764c72](https://github.com/ptarmiganlabs/butler-sos/commit/e764c72779f123c1cb9157692f5d6be289036102))
+* require a claude/ prefix on agent-created branch names ([7f6fd8c](https://github.com/ptarmiganlabs/butler-sos/commit/7f6fd8caf9ffc6b37c695e7c7c858890c8f1907a))
+* require a claude/ prefix on agent-created branch names ([25c6b21](https://github.com/ptarmiganlabs/butler-sos/commit/25c6b219719aab5f2fa6f16ceeeb18870ea5b21d))
+* require agents to stop before committing and to group commits by topic ([5eb0bec](https://github.com/ptarmiganlabs/butler-sos/commit/5eb0bec027e98c15710660951b5ed6b273f4b790))
+* require agents to stop before committing and to group commits by topic ([3030794](https://github.com/ptarmiganlabs/butler-sos/commit/3030794adc3fc7459c52be8635f2ee9211c70824))
+* require doc-site staging content for user-visible changes ([d8be316](https://github.com/ptarmiganlabs/butler-sos/commit/d8be31669ab4ffeee14dd0b31021efe366df68a1))
+* require doc-site staging content for user-visible changes ([05dcddb](https://github.com/ptarmiganlabs/butler-sos/commit/05dcddb61becdaa59e0224b7d90058352a13ba4f))
+* require up-front clarifying questions when the goal is ambiguous ([bba10a7](https://github.com/ptarmiganlabs/butler-sos/commit/bba10a7289fa7da8150cfb6d8497be8a24b9b8c7))
+* require up-front clarifying questions when the goal is ambiguous ([17a15a9](https://github.com/ptarmiganlabs/butler-sos/commit/17a15a930f8477249fa3f72e128e60da811e7936))
+* restore two rules lost in the de-duplication, scope two others ([f36c366](https://github.com/ptarmiganlabs/butler-sos/commit/f36c366198426a594220804ef54fd6bc664a1991))
+* say when the screenshot size warning is logged ([ccde57c](https://github.com/ptarmiganlabs/butler-sos/commit/ccde57c7db6f09ceef386a991bfc9e635ddf68b5))
+* stage doc-site content for the non-zero startup exit code ([c007baa](https://github.com/ptarmiganlabs/butler-sos/commit/c007baa877be69385b86b48f6cfe21a9faac2b84))
+* stage doc-site content for the Prometheus Node.js metrics endpoint ([71c40fc](https://github.com/ptarmiganlabs/butler-sos/commit/71c40fc7978ae9f8b6bc345ec1418814466ffd0c))
+* stage doc-site content for the screenshot debug image change ([0e1fa39](https://github.com/ptarmiganlabs/butler-sos/commit/0e1fa398dca0877cc029dbe54c4cfa57a2229ec5))
+* stage doc-site content for the wider config visualisation masking ([8c49ecd](https://github.com/ptarmiganlabs/butler-sos/commit/8c49ecd5854892bdad3507023c89a2054b602709))
+
 ## [15.0.1](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.0.0...butler-sos-v15.0.1) (2026-06-09)
 
 
