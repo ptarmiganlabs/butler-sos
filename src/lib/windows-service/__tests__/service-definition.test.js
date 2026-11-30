@@ -6,9 +6,14 @@ import {
     buildRemovalXml,
     buildServiceXml,
     escapeXml,
+    isDefaultServiceName,
     joinWindowsArguments,
     quoteWindowsArgument,
+    SERVICE_DESCRIPTION,
     serviceArgumentsFrom,
+    serviceFolderName,
+    serviceIdFromXml,
+    serviceIdentityFrom,
     valuesWinswWouldChange,
 } from '../service-definition.js';
 
@@ -127,6 +132,9 @@ function parsed(argv) {
         .addOption(new Option('--on-invalid-config <action>', 'action').default('exit'))
         .option('--install-service', 'install', false)
         .option('--uninstall-service', 'uninstall', false)
+        .option('--service-name <name>', 'name')
+        .option('--service-display-name <text>', 'display name')
+        .option('--service-description <text>', 'description')
         // As a variant build might add them
         .option('--extra-certs-dir <folder>', 'a folder')
         .option('--qlik-api-token <token>', 'a secret')
@@ -154,6 +162,25 @@ describe('serviceArgumentsFrom', () => {
 
         expect(args).toEqual(['--configfile', String.raw`C:\work\config\production.yaml`]);
         expect(refused).toEqual([]);
+    });
+
+    test('keeps the service name, display name and description off the service command line', () => {
+        const { args } = serviceArgumentsFrom(
+            parsed([
+                '--install-service',
+                '-c',
+                'p.yaml',
+                '--service-name',
+                'butler-sos-prod',
+                '--service-display-name',
+                'Butler SOS (production)',
+                '--service-description',
+                'Metrics from the production cluster',
+            ]),
+            { resolvePath: resolveOnWindows }
+        );
+
+        expect(args).toEqual(['--configfile', String.raw`C:\work\p.yaml`]);
     });
 
     test.each([
@@ -326,12 +353,163 @@ describe('buildServiceXml', () => {
     });
 });
 
+describe('buildServiceXml with a service of its own', () => {
+    test('writes its name, display name and description, escaped for XML', () => {
+        const xml = buildServiceXml({
+            service: {
+                name: 'butler-sos-prod',
+                displayName: 'Butler SOS <PROD> & "friends"',
+                description: "Production's metrics",
+            },
+            executable: 'C:\\b\\butler-sos.exe',
+            args: [],
+            workingDirectory: 'C:\\b',
+        });
+
+        expect(xml).toContain('<id>butler-sos-prod</id>');
+        expect(xml).toContain('<name>Butler SOS &lt;PROD&gt; &amp; &quot;friends&quot;</name>');
+        expect(xml).toContain('<description>Production&apos;s metrics</description>');
+    });
+});
+
 describe('buildRemovalXml', () => {
     test('has the service id WinSW needs to remove the service', () => {
         const xml = buildRemovalXml(String.raw`C:\ButlerSOS\butler-sos.exe`);
 
         expect(xml).toContain('<id>butler-sos</id>');
         expect(xml).toContain(String.raw`<executable>C:\ButlerSOS\butler-sos.exe</executable>`);
+    });
+
+    test('has the id of the service given', () => {
+        expect(buildRemovalXml('C:\\b\\butler-sos.exe', 'butler-sos-test')).toContain(
+            '<id>butler-sos-test</id>'
+        );
+    });
+});
+
+describe('serviceIdentityFrom', () => {
+    test('is butler-sos, shown as butler-sos, with the usual description, when nothing is given', () => {
+        expect(serviceIdentityFrom()).toEqual({
+            service: {
+                name: 'butler-sos',
+                displayName: 'butler-sos',
+                description: SERVICE_DESCRIPTION,
+            },
+            problems: [],
+        });
+    });
+
+    test('shows a service by its name when no display name is given', () => {
+        const { service, problems } = serviceIdentityFrom({ name: 'butler-sos-dev' });
+
+        expect(service.displayName).toBe('butler-sos-dev');
+        expect(problems).toEqual([]);
+    });
+
+    test.each(['prod', 'butler-sos-PROD', 'bsos_2.test', '1', 'a'.repeat(80)])(
+        'takes the service name %s',
+        (name) => {
+            expect(serviceIdentityFrom({ name }).problems).toEqual([]);
+        }
+    );
+
+    test.each([
+        ['a space', 'butler sos'],
+        ['a slash', 'butler/sos'],
+        ['a backslash', 'butler\\sos'],
+        ['a quote, which would end the PowerShell string', "butler'sos"],
+        ['a %', 'butler%sos'],
+        ['a letter outside A to Z', 'bütler'],
+        ['a leading dot', '.prod'],
+        ['a leading dash', '-prod'],
+        ['a trailing dot, which Windows drops from a folder name', 'prod.'],
+        ['nothing', ''],
+        ['81 characters, which would make paths in its folder too long', 'a'.repeat(81)],
+    ])('refuses a service name with %s', (_, name) => {
+        const { problems } = serviceIdentityFrom({ name });
+
+        expect(problems).toHaveLength(1);
+        expect(problems[0]).toContain(`The service name "${name}" cannot be used.`);
+    });
+
+    test.each([
+        ['displayName', 'The display name', 'Butler SOS %COMPUTERNAME%'],
+        ['description', 'The description', 'Up 100% of the time'],
+    ])('refuses a %s with a %, which WinSW would expand', (key, label, value) => {
+        expect(serviceIdentityFrom({ [key]: value }).problems).toEqual([
+            `${label} contains "%", which the service wrapper would read as an environment variable: ${value}`,
+        ]);
+    });
+
+    test('refuses an empty display name or description, and one with a line break', () => {
+        expect(
+            serviceIdentityFrom({ displayName: '  ', description: 'two\nlines' }).problems
+        ).toEqual([
+            'The display name is empty. Leave the option out to use the default.',
+            'The description contains a line break or another control character.',
+        ]);
+    });
+
+    test.each([
+        ['a C1 control character', String.fromCharCode(0x85)],
+        ['a Unicode line separator', String.fromCharCode(0x2028)],
+        ['a Unicode paragraph separator', String.fromCharCode(0x2029)],
+    ])('refuses a display name with %s', (_, character) => {
+        expect(serviceIdentityFrom({ displayName: `Butler SOS${character}PROD` }).problems).toEqual(
+            ['The display name contains a line break or another control character.']
+        );
+    });
+
+    test('refuses a display name longer than 256 characters, but not a long description', () => {
+        expect(
+            serviceIdentityFrom({ displayName: 'x'.repeat(257), description: 'y'.repeat(1000) })
+                .problems
+        ).toEqual(['The display name is longer than 256 characters.']);
+    });
+});
+
+describe('serviceFolderName', () => {
+    test('keeps "service" for butler-sos, in any case, as installs before several services were possible have it', () => {
+        expect(serviceFolderName('butler-sos')).toBe('service');
+        expect(serviceFolderName('Butler-SOS')).toBe('service');
+    });
+
+    test('gives any other service a folder of its own', () => {
+        expect(serviceFolderName('butler-sos-prod')).toBe('service-butler-sos-prod');
+    });
+});
+
+describe('isDefaultServiceName', () => {
+    test('is butler-sos in any case, as Windows names are not case sensitive', () => {
+        expect(isDefaultServiceName('butler-sos')).toBe(true);
+        expect(isDefaultServiceName('BUTLER-SOS')).toBe(true);
+        expect(isDefaultServiceName('butler-sos-prod')).toBe(false);
+    });
+});
+
+describe('serviceIdFromXml', () => {
+    test('reads the id from the XML Butler SOS writes', () => {
+        const xml = buildServiceXml({
+            service: { name: 'butler-sos-prod', displayName: 'Prod', description: 'Prod' },
+            executable: 'C:\\b.exe',
+            args: [],
+            workingDirectory: 'C:\\',
+        });
+
+        expect(serviceIdFromXml(xml)).toBe('butler-sos-prod');
+        expect(serviceIdFromXml(buildRemovalXml('C:\\b.exe', 'butler-sos-dev'))).toBe(
+            'butler-sos-dev'
+        );
+    });
+
+    test('trims spaces, and reads an escaped id as WinSW does', () => {
+        expect(serviceIdFromXml('<service><id>  R&amp;D </id></service>')).toBe('R&D');
+    });
+
+    test('is null when the XML names no service', () => {
+        expect(serviceIdFromXml('<service><name>x</name></service>')).toBeNull();
+        expect(serviceIdFromXml('<service><id></id></service>')).toBeNull();
+        expect(serviceIdFromXml('')).toBeNull();
     });
 });
 

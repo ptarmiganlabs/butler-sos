@@ -305,7 +305,103 @@ describe('initCommandLine', () => {
                 configFile,
                 args: ['--configfile', configFile, '--on-invalid-config', 'wait'],
                 refused: [],
+                service: { name: undefined, displayName: undefined, description: undefined },
             });
+        });
+
+        test('hands the install the service name, display name and description, apart from the service arguments', () => {
+            process.argv = [
+                'node',
+                'butler-sos.js',
+                '--install-service',
+                '-c',
+                'p.yaml',
+                '--service-name',
+                'butler-sos-prod',
+                '--service-display-name',
+                'Butler SOS (production)',
+                '--service-description',
+                'Metrics from the production cluster',
+            ];
+            const runService = jest.fn(() => 0);
+
+            expect(() => initCommandLine({ appVersion: '1.2.3' }, { runService })).toThrow(
+                'process.exit(0)'
+            );
+
+            const [, request] = runService.mock.calls[0];
+            expect(request.service).toEqual({
+                name: 'butler-sos-prod',
+                displayName: 'Butler SOS (production)',
+                description: 'Metrics from the production cluster',
+            });
+            expect(request.args).toEqual(['--configfile', path.resolve('p.yaml')]);
+        });
+
+        test('hands the removal the service name', () => {
+            process.argv = [
+                'node',
+                'butler-sos.js',
+                '--uninstall-service',
+                '--service-name',
+                'butler-sos-prod',
+            ];
+            const runService = jest.fn(() => 0);
+
+            expect(() => initCommandLine({ appVersion: '1.2.3' }, { runService })).toThrow(
+                'process.exit(0)'
+            );
+            expect(runService.mock.calls[0][1].service.name).toBe('butler-sos-prod');
+        });
+
+        test('refuses the service options without --install-service or --uninstall-service', () => {
+            for (const option of [
+                ['--service-name', 'prod'],
+                ['--service-display-name', 'Prod'],
+                ['--service-description', 'Prod'],
+            ]) {
+                process.argv = ['node', 'butler-sos.js', '-c', 'p.yaml', ...option];
+                const runService = jest.fn();
+
+                expect(() => initCommandLine({ appVersion: '1.2.3' }, { runService })).toThrow(
+                    'process.exit(1)'
+                );
+                expect(runService).not.toHaveBeenCalled();
+            }
+            const stderr = stderrSpy.mock.calls.map((call) => call[0]).join('');
+            expect(stderr).toContain('are only used with --install-service or --uninstall-service');
+        });
+
+        test('refuses --service-name together with --check-config', () => {
+            process.argv = [
+                'node',
+                'butler-sos.js',
+                '-c',
+                'p.yaml',
+                '--check-config',
+                '--service-name',
+                'butler-sos-prod',
+            ];
+            const runService = jest.fn();
+
+            expect(() => initCommandLine({ appVersion: '1.2.3' }, { runService })).toThrow(
+                'process.exit(1)'
+            );
+            expect(runService).not.toHaveBeenCalled();
+            const stderr = stderrSpy.mock.calls.map((call) => call[0]).join('');
+            expect(stderr).toMatch(/--service-name.*cannot be used with.*--check-config/);
+        });
+
+        test('refuses a display name or description with --uninstall-service, which only needs the name', () => {
+            for (const option of ['--service-display-name', '--service-description']) {
+                process.argv = ['node', 'butler-sos.js', '--uninstall-service', option, 'x'];
+                const runService = jest.fn();
+
+                expect(() => initCommandLine({ appVersion: '1.2.3' }, { runService })).toThrow(
+                    'process.exit(1)'
+                );
+                expect(runService).not.toHaveBeenCalled();
+            }
         });
 
         test('passes on a failed install as exit code 1', () => {
@@ -356,6 +452,7 @@ describe('initCommandLine', () => {
                 configFile: undefined,
                 args: [],
                 refused: [],
+                service: { name: undefined, displayName: undefined, description: undefined },
             });
         });
 

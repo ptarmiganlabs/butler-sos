@@ -129,6 +129,23 @@ node scripts/fetch-winsw.mjs
 The Windows build scripts run it before they make the blob. To use `--install-service` when
 running Butler SOS from source, run it once by hand.
 
+GitHub's release download sometimes fails for a moment (it has answered `HTTP 618 jwt:expired`),
+so a failed download is tried again: four attempts in all, with about 17 seconds of waiting
+between them, and each attempt gives up after a minute. A 403 is retried too, since the download
+goes through a short-lived signed link. A failure that another try cannot change, such as a 404 or
+a file with another digest, is not retried.
+
+A build runner can also keep a copy, so that a longer outage on GitHub's side does not stop its
+builds. Set `BUTLER_SOS_WINSW_CACHE_DIR` to a folder on the runner, outside the checkout:
+
+- after a successful download, the copy there is refreshed, unless it already has the pinned
+  digest;
+- when every download fails, the copy is used, but only if its SHA-256 is the pinned one.
+
+The copy is named after the version and the pinned digest, so copies of different WinSW
+releases can share the folder. With the variable unset, nothing is cached. The logic is in
+`scripts/lib/winsw-fetch.mjs`.
+
 Every bundle is stamped with its build date, derived from `SOURCE_DATE_EPOCH` or the commit date
 rather than the clock (`scripts/lib/build-date.mjs`), so two builds of one commit are identical.
 

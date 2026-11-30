@@ -2,6 +2,7 @@ import winston from 'winston';
 import 'winston-daily-rotate-file';
 import upath from 'path';
 import { resolveConfiguredDir } from '../resolve-configured-dir.js';
+import { supportsColour } from '../util/terminal-colour.js';
 
 /**
  * Writes one log entry as a line: its time, level and message.
@@ -29,6 +30,22 @@ function asText(value) {
         return value.toString();
     }
     return String(JSON.stringify(value));
+}
+
+/**
+ * The format that colours each console line's level, or none when the console is not a colour
+ * terminal.
+ *
+ * The console transport writes to standard output. When that is a file or a pipe, as for a
+ * Windows service's log, `docker logs` or output redirected to a file, colour codes would show up
+ * there as clutter such as `[32minfo[39m`, so those lines stay plain. The log file transport never
+ * had colour and is not affected.
+ *
+ * @param {object} stdout - The stream console lines go to
+ * @returns {object[]} The winston format to add, or none
+ */
+function consoleColour(stdout) {
+    return supportsColour(stdout) ? [winston.format.colorize()] : [];
 }
 
 /**
@@ -66,9 +83,12 @@ function logDirectoryHints(configured, err) {
  * Initializes the logger and its transports.
  *
  * @param {object} settings - The settings object to populate
+ * @param {object} [options] - Options, for tests.
+ * @param {object} [options.stdout] - The stream console lines go to, which decides whether they
+ *     are coloured.
  */
-export function initLogging(settings) {
-    // Set up logger with timestamps and colors, and optional logging to disk file
+export function initLogging(settings, { stdout = process.stdout } = {}) {
+    // Set up logger with timestamps, colour on a colour terminal, and optional logging to disk file
     settings.logTransports = [];
 
     settings.logTransports.push(
@@ -78,7 +98,7 @@ export function initLogging(settings) {
             format: winston.format.combine(
                 winston.format.errors({ stack: true }),
                 winston.format.timestamp(),
-                winston.format.colorize(),
+                ...consoleColour(stdout),
                 winston.format.simple(),
                 winston.format.printf(logLine)
             ),
@@ -171,18 +191,22 @@ export function initLogging(settings) {
  * Under `--on-invalid-config wait` Butler SOS stays up on a config it cannot use, so the config's
  * own logging settings cannot be trusted either: a log level or log folder may be among what is
  * wrong. This logger writes to the console only, which is where a service manager or Docker
- * collects output from, at the level `--loglevel` gives, or `info`.
+ * collects output from, at the level `--loglevel` gives, or `info`. Its lines are coloured only on a
+ * colour terminal, like the console lines of the normal logger.
  *
  * @param {object} settings - The settings object to populate
+ * @param {object} [options] - Options, for tests.
+ * @param {object} [options.stdout] - The stream console lines go to, which decides whether they
+ *     are coloured.
  */
-export function initFallbackLogging(settings) {
+export function initFallbackLogging(settings, { stdout = process.stdout } = {}) {
     settings.logTransports = [
         new winston.transports.Console({
             name: 'console',
             level: settings.options?.loglevel || 'info',
             format: winston.format.combine(
                 winston.format.timestamp(),
-                winston.format.colorize(),
+                ...consoleColour(stdout),
                 winston.format.printf(logLine)
             ),
         }),

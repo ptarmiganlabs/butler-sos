@@ -1,5 +1,47 @@
 # Changelog
 
+## [15.5.0](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.4.0...butler-sos-v15.5.0) (2026-11-30)
+
+
+### Features
+
+* install several Windows services on one server, each with its own name ([94ecaac](https://github.com/ptarmiganlabs/butler-sos/commit/94ecaac51e9e2c534b4536b0b47e17f5f602d7ac)), closes [#1676](https://github.com/ptarmiganlabs/butler-sos/issues/1676)
+
+
+### Bug Fixes
+
+* check which service a wrapper removes before running it ([4cbdfcc](https://github.com/ptarmiganlabs/butler-sos/commit/4cbdfcc423a4d118697d4e926723786dcdfb5ff7))
+* name the host and port when the config visualisation server cannot start ([f58309c](https://github.com/ptarmiganlabs/butler-sos/commit/f58309c1a1e1cd3b8ac592815b7f67b74a45234c))
+* rethrow the config visualisation server's ready() error, not the listen one ([5a7a1e8](https://github.com/ptarmiganlabs/butler-sos/commit/5a7a1e839f18e9083aa7bb49e13136e690dd14ba))
+* show an IPv6 config visualisation host in brackets in the start-up error ([f9fce6d](https://github.com/ptarmiganlabs/butler-sos/commit/f9fce6dc3a8e4405aec2fdb2c83741848a9823b5))
+* tighten the checks on service names and display names ([cd7fd2d](https://github.com/ptarmiganlabs/butler-sos/commit/cd7fd2dd9daa2c50b1ba286b18f43dee4c2be92b))
+* write plain console log lines when output is not a colour terminal ([f6c62e8](https://github.com/ptarmiganlabs/butler-sos/commit/f6c62e86680b754b47990068282ed2ef2edd310b))
+
+
+### Miscellaneous
+
+* accept the Debian PAM and zstd findings until a slim image has the fixes ([53a1d0f](https://github.com/ptarmiganlabs/butler-sos/commit/53a1d0f4d336a27c0df726c7d9c20e82d6f90039))
+* close the config visualisation server and fail fast in its listen test ([554cf92](https://github.com/ptarmiganlabs/butler-sos/commit/554cf92d6575d53643eb74d5e9793996d31ae9eb))
+* cover --service-name with --check-config, and a named service that will not stop ([0037403](https://github.com/ptarmiganlabs/butler-sos/commit/00374035cd52fb26c47b7664966d2c49c691b1e6))
+* move the Docker image to Debian bookworm-20261104-slim ([ba07fa2](https://github.com/ptarmiganlabs/butler-sos/commit/ba07fa2e0797d904cb222bb0a08942be83a722f3))
+
+
+### Refactoring
+
+* read the service id from WinSW's XML without backtracking ([12e129b](https://github.com/ptarmiganlabs/butler-sos/commit/12e129bb5ebdf64f02e7424b9397abae44c6796c))
+* share the colour-terminal check ([76f601a](https://github.com/ptarmiganlabs/butler-sos/commit/76f601a050e3565798b12378312b630024dc055f))
+
+
+### Documentation
+
+* describe the Docker image's remaining scan findings ([efa42e5](https://github.com/ptarmiganlabs/butler-sos/commit/efa42e5b37bf6c415119e60540e1d00a006877c2))
+* explain running several Butler SOS services on one server ([9c32554](https://github.com/ptarmiganlabs/butler-sos/commit/9c3255447d5d5673d4480c25b740f7dd90aa96d7))
+* make the port check quiet when the port is free ([77474c9](https://github.com/ptarmiganlabs/butler-sos/commit/77474c9ab0ba50994d47d1fb21396b1b86b7aa73))
+* note FORCE_COLOR precedence and tty: true in the console colour page ([74c57b6](https://github.com/ptarmiganlabs/butler-sos/commit/74c57b65c92534754c2ce5377a72b8b0e58bfc97))
+* say that the Node.js metrics port needs setting for each service ([d02c0c2](https://github.com/ptarmiganlabs/butler-sos/commit/d02c0c2365e202961dab7b3e32f122c26e60a01c))
+* show how to allow the unsigned service wrapper in AppLocker and WDAC ([2203bfc](https://github.com/ptarmiganlabs/butler-sos/commit/2203bfcef6e05ea0f6bf2b6172ae3686abf54886))
+* update the service page for the review fixes ([9f6ef87](https://github.com/ptarmiganlabs/butler-sos/commit/9f6ef8700605ddcd010fdaa712fa48195a703985))
+
 ## [15.4.0](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.3.0...butler-sos-v15.4.0) (2026-11-29)
 
 

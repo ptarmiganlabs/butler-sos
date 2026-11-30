@@ -3,9 +3,13 @@
  *
  * A Node program cannot answer the Windows service control manager, so the service runs WinSW
  * (see `winsw.js`), which starts Butler SOS, restarts it when it fails, and stops it with Ctrl+C.
- * The install writes the wrapper and its XML to a `service` folder beside the config file, then
- * registers and starts the service. The removal finds that folder again from the service's
- * registry entry, whichever folder it is run from.
+ * The install writes the wrapper and its XML to a folder beside the config file, `service` for
+ * the service named butler-sos and `service-<name>` for any other, then registers and starts the
+ * service. The removal finds that folder again from the service's registry entry, whichever
+ * folder it is run from.
+ *
+ * A server can run several Butler SOS services, each with its own name, set with
+ * `--service-name`.
  *
  * Everything that touches the machine goes through a `system` object, so that the steps can be
  * tested without Windows. {@link realSystem} is the real one.
@@ -18,12 +22,15 @@ import { fileURLToPath } from 'node:url';
 
 import sea from '../sea-wrapper.js';
 import {
-    SERVICE_ID,
     WRAPPER_BASE_NAME,
     buildRemovalXml,
     buildServiceXml,
     joinWindowsArguments,
     quoteWindowsArgument,
+    serviceFolderName,
+    isDefaultServiceName,
+    serviceIdFromXml,
+    serviceIdentityFrom,
     valuesWinswWouldChange,
 } from './service-definition.js';
 import {
@@ -66,8 +73,8 @@ const INTERRUPTED_EXIT_CODES = new Set([130, 143]);
  * @property {() => Buffer} winswBytes - The WinSW binary, checked against its pinned digest.
  *     Throws, with a message for the user, when this build does not have it or it is not the
  *     pinned release.
- * @property {object} fs - existsSync, mkdirSync, writeFileSync, rmSync and rmdirSync, as node:fs
- *     has them.
+ * @property {object} fs - existsSync, mkdirSync, readFileSync, writeFileSync, rmSync and
+ *     rmdirSync, as node:fs has them.
  * @property {(line: string) => void} out - Prints a line.
  * @property {(line: string) => void} err - Prints a line about a problem.
  */
@@ -104,15 +111,47 @@ function elevationProblem(system, flag) {
 }
 
 /**
- * Whether a butler-sos service is installed, and the program it runs, from its registry entry.
+ * Whether a service of a name is installed, and the program it runs, from its registry entry.
  *
  * @param {ServiceSystem} system - The system.
+ * @param {string} serviceName - The service's name, checked with serviceIdentityFrom: it is put
+ *     into a PowerShell command.
  * @returns {{ state: 'absent'|'present'|'error', program?: string, problem?: string }} What was
  *     found. An error is never taken for "not installed".
  */
-function installedService(system) {
-    const { command, args } = imagePathCommand(SERVICE_ID);
+function installedService(system, serviceName) {
+    const { command, args } = imagePathCommand(serviceName);
     return installedServiceFrom(system.capture(command, args), system.env);
+}
+
+/**
+ * The service options to repeat in a command for the same service: `--service-name <name>`, for
+ * any but the default name.
+ *
+ * @param {string} serviceName - The service's name.
+ * @returns {string[]} The arguments.
+ */
+function serviceNameArgs(serviceName) {
+    return isDefaultServiceName(serviceName) ? [] : ['--service-name', serviceName];
+}
+
+/**
+ * Checks the service's name, display name and description, and prints why they cannot be used.
+ *
+ * @param {ServiceSystem} system - The system.
+ * @param {object} [given] - The service options, as given on the command line.
+ * @param {string} nothingDone - The line that says nothing was changed.
+ * @returns {import('./service-definition.js').ServiceIdentity|null} The service, or null when it
+ *     cannot be used.
+ */
+function checkedService(system, given, nothingDone) {
+    const { service, problems } = serviceIdentityFrom(given);
+    if (problems.length === 0) {
+        return service;
+    }
+    problems.forEach((line) => system.err(line));
+    system.err(nothingDone);
+    return null;
 }
 
 /**
@@ -227,9 +266,10 @@ function reportUnremoved(system, failed) {
  * @param {{ flag: string, reason: string }[]} refused - Options that must not be on a service's
  *     command line.
  * @param {string} flag - The option, for the messages.
+ * @param {string} serviceName - The service's name.
  * @returns {string[]|null} The lines to print, or null when the install can go ahead.
  */
-function installRefusal(system, refused, flag) {
+function installRefusal(system, refused, flag, serviceName) {
     if (refused.length > 0) {
         return [
             `The service's command line is written to its XML file in plain text, so ${flag} does not take these options:`,
@@ -243,15 +283,19 @@ function installRefusal(system, refused, flag) {
         return [elevation];
     }
 
-    const existing = installedService(system);
+    const existing = installedService(system, serviceName);
     if (existing.state === 'error') {
         return [
-            `Could not check whether a ${SERVICE_ID} service exists: ${existing.problem}. No service was installed.`,
+            `Could not check whether a ${serviceName} service exists: ${existing.problem}. No service was installed.`,
         ];
     }
     if (existing.state === 'present') {
+        const remove = joinWindowsArguments([
+            '--uninstall-service',
+            ...serviceNameArgs(serviceName),
+        ]);
         return [
-            `A service named ${SERVICE_ID} exists already, and runs ${existing.program}. Remove it first, with --uninstall-service if Butler SOS installed it, then install again.`,
+            `A service named ${serviceName} exists already, and runs ${existing.program}. Remove it first, with ${remove} if Butler SOS installed it, or install this one with another --service-name.`,
         ];
     }
     return null;
@@ -291,9 +335,10 @@ function configCheckProblem(system, serviceArgs, workingDirectory) {
  * `--install-service`: checks, writes the wrapper and its XML, and registers and starts the
  * service.
  *
- * It stops before it changes anything when it is not on Windows, the prompt is not elevated, a
- * secret is on the command line, a service of that name exists, or the config does not pass the
- * same check as at startup, so a service that could not start is never installed.
+ * It stops before it changes anything when it is not on Windows, the service's name, display
+ * name or description cannot be used, the prompt is not elevated, a secret is on the command line,
+ * a service of that name exists, or the config does not pass the same check as at startup, so a
+ * service that could not start is never installed.
  *
  * @param {object} request - What to install.
  * @param {string} request.configFile - The config file's full path.
@@ -301,17 +346,24 @@ function configCheckProblem(system, serviceArgs, workingDirectory) {
  *     out and paths made full.
  * @param {{ flag: string, reason: string }[]} [request.refused] - Options that must not be on a
  *     service's command line.
+ * @param {{ name?: string, displayName?: string, description?: string }} [request.service] - The
+ *     service options given. The defaults for those left out.
  * @param {ServiceSystem} system - The system.
  * @returns {number} The exit code: 0 when the service is installed and started.
  */
-export function installService({ configFile, args, refused = [] }, system) {
+export function installService({ configFile, args, refused = [], service: given }, system) {
     const flag = '--install-service';
     if (system.platform !== 'win32') {
         system.err(notWindowsMessage(flag));
         return 1;
     }
 
-    const refusal = installRefusal(system, refused, flag);
+    const service = checkedService(system, given, 'No service was installed.');
+    if (!service) {
+        return 1;
+    }
+
+    const refusal = installRefusal(system, refused, flag, service.name);
     if (refusal) {
         refusal.forEach((line) => system.err(line));
         return 1;
@@ -320,7 +372,7 @@ export function installService({ configFile, args, refused = [] }, system) {
     const configDir = path.win32.dirname(configFile);
     const workingDirectory = system.sourceRoot ?? configDir;
     const serviceArgs = [...system.prefixArgs, ...args];
-    const files = serviceFiles(path.win32.join(configDir, 'service'));
+    const files = serviceFiles(path.win32.join(configDir, serviceFolderName(service.name)));
 
     const unusable = valuesWinswWouldChange([
         { label: 'The path of Butler SOS', value: system.executable },
@@ -354,7 +406,12 @@ export function installService({ configFile, args, refused = [] }, system) {
         system.fs.writeFileSync(files.wrapper, winsw.bytes);
         system.fs.writeFileSync(
             files.xml,
-            buildServiceXml({ executable: system.executable, args: serviceArgs, workingDirectory })
+            buildServiceXml({
+                service,
+                executable: system.executable,
+                args: serviceArgs,
+                workingDirectory,
+            })
         );
     } catch (err) {
         const failed = undoInstallFiles(system, files, createdDirs);
@@ -378,6 +435,7 @@ export function installService({ configFile, args, refused = [] }, system) {
 
     const started = system.show(files.wrapper, ['start']).status === 0;
     printInstallSummary(system, {
+        service,
         started,
         serviceArgs,
         args,
@@ -393,25 +451,33 @@ export function installService({ configFile, args, refused = [] }, system) {
  *
  * @param {ServiceSystem} system - The system.
  * @param {object} summary - What was installed.
+ * @param {import('./service-definition.js').ServiceIdentity} summary.service - The service.
  * @param {boolean} summary.started - Whether the service started.
  * @param {string[]} summary.serviceArgs - The arguments the service runs Butler SOS with.
  * @param {string[]} summary.args - Butler SOS's own options among them.
  * @param {string} summary.workingDirectory - The folder the service runs in.
  * @param {string} summary.logs - The folder its output goes to.
  */
-function printInstallSummary(system, { started, serviceArgs, args, workingDirectory, logs }) {
+function printInstallSummary(
+    system,
+    { service, started, serviceArgs, args, workingDirectory, logs }
+) {
     const commandLine = `${quoteWindowsArgument(system.executable)} ${joinWindowsArguments(serviceArgs)}`;
     const removeCommand = `${quoteWindowsArgument(system.executable)} ${joinWindowsArguments([
         ...system.prefixArgs,
         '--uninstall-service',
+        ...serviceNameArgs(service.name),
     ])}`;
 
     system.out('');
     system.out(
         started
-            ? `Installed the Windows service ${SERVICE_ID}, and started it.`
-            : `Installed the Windows service ${SERVICE_ID}, but it did not start. Its output, in the folder below, says why.`
+            ? `Installed the Windows service ${service.name}, and started it.`
+            : `Installed the Windows service ${service.name}, but it did not start. Its output, in the folder below, says why.`
     );
+    if (service.displayName !== service.name) {
+        system.out(`  services.msc shows it as: ${service.displayName}`);
+    }
     system.out(`  It runs:         ${commandLine}`);
     system.out(`  In the folder:   ${workingDirectory}`);
     system.out(`  Its output goes: ${logs}`);
@@ -446,22 +512,25 @@ function errorSuffix(result) {
  * @param {ServiceSystem} system - The system.
  * @param {string} [configFile] - The config file's full path, if one was given.
  * @param {string} flag - The option, for the message.
+ * @param {string} serviceName - The service's name.
  * @returns {number} The exit code: 1 when a file could not be removed.
  */
-function removeLeftovers(system, configFile, flag) {
+function removeLeftovers(system, configFile, flag, serviceName) {
     if (!configFile) {
         system.out(
-            `No ${SERVICE_ID} service is installed. To remove files a failed install left, run ${flag} again with -c and the config file it was installed with.`
+            `No ${serviceName} service is installed. To remove files a failed install left, run ${joinWindowsArguments([flag, ...serviceNameArgs(serviceName)])} again with -c and the config file it was installed with.`
         );
         return 0;
     }
-    const leftover = serviceFiles(path.win32.join(path.win32.dirname(configFile), 'service'));
+    const leftover = serviceFiles(
+        path.win32.join(path.win32.dirname(configFile), serviceFolderName(serviceName))
+    );
     const { removed, failed } = removeFiles(system, [leftover.wrapper, leftover.xml]);
     const found = removed.length > 0 || failed.length > 0;
     system.out(
         found
-            ? `No ${SERVICE_ID} service is installed. Removed what an earlier install left: ${removed.join(', ') || 'nothing'}.`
-            : `No ${SERVICE_ID} service is installed, and nothing was left in ${leftover.serviceDir}.`
+            ? `No ${serviceName} service is installed. Removed what an earlier install left: ${removed.join(', ') || 'nothing'}.`
+            : `No ${serviceName} service is installed, and nothing was left in ${leftover.serviceDir}.`
     );
     reportUnremoved(system, failed);
     return failed.length > 0 ? 1 : 0;
@@ -473,9 +542,10 @@ function removeLeftovers(system, configFile, flag) {
  *
  * @param {ServiceSystem} system - The system.
  * @param {{ wrapper: string, xml: string, serviceDir: string }} files - The service's files.
+ * @param {string} serviceName - The service's name.
  * @returns {string|null} Why they could not be written, or null when both are there.
  */
-function restoreRemovalFiles(system, files) {
+function restoreRemovalFiles(system, files, serviceName) {
     try {
         if (!system.fs.existsSync(files.wrapper)) {
             const winsw = checkedWinsw(system);
@@ -487,11 +557,39 @@ function restoreRemovalFiles(system, files) {
             system.out(`Wrote the service's wrapper again, as it was gone: ${files.wrapper}`);
         }
         if (!system.fs.existsSync(files.xml)) {
-            system.fs.writeFileSync(files.xml, buildRemovalXml(system.executable));
+            system.fs.writeFileSync(files.xml, buildRemovalXml(system.executable, serviceName));
             system.out(`Wrote the service's XML file again, as it was gone: ${files.xml}`);
         }
     } catch (err) {
         return `The service's wrapper or XML file, needed to remove it, could not be written to ${files.serviceDir}: ${err.message}. Nothing was changed.`;
+    }
+    return null;
+}
+
+/**
+ * Checks that the wrapper found for a service acts on that service.
+ *
+ * WinSW stops and removes the service its XML names, not the one whose registry entry led to the
+ * wrapper. A folder copied from another instance, or an XML edited by hand, could name another
+ * service, and running the wrapper would then stop and remove that one instead.
+ *
+ * @param {ServiceSystem} system - The system.
+ * @param {{ xml: string }} files - The service's files.
+ * @param {string} serviceName - The service to remove.
+ * @returns {string|null} Why the wrapper must not be run, or null when it acts on that service.
+ */
+function wrapperServiceMismatch(system, files, serviceName) {
+    let id;
+    try {
+        id = serviceIdFromXml(system.fs.readFileSync(files.xml, 'utf8'));
+    } catch (err) {
+        return `The service's XML file, ${files.xml}, could not be read: ${err.message}. Nothing was changed.`;
+    }
+    if (id === null) {
+        return `The service's XML file, ${files.xml}, names no service, so its wrapper was not run. Nothing was changed.`;
+    }
+    if (id.toLowerCase() !== serviceName.toLowerCase()) {
+        return `The ${serviceName} service runs the wrapper in ${path.win32.dirname(files.xml)}, but that wrapper's XML file is for the service ${id}. Running it would stop and remove ${id} instead, so nothing was changed. Put back the XML file the ${serviceName} service was installed with, or remove that service with: sc.exe delete ${serviceName}`;
     }
     return null;
 }
@@ -507,15 +605,23 @@ function restoreRemovalFiles(system, files) {
  *
  * @param {object} request - What to remove.
  * @param {string} [request.configFile] - The config file's full path, if one was given.
+ * @param {{ name?: string }} [request.service] - The service options given: the name of the
+ *     service to remove. butler-sos when it is left out.
  * @param {ServiceSystem} system - The system.
  * @returns {number} The exit code: 0 when no service is left.
  */
-export function uninstallService({ configFile }, system) {
+export function uninstallService({ configFile, service: given }, system) {
     const flag = '--uninstall-service';
     if (system.platform !== 'win32') {
         system.err(notWindowsMessage(flag));
         return 1;
     }
+
+    const service = checkedService(system, { name: given?.name }, 'Nothing was changed.');
+    if (!service) {
+        return 1;
+    }
+    const serviceName = service.name;
 
     const elevation = elevationProblem(system, flag);
     if (elevation) {
@@ -523,15 +629,15 @@ export function uninstallService({ configFile }, system) {
         return 1;
     }
 
-    const installed = installedService(system);
+    const installed = installedService(system, serviceName);
     if (installed.state === 'error') {
         system.err(
-            `Could not check whether a ${SERVICE_ID} service is installed: ${installed.problem}. Nothing was changed.`
+            `Could not check whether a ${serviceName} service is installed: ${installed.problem}. Nothing was changed.`
         );
         return 1;
     }
     if (installed.state === 'absent') {
-        return removeLeftovers(system, configFile, flag);
+        return removeLeftovers(system, configFile, flag, serviceName);
     }
     const imagePath = installed.program;
 
@@ -539,16 +645,22 @@ export function uninstallService({ configFile }, system) {
     // wrapper is left alone: running that wrapper with WinSW's commands could do anything.
     if (path.win32.basename(imagePath).toLowerCase() !== `${WRAPPER_BASE_NAME}.exe`) {
         system.err(
-            `The ${SERVICE_ID} service was not installed by Butler SOS: it runs ${imagePath}. Remove it the way it was set up, for example with: sc.exe delete ${SERVICE_ID}`
+            `The ${serviceName} service was not installed by Butler SOS: it runs ${imagePath}. Remove it the way it was set up, for example with: sc.exe delete ${serviceName}`
         );
         return 1;
     }
 
     const files = serviceFiles(path.win32.dirname(imagePath));
 
-    const missing = restoreRemovalFiles(system, files);
+    const missing = restoreRemovalFiles(system, files, serviceName);
     if (missing) {
         system.err(missing);
+        return 1;
+    }
+
+    const mismatch = wrapperServiceMismatch(system, files, serviceName);
+    if (mismatch) {
+        system.err(mismatch);
         return 1;
     }
 
@@ -557,7 +669,7 @@ export function uninstallService({ configFile }, system) {
     const stop = system.show(files.wrapper, ['stopwait']);
     if (stop.status !== 0) {
         system.err(
-            `The service did not stop${errorSuffix(stop)}, so it was not removed. If it will not stop from services.msc either, end ${WRAPPER_BASE_NAME}.exe in Task Manager and run ${flag} again straight away: Windows starts the service again after 30 seconds.`
+            `The service did not stop${errorSuffix(stop)}, so it was not removed. If it will not stop from services.msc either, end the ${WRAPPER_BASE_NAME}.exe that runs from ${files.serviceDir} in Task Manager and run ${joinWindowsArguments([flag, ...serviceNameArgs(serviceName)])} again straight away: Windows starts the service again after 30 seconds.`
         );
         return 1;
     }
@@ -572,7 +684,7 @@ export function uninstallService({ configFile }, system) {
 
     const { failed } = removeFiles(system, [files.wrapper, files.xml]);
     system.out('');
-    system.out(`Removed the Windows service ${SERVICE_ID}.`);
+    system.out(`Removed the Windows service ${serviceName}.`);
     system.out(`Its logs are kept, in ${files.logs}.`);
     system.out('If services.msc is open, Windows may list the service until it is closed.');
     reportUnremoved(system, failed);
