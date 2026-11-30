@@ -99,12 +99,52 @@ if a build script runs either tool directly again.
 
 ```bash
 node scripts/bundle.mjs bundle                  # writes build.cjs
+node scripts/bundle.mjs sea-config-win          # Windows: writes build/sea-config-win.json
 node scripts/bundle.mjs inject <binary path>    # injects sea-prep.blob into that file
 ```
 
 Run it from the repository root. Between the two steps, `node --experimental-sea-config
 src/sea-config.json` turns `build.cjs` into `sea-prep.blob`. The esbuild options are in
 `scripts/lib/bundle-options.mjs`.
+
+A Windows build makes the blob from `build/sea-config-win.json` instead: `src/sea-config.json` plus
+WinSW, the service wrapper `--install-service` writes to disk. `sea-config-win` stops the build
+unless `fetch-winsw.mjs` has fetched the pinned WinSW first (`scripts/lib/sea-config-win.mjs`).
+
+### fetch-winsw.mjs
+
+Downloads WinSW v2.12.0 (`WinSW.NET461.exe`, MIT), the Windows service wrapper behind
+`--install-service`, to `build/winsw/`. The version, URL and SHA-256 are pinned in
+`src/lib/windows-service/winsw.js`, and a download with any other digest is refused and not
+written. A file already there with the right digest is kept.
+
+**Platform:** Cross-platform
+
+**Usage:**
+
+```bash
+node scripts/fetch-winsw.mjs
+```
+
+The Windows build scripts run it before they make the blob. To use `--install-service` when
+running Butler SOS from source, run it once by hand.
+
+GitHub's release download sometimes fails for a moment (it has answered `HTTP 618 jwt:expired`),
+so a failed download is tried again: four attempts in all, with about 17 seconds of waiting
+between them, and each attempt gives up after a minute. A 403 is retried too, since the download
+goes through a short-lived signed link. A failure that another try cannot change, such as a 404 or
+a file with another digest, is not retried.
+
+A build runner can also keep a copy, so that a longer outage on GitHub's side does not stop its
+builds. Set `BUTLER_SOS_WINSW_CACHE_DIR` to a folder on the runner, outside the checkout:
+
+- after a successful download, the copy there is refreshed, unless it already has the pinned
+  digest;
+- when every download fails, the copy is used, but only if its SHA-256 is the pinned one.
+
+The copy is named after the version and the pinned digest, so copies of different WinSW
+releases can share the folder. With the variable unset, nothing is cached. The logic is in
+`scripts/lib/winsw-fetch.mjs`.
 
 Every bundle is stamped with its build date, derived from `SOURCE_DATE_EPOCH` or the commit date
 rather than the clock (`scripts/lib/build-date.mjs`), so two builds of one commit are identical.
@@ -329,3 +369,27 @@ npm run license:check
 
 - Allowed licenses are defined in the `ALLOWED_LICENSES` array in the script.
 - To add a new license, update the array in `scripts/check-licenses.js`.
+
+### generate-third-party-notices.mjs
+
+Writes `THIRD-PARTY-NOTICES.md` in the repository root: every third-party package Butler SOS
+ships, with its version, licence and the licence text the package itself includes. The release
+zips and the Docker image ship that file.
+
+**Platform:** Cross-platform (macOS, Linux, Windows)
+
+**Usage:**
+
+```bash
+npm run notices:generate
+npm run notices:check
+```
+
+**Notes:**
+
+- Run `npm ci` first. The packages are the lockfile's production tree, read from `node_modules`.
+- Run `notices:generate` after any dependency change, and commit the file it writes. The test
+  `scripts/__tests__/third-party-notices.test.js` fails while the committed file is out of date,
+  and `notices:check` does the same check without writing anything.
+- Components that are not npm packages are listed in `EXTRA_COMPONENTS` in
+  `scripts/lib/third-party-notices.mjs`.

@@ -8,15 +8,14 @@ jest.unstable_mockModule('node:dns/promises', () => ({
     lookup: mockLookup,
 }));
 
+// Mutable, so a test can take the logger away, as it is while the config is checked.
+const mockGlobals = { logger: { warn: jest.fn() } };
+
 jest.unstable_mockModule('../../globals.js', () => ({
-    default: {
-        logger: {
-            warn: jest.fn(),
-        },
-    },
+    default: mockGlobals,
 }));
 
-const { resolvesToIpAddress } = await import('../host-utils.js');
+const { resolvesToIpAddress, verifyHost } = await import('../host-utils.js');
 
 describe('host-utils – hostname DNS resolution', () => {
     beforeEach(() => {
@@ -34,5 +33,23 @@ describe('host-utils – hostname DNS resolution', () => {
         mockLookup.mockRejectedValue(new Error('ENOTFOUND'));
 
         await expect(resolvesToIpAddress('nonexistent.invalid')).resolves.toBe(false);
+    });
+
+    test('reports a failed lookup before logging is set up, instead of throwing', async () => {
+        // The config checks run before the logger exists. A host that did not resolve used to
+        // end Butler SOS with "Cannot read properties of undefined (reading 'warn')" and a crash
+        // dump, instead of the report saying the host does not resolve.
+        const { logger } = mockGlobals;
+        mockGlobals.logger = undefined;
+        mockLookup.mockRejectedValue(new Error('ENOTFOUND'));
+
+        try {
+            await expect(verifyHost('qlik.corp.invalid', 4242)).resolves.toEqual({
+                resolvesToIp: false,
+                tcpReachable: null,
+            });
+        } finally {
+            mockGlobals.logger = logger;
+        }
     });
 });
