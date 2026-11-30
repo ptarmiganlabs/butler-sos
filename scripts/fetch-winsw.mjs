@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Platform: Cross-platform (macOS, Linux, Windows)
-// Requires: Node.js 24, network access to github.com
+// Requires: Node.js 24, network access to github.com, or a cached copy (see below)
 
 /**
  * Fetches WinSW, the Windows service wrapper behind `--install-service`, and checks it.
@@ -13,52 +13,24 @@
  * `node scripts/bundle.mjs sea-config-win`) and where Butler SOS run from source finds it. A file
  * already there with the right digest is kept, so running this again does nothing.
  *
+ * The download is retried when it fails in a way that may pass, such as an HTTP 5xx or GitHub's
+ * own 6xx answers. A build runner can also keep a copy in a folder outside the checkout, named by
+ * the BUTLER_SOS_WINSW_CACHE_DIR environment variable: a successful download refreshes it, and
+ * when every download fails, the copy is used if it has the pinned SHA-256. The details are in
+ * `scripts/lib/winsw-fetch.mjs`.
+ *
  * Run it from the repository root:
  *   node scripts/fetch-winsw.mjs
  */
 
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+import { resolve } from 'node:path';
 
-import {
-    WINSW_BUILD_PATH,
-    WINSW_SHA256,
-    WINSW_URL,
-    WINSW_VERSION,
-    isPinnedWinsw,
-    sha256Hex,
-} from '../src/lib/windows-service/winsw.js';
+import { WINSW_BUILD_PATH } from '../src/lib/windows-service/winsw.js';
+import { WINSW_CACHE_DIR_VARIABLE, obtainWinsw } from './lib/winsw-fetch.mjs';
 
-const target = resolve(WINSW_BUILD_PATH);
-
-try {
-    if (isPinnedWinsw(await readFile(target))) {
-        console.log(`WinSW ${WINSW_VERSION} is already at ${target}, with the pinned SHA-256.`);
-        process.exit(0);
-    }
-    console.log(
-        `The file at ${target} is not WinSW ${WINSW_VERSION} as released. Fetching it again.`
-    );
-} catch {
-    // Not there yet.
-}
-
-console.log(`Fetching ${WINSW_URL}`);
-const response = await fetch(WINSW_URL);
-if (!response.ok) {
-    console.error(`Fetching WinSW failed: HTTP ${response.status} ${response.statusText}`);
+const cacheDir = process.env[WINSW_CACHE_DIR_VARIABLE] || undefined;
+const result = await obtainWinsw({ target: resolve(WINSW_BUILD_PATH), cacheDir });
+if (!result.source) {
+    console.error(`Fetching WinSW failed: ${result.problem}. Nothing was written.`);
     process.exit(1);
 }
-
-const bytes = Buffer.from(await response.arrayBuffer());
-const digest = sha256Hex(bytes);
-if (digest !== WINSW_SHA256) {
-    console.error(
-        `Refused: the downloaded file's SHA-256 is ${digest}, and the pinned one is ${WINSW_SHA256}. Nothing was written.`
-    );
-    process.exit(1);
-}
-
-await mkdir(dirname(target), { recursive: true });
-await writeFile(target, bytes);
-console.log(`WinSW ${WINSW_VERSION} written to ${target}, SHA-256 ${digest}.`);
