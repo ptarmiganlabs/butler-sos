@@ -53,6 +53,19 @@ async function serve404Page(request, reply) {
 }
 
 /**
+ * Writes a host and port as an address, with an IPv6 host in brackets, as in `[::1]:3100`, so that
+ * the port is not read as part of the address.
+ *
+ * @param {string} host - The host name or IP address.
+ * @param {number|string} port - The port.
+ * @returns {string} The address.
+ */
+export function hostAndPort(host, port) {
+    const text = String(host);
+    return text.includes(':') ? `[${text}]:${port}` : `${text}:${port}`;
+}
+
+/**
  * Sets up and starts a web server for visualizing Butler SOS configuration.
  *
  * This function creates a Fastify server that serves a web interface where users can
@@ -64,7 +77,8 @@ async function serve404Page(request, reply) {
  *
  * @param {object} [logger] - Optional logger object (not used in this function)
  * @param {object} [config] - Optional configuration object (not used in this function)
- * @returns {Promise<void>} A promise that resolves when the server is set up
+ * @returns {Promise<import('fastify').FastifyInstance>} The server, once it is set up and asked to
+ *     listen. Listening goes on in the background: a failure is logged, and Butler SOS exits.
  * @throws {Error} If there's an error setting up the server
  */
 export async function setupConfigVisServer(logger, config) {
@@ -262,27 +276,34 @@ export async function setupConfigVisServer(logger, config) {
             }
         });
 
+        const host = globals.config.get('Butler-SOS.configVisualisation.host');
+        const port = globals.config.get('Butler-SOS.configVisualisation.port');
+
         configVisServer.listen(
             {
-                host: globals.config.get('Butler-SOS.configVisualisation.host'),
-                port: globals.config.get('Butler-SOS.configVisualisation.port'),
+                host,
+                port,
             },
             (err, address) => {
                 if (err) {
+                    // Fastify passes no address when listening fails, so name the one configured.
                     globals.logger.error(
-                        `CONFIG VIS: Could not set up config visualisation server on ${address}. ${err.message}`
+                        `CONFIG VIS: Could not set up config visualisation server on ${hostAndPort(host, port)}. ${err.message}`
                     );
                     process.exit(1);
+                    return;
                 }
                 globals.logger.info(
                     `CONFIG VIS: Config visualisation server listening on ${address}`
                 );
 
                 configVisServer.ready((err2) => {
-                    if (err2) throw err;
+                    if (err2) throw err2;
                 });
             }
         );
+
+        return configVisServer;
     } catch (err) {
         globals.logger.error(
             `CONFIG VIS: Error setting up config visualisation server: ${globals.getErrorMessage(err)}`

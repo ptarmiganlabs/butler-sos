@@ -18,10 +18,16 @@
  *
  * Run it from the repository root, as every build script does:
  *   node scripts/bundle.mjs bundle
+ *   node scripts/bundle.mjs sea-config-win
  *   node scripts/bundle.mjs inject <binary path>
  *
  * `bundle` writes `build.cjs`, which `src/sea-config.json` turns into `sea-prep.blob`. `inject`
  * puts that blob into a copy of the Node executable.
+ *
+ * A Windows build turns `build.cjs` into the blob with `build/sea-config-win.json` instead, which
+ * `sea-config-win` writes: `src/sea-config.json` plus the WinSW service wrapper, which
+ * `--install-service` needs. It checks that `scripts/fetch-winsw.mjs` has fetched the pinned
+ * WinSW first, and stops the build if not.
  *
  * Two optional environment variables let a variant build change the result, and every build in
  * this repository leaves both unset: `EXTENSIONS_MODULE` changes what is bundled behind the
@@ -34,7 +40,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
@@ -48,6 +54,7 @@ import {
 } from './lib/bundle-options.mjs';
 import { applyBundleTransform, bundleTransformModuleFrom } from './lib/bundle-transform.mjs';
 import { buildDate } from './lib/build-date.mjs';
+import { WINDOWS_SEA_CONFIG, assertWinswReady, withWinsw } from './lib/sea-config-win.mjs';
 
 const require = createRequire(import.meta.url);
 
@@ -237,10 +244,28 @@ const inject = (binaryPath) => {
     }
 };
 
+/**
+ * Write the single-executable config of a Windows build, {@link WINDOWS_SEA_CONFIG}.
+ *
+ * @returns {void}
+ *
+ * @throws {Error} When the WinSW file is missing or not the pinned release, so the build stops
+ *     before a blob without it is made.
+ */
+const seaConfigWin = () => {
+    assertWinswReady();
+    const base = JSON.parse(readFileSync('src/sea-config.json', 'utf8'));
+    mkdirSync(dirname(WINDOWS_SEA_CONFIG), { recursive: true });
+    writeFileSync(WINDOWS_SEA_CONFIG, `${JSON.stringify(withWinsw(base), null, 4)}\n`);
+    console.log(`Wrote ${WINDOWS_SEA_CONFIG}, with the WinSW service wrapper as an asset`);
+};
+
 const [step, target] = process.argv.slice(2);
 
 if (step === 'bundle') {
     await bundle();
+} else if (step === 'sea-config-win') {
+    seaConfigWin();
 } else if (step === 'inject') {
     if (!target) {
         console.error('Usage: node scripts/bundle.mjs inject <binary path>');
@@ -248,6 +273,6 @@ if (step === 'bundle') {
     }
     inject(target);
 } else {
-    console.error('Usage: node scripts/bundle.mjs <bundle|inject> [binary path]');
+    console.error('Usage: node scripts/bundle.mjs <bundle|sea-config-win|inject> [binary path]');
     process.exit(1);
 }

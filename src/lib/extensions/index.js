@@ -15,4 +15,4 @@
  *
  * @type {import('./apply.js').SeamDescription}
  */
-export const extensions = { seamVersion: 1, options: [], configSchema: {}, hooks: {} };
+export const extensions = { seamVersion: 2, options: [], configSchema: {}, hooks: {} };

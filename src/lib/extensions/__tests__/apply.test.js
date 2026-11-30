@@ -42,7 +42,7 @@ const coreConfigFileSchema = Object.freeze({
 
 /** Every way a build can describe nothing. Each must behave as if the seam were not there. */
 const NOTHING = [
-    ['the committed shape', { seamVersion: 1, options: [], configSchema: {}, hooks: {} }],
+    ['the committed shape', { seamVersion: 2, options: [], configSchema: {}, hooks: {} }],
     ['an empty object', {}],
     ['undefined', undefined],
     ['null', null],
@@ -221,6 +221,41 @@ describe('the start context', () => {
         expect(context.options).toEqual({ configfile: 'production.yaml' });
         expect(context.appVersion).toBe('15.1.3');
         expect(context.isSea).toBe(false);
+        expect(context.configValid).toBe(true);
+        expect(context.configErrors).toEqual([]);
+    });
+
+    test('says when the config is not valid, and carries its problems', () => {
+        // Under --on-invalid-config wait the hook runs on a config it must not trust. It is told so,
+        // and given the problems as the startup report prints them, without the file excerpt.
+        const problem = {
+            path: 'Butler-SOS.influxdbConfig.port',
+            line: 12,
+            column: 9,
+            message: 'is "8086", but must be a number.',
+            snippet: '   12 | port: ...',
+        };
+        const context = createStartContext({
+            ...settings,
+            certPath: undefined,
+            keyPath: undefined,
+            caPath: undefined,
+            configValid: false,
+            configErrors: [problem],
+        });
+
+        expect(context.configValid).toBe(false);
+        expect(context.configErrors).toEqual([
+            {
+                path: 'Butler-SOS.influxdbConfig.port',
+                line: 12,
+                column: 9,
+                message: 'is "8086", but must be a number.',
+            },
+        ]);
+        expect(Object.isFrozen(context.configErrors)).toBe(true);
+        expect(Object.isFrozen(context.configErrors[0])).toBe(true);
+        expect(context.certificates.clientCert).toBeUndefined();
     });
 
     test('lets an extension read any of core config', () => {
@@ -287,6 +322,8 @@ describe('the after-start context', () => {
         options: Object.freeze({}),
         appVersion: '15.3.0',
         isSea: true,
+        configValid: true,
+        configErrors: Object.freeze([]),
     });
 
     test('has the start context keys, then the writers, as the contract lists them', () => {

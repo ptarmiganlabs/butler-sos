@@ -155,6 +155,8 @@ jest.unstable_mockModule('commander', () => ({
     })),
     Option: jest.fn().mockImplementation(() => ({
         choices: jest.fn().mockReturnThis(),
+        default: jest.fn().mockReturnThis(),
+        conflicts: jest.fn().mockReturnThis(),
     })),
 }));
 
@@ -167,8 +169,8 @@ jest.unstable_mockModule('../lib/sea-wrapper.js', () => ({
 }));
 
 jest.unstable_mockModule('../lib/config-file-verify.js', () => ({
-    verifyConfigFileSchema: jest.fn().mockReturnValue(true),
-    verifyAppConfig: jest.fn().mockReturnValue(true),
+    verifyConfigFileSchema: jest.fn().mockResolvedValue({ valid: true, errors: [] }),
+    verifyAppConfig: jest.fn().mockResolvedValue({ valid: true, errors: [] }),
 }));
 
 jest.unstable_mockModule('../lib/error-tracker.js', () => ({
