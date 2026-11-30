@@ -16,3 +16,13 @@
 # entries match nothing and go.
 CVE-2025-6020 exp:2027-01-31
 CVE-2026-124851 exp:2027-01-31
+
+# zlib1g 1:1.2.13.dfsg-1, fixed in 1:1.2.13.dfsg-1+deb12u1 (CVE-2026-85091, reported on
+# 2026-11-30, after the 15.4.0 scan). As above, the fix is in bookworm-security only, and no
+# bookworm-slim image has it yet, up to and including bookworm-20261123-slim.
+#
+# Butler SOS doesn't reach it: node is built with its own zlib and does not load the system
+# libz.so.1. In the image only apt, dpkg-deb, gpgv and the cramfs tools load it, and none of them
+# runs in the container. This entry goes with the PAM and zstd ones, once a bookworm-slim tag has
+# the fix.
+CVE-2026-85091 exp:2027-01-31
