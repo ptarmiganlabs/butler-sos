@@ -415,11 +415,13 @@ export function buildRemovalXml(executable, serviceName = SERVICE_ID) {
  * @returns {string|null} The id, or null when the XML has none.
  */
 export function serviceIdFromXml(xml) {
-    const match = /<id>\s*([^<]*?)\s*<\/id>/.exec(String(xml));
-    if (!match || match[1] === '') {
+    // Trimmed here rather than in the pattern: `\s*` on both sides of a lazy group backtracks
+    // quadratically on a long run of spaces.
+    const id = /<id>([^<]*)<\/id>/.exec(String(xml))?.[1].trim();
+    if (!id) {
         return null;
     }
-    return match[1]
+    return id
         .replaceAll('&lt;', '<')
         .replaceAll('&gt;', '>')
         .replaceAll('&quot;', '"')
