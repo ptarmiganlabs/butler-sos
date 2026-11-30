@@ -19,7 +19,7 @@ misread as a missing or empty setting.
 ## What changed
 
 The error now starts with the host and port from the config file, the ones Butler SOS tried to
-use:
+use. An IPv6 address is shown in brackets, as in `[::1]:3100`:
 
 ```text
 error: CONFIG VIS: Could not set up config visualisation server on localhost:3100. listen EADDRINUSE: address already in use 127.0.0.1:3100

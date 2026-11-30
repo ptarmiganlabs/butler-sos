@@ -30,7 +30,7 @@ jest.unstable_mockModule('../../globals.js', () => ({
 }));
 
 const globals = (await import('../../globals.js')).default;
-const { setupConfigVisServer } = await import('../config-visualise.js');
+const { setupConfigVisServer, hostAndPort } = await import('../config-visualise.js');
 
 describe('setupConfigVisServer, when its port is taken', () => {
     let blocker;
@@ -66,5 +66,17 @@ describe('setupConfigVisServer, when its port is taken', () => {
         expect(globals.logger.info).not.toHaveBeenCalledWith(
             expect.stringContaining('Config visualisation server listening on')
         );
+    });
+});
+
+describe('hostAndPort', () => {
+    test('joins a host name or IPv4 address and a port with a colon', () => {
+        expect(hostAndPort('localhost', 3100)).toBe('localhost:3100');
+        expect(hostAndPort('127.0.0.1', 3100)).toBe('127.0.0.1:3100');
+    });
+
+    test('puts an IPv6 address in brackets, so the port is not read as part of it', () => {
+        expect(hostAndPort('::1', 3100)).toBe('[::1]:3100');
+        expect(hostAndPort('::', '3100')).toBe('[::]:3100');
     });
 });

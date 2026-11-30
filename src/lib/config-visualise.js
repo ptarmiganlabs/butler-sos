@@ -53,6 +53,19 @@ async function serve404Page(request, reply) {
 }
 
 /**
+ * Writes a host and port as an address, with an IPv6 host in brackets, as in `[::1]:3100`, so that
+ * the port is not read as part of the address.
+ *
+ * @param {string} host - The host name or IP address.
+ * @param {number|string} port - The port.
+ * @returns {string} The address.
+ */
+export function hostAndPort(host, port) {
+    const text = String(host);
+    return text.includes(':') ? `[${text}]:${port}` : `${text}:${port}`;
+}
+
+/**
  * Sets up and starts a web server for visualizing Butler SOS configuration.
  *
  * This function creates a Fastify server that serves a web interface where users can
@@ -274,7 +287,7 @@ export async function setupConfigVisServer(logger, config) {
                 if (err) {
                     // Fastify passes no address when listening fails, so name the one configured.
                     globals.logger.error(
-                        `CONFIG VIS: Could not set up config visualisation server on ${host}:${port}. ${err.message}`
+                        `CONFIG VIS: Could not set up config visualisation server on ${hostAndPort(host, port)}. ${err.message}`
                     );
                     process.exit(1);
                     return;
