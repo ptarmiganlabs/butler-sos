@@ -18,10 +18,15 @@ export const SERVICE_ID = 'butler-sos';
 export const SERVICE_DESCRIPTION =
     'Butler SOS: real-time operational metrics and events from Qlik Sense Enterprise on Windows.';
 
+/** The longest display name Windows takes, in characters. */
+const MAX_DISPLAY_NAME_LENGTH = 256;
+
 /**
- * The longest service name and display name Windows takes, in characters.
+ * The longest service name Butler SOS takes, in characters. Windows takes 256, but the name is
+ * also part of the service's folder, `service-<name>`, and the wrapper (WinSW for .NET Framework
+ * 4.6.1) cannot use a path longer than 260 characters. 80 leaves room for the config folder.
  */
-const MAX_SERVICE_NAME_LENGTH = 256;
+const MAX_SERVICE_NAME_LENGTH = 80;
 
 /**
  * What a service name may be: letters, digits, `-`, `_` and `.`, starting with a letter or digit
@@ -31,8 +36,22 @@ const MAX_SERVICE_NAME_LENGTH = 256;
  */
 const SERVICE_NAME_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?$/;
 
-/** Control characters, such as a line break, which have no place in a name or description. */
-const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
+/**
+ * Control characters, such as a line break, which have no place in a name or description: the C0
+ * and C1 controls, and the Unicode line and paragraph separators.
+ */
+const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+
+/**
+ * Whether a name is the default service, `butler-sos`. Windows names are not case sensitive, so
+ * `Butler-SOS` is that service too.
+ *
+ * @param {string} serviceName - The service's name.
+ * @returns {boolean} True for the default service.
+ */
+export function isDefaultServiceName(serviceName) {
+    return serviceName.toLowerCase() === SERVICE_ID;
+}
 
 /**
  * The wrapper's base name. WinSW finds its configuration by its own name, so
@@ -243,7 +262,7 @@ export function serviceIdentityFrom({ name, displayName, description } = {}) {
 
     // A display name left out is the name, which the check above covers.
     const freeText = [
-        ['The display name', displayName, MAX_SERVICE_NAME_LENGTH],
+        ['The display name', displayName, MAX_DISPLAY_NAME_LENGTH],
         ['The description', description, undefined],
     ].filter(([, value]) => value !== undefined);
 
@@ -267,14 +286,13 @@ export function serviceIdentityFrom({ name, displayName, description } = {}) {
  *
  * The service named `butler-sos` keeps `service`, as before there could be several. Any other
  * gets `service-<name>`, so that services installed from config files in one folder do not
- * overwrite each other's files. Windows names are not case sensitive, so `Butler-SOS` is the
- * `butler-sos` service too.
+ * overwrite each other's files. See {@link isDefaultServiceName}.
  *
  * @param {string} serviceName - The service's name.
  * @returns {string} The folder's name.
  */
 export function serviceFolderName(serviceName) {
-    return serviceName.toLowerCase() === SERVICE_ID ? 'service' : `service-${serviceName}`;
+    return isDefaultServiceName(serviceName) ? 'service' : `service-${serviceName}`;
 }
 
 /**

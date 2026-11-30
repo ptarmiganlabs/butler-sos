@@ -6,6 +6,7 @@ import {
     buildRemovalXml,
     buildServiceXml,
     escapeXml,
+    isDefaultServiceName,
     joinWindowsArguments,
     quoteWindowsArgument,
     SERVICE_DESCRIPTION,
@@ -405,7 +406,7 @@ describe('serviceIdentityFrom', () => {
         expect(problems).toEqual([]);
     });
 
-    test.each(['prod', 'butler-sos-PROD', 'bsos_2.test', '1', 'a'.repeat(256)])(
+    test.each(['prod', 'butler-sos-PROD', 'bsos_2.test', '1', 'a'.repeat(80)])(
         'takes the service name %s',
         (name) => {
             expect(serviceIdentityFrom({ name }).problems).toEqual([]);
@@ -423,7 +424,7 @@ describe('serviceIdentityFrom', () => {
         ['a leading dash', '-prod'],
         ['a trailing dot, which Windows drops from a folder name', 'prod.'],
         ['nothing', ''],
-        ['257 characters', 'a'.repeat(257)],
+        ['81 characters, which would make paths in its folder too long', 'a'.repeat(81)],
     ])('refuses a service name with %s', (_, name) => {
         const { problems } = serviceIdentityFrom({ name });
 
@@ -449,6 +450,16 @@ describe('serviceIdentityFrom', () => {
         ]);
     });
 
+    test.each([
+        ['a C1 control character', String.fromCharCode(0x85)],
+        ['a Unicode line separator', String.fromCharCode(0x2028)],
+        ['a Unicode paragraph separator', String.fromCharCode(0x2029)],
+    ])('refuses a display name with %s', (_, character) => {
+        expect(serviceIdentityFrom({ displayName: `Butler SOS${character}PROD` }).problems).toEqual(
+            ['The display name contains a line break or another control character.']
+        );
+    });
+
     test('refuses a display name longer than 256 characters, but not a long description', () => {
         expect(
             serviceIdentityFrom({ displayName: 'x'.repeat(257), description: 'y'.repeat(1000) })
@@ -465,6 +476,14 @@ describe('serviceFolderName', () => {
 
     test('gives any other service a folder of its own', () => {
         expect(serviceFolderName('butler-sos-prod')).toBe('service-butler-sos-prod');
+    });
+});
+
+describe('isDefaultServiceName', () => {
+    test('is butler-sos in any case, as Windows names are not case sensitive', () => {
+        expect(isDefaultServiceName('butler-sos')).toBe(true);
+        expect(isDefaultServiceName('BUTLER-SOS')).toBe(true);
+        expect(isDefaultServiceName('butler-sos-prod')).toBe(false);
     });
 });
 

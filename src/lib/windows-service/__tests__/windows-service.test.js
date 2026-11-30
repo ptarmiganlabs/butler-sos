@@ -494,6 +494,18 @@ describe('installService, with several services on one server', () => {
         expect(system.lines.join('\n')).toContain('exists already');
     });
 
+    test('treats Butler-SOS as the butler-sos service: its folder, and commands without --service-name', () => {
+        const system = fakeWindows();
+
+        expect(installService({ ...request, service: { name: 'Butler-SOS' } }, system)).toBe(0);
+
+        expect(system.files.has(WRAPPER)).toBe(true);
+        expect(system.lines.join('\n')).toContain(
+            `To remove it, from an elevated prompt: ${EXE} --uninstall-service\n`.trimEnd()
+        );
+        expect(system.lines.join('\n')).not.toContain('--service-name');
+    });
+
     test('refuses a name, display name or description it cannot use, before it checks or writes anything', () => {
         const system = fakeWindows();
 

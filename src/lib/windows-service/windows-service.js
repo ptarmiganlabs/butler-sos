@@ -22,13 +22,13 @@ import { fileURLToPath } from 'node:url';
 
 import sea from '../sea-wrapper.js';
 import {
-    SERVICE_ID,
     WRAPPER_BASE_NAME,
     buildRemovalXml,
     buildServiceXml,
     joinWindowsArguments,
     quoteWindowsArgument,
     serviceFolderName,
+    isDefaultServiceName,
     serviceIdFromXml,
     serviceIdentityFrom,
     valuesWinswWouldChange,
@@ -132,7 +132,7 @@ function installedService(system, serviceName) {
  * @returns {string[]} The arguments.
  */
 function serviceNameArgs(serviceName) {
-    return serviceName === SERVICE_ID ? [] : ['--service-name', serviceName];
+    return isDefaultServiceName(serviceName) ? [] : ['--service-name', serviceName];
 }
 
 /**
