@@ -297,7 +297,7 @@ export async function setupConfigVisServer(logger, config) {
                 );
 
                 configVisServer.ready((err2) => {
-                    if (err2) throw err;
+                    if (err2) throw err2;
                 });
             }
         );
