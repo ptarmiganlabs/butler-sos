@@ -11,6 +11,7 @@ import {
     SERVICE_DESCRIPTION,
     serviceArgumentsFrom,
     serviceFolderName,
+    serviceIdFromXml,
     serviceIdentityFrom,
     valuesWinswWouldChange,
 } from '../service-definition.js';
@@ -464,6 +465,32 @@ describe('serviceFolderName', () => {
 
     test('gives any other service a folder of its own', () => {
         expect(serviceFolderName('butler-sos-prod')).toBe('service-butler-sos-prod');
+    });
+});
+
+describe('serviceIdFromXml', () => {
+    test('reads the id from the XML Butler SOS writes', () => {
+        const xml = buildServiceXml({
+            service: { name: 'butler-sos-prod', displayName: 'Prod', description: 'Prod' },
+            executable: 'C:\\b.exe',
+            args: [],
+            workingDirectory: 'C:\\',
+        });
+
+        expect(serviceIdFromXml(xml)).toBe('butler-sos-prod');
+        expect(serviceIdFromXml(buildRemovalXml('C:\\b.exe', 'butler-sos-dev'))).toBe(
+            'butler-sos-dev'
+        );
+    });
+
+    test('trims spaces, and reads an escaped id as WinSW does', () => {
+        expect(serviceIdFromXml('<service><id>  R&amp;D </id></service>')).toBe('R&D');
+    });
+
+    test('is null when the XML names no service', () => {
+        expect(serviceIdFromXml('<service><name>x</name></service>')).toBeNull();
+        expect(serviceIdFromXml('<service><id></id></service>')).toBeNull();
+        expect(serviceIdFromXml('')).toBeNull();
     });
 });
 

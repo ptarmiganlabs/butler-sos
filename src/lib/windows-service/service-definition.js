@@ -386,3 +386,25 @@ export function buildRemovalXml(executable, serviceName = SERVICE_ID) {
 </service>
 `;
 }
+
+/**
+ * Reads the service id from a WinSW configuration: the service the wrapper beside it acts on.
+ *
+ * WinSW stops, starts and removes the service its XML names, whatever service the wrapper was
+ * reached through, so this is what a removal checks before it runs the wrapper.
+ *
+ * @param {string} xml - The XML.
+ * @returns {string|null} The id, or null when the XML has none.
+ */
+export function serviceIdFromXml(xml) {
+    const match = /<id>\s*([^<]*?)\s*<\/id>/.exec(String(xml));
+    if (!match || match[1] === '') {
+        return null;
+    }
+    return match[1]
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&apos;', "'")
+        .replaceAll('&amp;', '&');
+}

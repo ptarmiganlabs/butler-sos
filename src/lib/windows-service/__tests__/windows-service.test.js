@@ -33,6 +33,9 @@ const WINSW = Buffer.from('winsw');
  * @param {object} [options.whoami] - What whoami returns instead, such as a failure.
  * @param {string[]} [options.locked] - Files that cannot be removed, as a running program.
  * @param {string[]} [options.unwritable] - Files that cannot be written.
+ * @param {object} [options.xmlIds] - The service id in an XML file that exists at the start, by
+ *     path. Otherwise it is the one its folder is for: butler-sos in `service`, and <name> in
+ *     `service-<name>`.
  * @returns {object} The system, with `files`, `calls` and `lines` to look at.
  */
 function fakeWindows({
@@ -46,8 +49,22 @@ function fakeWindows({
     whoami,
     locked = [],
     unwritable = [],
+    xmlIds = {},
 } = {}) {
-    const existing = new Map(files.map((file) => [file, Buffer.from('')]));
+    /**
+     * What a file that exists at the start holds: an XML file names its service, as Butler SOS
+     * writes it.
+     *
+     * @param {string} file - The file.
+     * @returns {Buffer} Its content.
+     */
+    const initialContent = (file) => {
+        if (!file.endsWith('.xml')) return Buffer.from('');
+        const folder = path.win32.basename(path.win32.dirname(file));
+        const id = xmlIds[file] ?? (folder === 'service' ? 'butler-sos' : folder.slice(8));
+        return Buffer.from(`<service>\n  <id>${id}</id>\n</service>\n`);
+    };
+    const existing = new Map(files.map((file) => [file, initialContent(file)]));
     const calls = [];
     const lines = [];
     // Service names are not case sensitive on Windows.
@@ -118,6 +135,10 @@ function fakeWindows({
         },
         fs: {
             existsSync: (file) => existing.has(file),
+            readFileSync: (file) => {
+                if (!existing.has(file)) throw new Error(`ENOENT: no such file, open '${file}'`);
+                return String(existing.get(file));
+            },
             mkdirSync: (dir) => {
                 for (let d = dir; !existing.has(d); d = path.win32.dirname(d)) {
                     existing.set(d, 'dir');
@@ -550,6 +571,47 @@ describe('uninstallService, with several services on one server', () => {
         expect(system.lines.join('\n')).toContain(
             'run --uninstall-service --service-name butler-sos-prod again with -c'
         );
+    });
+
+    test('does not run a wrapper whose XML is for another service, which WinSW would stop and remove instead', () => {
+        const DEV_WRAPPER = String.raw`C:\ButlerSOS\config\service-butler-sos-dev\butler-sos-service.exe`;
+        const system = fakeWindows({
+            services: { 'butler-sos-prod': PROD_WRAPPER, 'butler-sos-dev': DEV_WRAPPER },
+            files: [PROD_WRAPPER, PROD_XML],
+            xmlIds: { [PROD_XML]: 'butler-sos-dev' },
+        });
+
+        expect(uninstallService({ service: { name: 'butler-sos-prod' } }, system)).toBe(1);
+
+        expect(system.calls.some((call) => call.command === PROD_WRAPPER)).toBe(false);
+        expect(system.files.has(PROD_XML)).toBe(true);
+        const output = system.lines.join('\n');
+        expect(output).toContain(
+            `that wrapper's XML file is for the service butler-sos-dev. Running it would stop and remove butler-sos-dev instead, so nothing was changed.`
+        );
+        expect(output).toContain('sc.exe delete butler-sos-prod');
+    });
+
+    test('runs the wrapper when its XML names the service in another case', () => {
+        const system = fakeWindows({
+            services: { 'butler-sos-prod': PROD_WRAPPER },
+            files: [PROD_WRAPPER, PROD_XML],
+            xmlIds: { [PROD_XML]: 'Butler-SOS-Prod' },
+        });
+
+        expect(uninstallService({ service: { name: 'butler-sos-prod' } }, system)).toBe(0);
+    });
+
+    test('does not run a wrapper whose XML names no service', () => {
+        const system = fakeWindows({
+            services: { 'butler-sos-prod': PROD_WRAPPER },
+            files: [PROD_WRAPPER, PROD_XML],
+            xmlIds: { [PROD_XML]: '' },
+        });
+
+        expect(uninstallService({ service: { name: 'butler-sos-prod' } }, system)).toBe(1);
+        expect(system.lines.join('\n')).toContain('names no service, so its wrapper was not run');
+        expect(system.calls.some((call) => call.command === PROD_WRAPPER)).toBe(false);
     });
 
     test('refuses a name it cannot use, before it runs anything', () => {

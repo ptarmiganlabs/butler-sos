@@ -29,6 +29,7 @@ import {
     joinWindowsArguments,
     quoteWindowsArgument,
     serviceFolderName,
+    serviceIdFromXml,
     serviceIdentityFrom,
     valuesWinswWouldChange,
 } from './service-definition.js';
@@ -72,8 +73,8 @@ const INTERRUPTED_EXIT_CODES = new Set([130, 143]);
  * @property {() => Buffer} winswBytes - The WinSW binary, checked against its pinned digest.
  *     Throws, with a message for the user, when this build does not have it or it is not the
  *     pinned release.
- * @property {object} fs - existsSync, mkdirSync, writeFileSync, rmSync and rmdirSync, as node:fs
- *     has them.
+ * @property {object} fs - existsSync, mkdirSync, readFileSync, writeFileSync, rmSync and
+ *     rmdirSync, as node:fs has them.
  * @property {(line: string) => void} out - Prints a line.
  * @property {(line: string) => void} err - Prints a line about a problem.
  */
@@ -566,6 +567,34 @@ function restoreRemovalFiles(system, files, serviceName) {
 }
 
 /**
+ * Checks that the wrapper found for a service acts on that service.
+ *
+ * WinSW stops and removes the service its XML names, not the one whose registry entry led to the
+ * wrapper. A folder copied from another instance, or an XML edited by hand, could name another
+ * service, and running the wrapper would then stop and remove that one instead.
+ *
+ * @param {ServiceSystem} system - The system.
+ * @param {{ xml: string }} files - The service's files.
+ * @param {string} serviceName - The service to remove.
+ * @returns {string|null} Why the wrapper must not be run, or null when it acts on that service.
+ */
+function wrapperServiceMismatch(system, files, serviceName) {
+    let id;
+    try {
+        id = serviceIdFromXml(system.fs.readFileSync(files.xml, 'utf8'));
+    } catch (err) {
+        return `The service's XML file, ${files.xml}, could not be read: ${err.message}. Nothing was changed.`;
+    }
+    if (id === null) {
+        return `The service's XML file, ${files.xml}, names no service, so its wrapper was not run. Nothing was changed.`;
+    }
+    if (id.toLowerCase() !== serviceName.toLowerCase()) {
+        return `The ${serviceName} service runs the wrapper in ${path.win32.dirname(files.xml)}, but that wrapper's XML file is for the service ${id}. Running it would stop and remove ${id} instead, so nothing was changed. Put back the XML file the ${serviceName} service was installed with, or remove that service with: sc.exe delete ${serviceName}`;
+    }
+    return null;
+}
+
+/**
  * `--uninstall-service`: stops and removes the service, and removes its wrapper and XML. The logs
  * are kept.
  *
@@ -626,6 +655,12 @@ export function uninstallService({ configFile, service: given }, system) {
     const missing = restoreRemovalFiles(system, files, serviceName);
     if (missing) {
         system.err(missing);
+        return 1;
+    }
+
+    const mismatch = wrapperServiceMismatch(system, files, serviceName);
+    if (mismatch) {
+        system.err(mismatch);
         return 1;
     }
 
