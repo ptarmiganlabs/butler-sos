@@ -262,17 +262,22 @@ export async function setupConfigVisServer(logger, config) {
             }
         });
 
+        const host = globals.config.get('Butler-SOS.configVisualisation.host');
+        const port = globals.config.get('Butler-SOS.configVisualisation.port');
+
         configVisServer.listen(
             {
-                host: globals.config.get('Butler-SOS.configVisualisation.host'),
-                port: globals.config.get('Butler-SOS.configVisualisation.port'),
+                host,
+                port,
             },
             (err, address) => {
                 if (err) {
+                    // Fastify passes no address when listening fails, so name the one configured.
                     globals.logger.error(
-                        `CONFIG VIS: Could not set up config visualisation server on ${address}. ${err.message}`
+                        `CONFIG VIS: Could not set up config visualisation server on ${host}:${port}. ${err.message}`
                     );
                     process.exit(1);
+                    return;
                 }
                 globals.logger.info(
                     `CONFIG VIS: Config visualisation server listening on ${address}`
