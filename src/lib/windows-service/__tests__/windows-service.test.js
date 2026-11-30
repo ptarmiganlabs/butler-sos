@@ -626,6 +626,19 @@ describe('uninstallService, with several services on one server', () => {
         expect(system.calls.some((call) => call.command === PROD_WRAPPER)).toBe(false);
     });
 
+    test('when the service does not stop, says which wrapper to end and repeats its name in the command', () => {
+        const system = fakeWindows({
+            services: { 'butler-sos-prod': PROD_WRAPPER },
+            files: [PROD_WRAPPER, PROD_XML],
+            status: { stopwait: 1 },
+        });
+
+        expect(uninstallService({ service: { name: 'butler-sos-prod' } }, system)).toBe(1);
+        const output = system.lines.join('\n');
+        expect(output).toContain(`end the butler-sos-service.exe that runs from ${PROD_DIR}`);
+        expect(output).toContain('run --uninstall-service --service-name butler-sos-prod again');
+    });
+
     test('refuses a name it cannot use, before it runs anything', () => {
         const system = fakeWindows();
 

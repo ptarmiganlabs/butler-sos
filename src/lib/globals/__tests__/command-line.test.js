@@ -372,6 +372,26 @@ describe('initCommandLine', () => {
             expect(stderr).toContain('are only used with --install-service or --uninstall-service');
         });
 
+        test('refuses --service-name together with --check-config', () => {
+            process.argv = [
+                'node',
+                'butler-sos.js',
+                '-c',
+                'p.yaml',
+                '--check-config',
+                '--service-name',
+                'butler-sos-prod',
+            ];
+            const runService = jest.fn();
+
+            expect(() => initCommandLine({ appVersion: '1.2.3' }, { runService })).toThrow(
+                'process.exit(1)'
+            );
+            expect(runService).not.toHaveBeenCalled();
+            const stderr = stderrSpy.mock.calls.map((call) => call[0]).join('');
+            expect(stderr).toMatch(/--service-name.*cannot be used with.*--check-config/);
+        });
+
         test('refuses a display name or description with --uninstall-service, which only needs the name', () => {
             for (const option of ['--service-display-name', '--service-description']) {
                 process.argv = ['node', 'butler-sos.js', '--uninstall-service', option, 'x'];
