@@ -1,6 +1,6 @@
 import { jest, describe, expect, test, beforeEach, afterEach } from '@jest/globals';
 import * as crypto from 'node:crypto';
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -18,7 +18,7 @@ jest.unstable_mockModule('../../src/lib/windows-service/winsw.js', () => ({
     isPinnedWinsw: (bytes) => sha256Hex(bytes) === sha256Hex(PINNED),
 }));
 
-const { obtainWinsw, cachedWinswPath, isRetryableStatus, RETRY_DELAYS_MS } =
+const { obtainWinsw, cachedWinswPath, describeFetchError, isRetryableStatus, RETRY_DELAYS_MS } =
     await import('../lib/winsw-fetch.mjs');
 
 /**
@@ -109,6 +109,24 @@ describe('obtainWinsw', () => {
         await expect(readFile(target)).rejects.toThrow();
     });
 
+    test('gives up on an attempt that gets no answer in time, and tries again', async () => {
+        let calls = 0;
+        // Never answers until the attempt's signal ends it; the second attempt answers at once.
+        const fetchImpl = (url, { signal }) => {
+            calls += 1;
+            if (calls > 1) return Promise.resolve(new Response(PINNED, { status: 200 }));
+            return new Promise((_, reject) =>
+                signal.addEventListener('abort', () => reject(signal.reason))
+            );
+        };
+
+        expect(await obtainWinsw({ target, fetchImpl, attemptTimeoutMs: 50, ...io() })).toEqual({
+            source: 'download',
+        });
+        expect(calls).toBe(2);
+        expect(lines.join('\n')).toContain('no answer within 0.05 s');
+    });
+
     test('does not retry a 404, which another try would not change', async () => {
         const fetchImpl = fakeFetch(404);
 
@@ -163,6 +181,29 @@ describe('obtainWinsw', () => {
         await expect(readFile(target)).rejects.toThrow();
     });
 
+    test('leaves a runner copy that already has the pinned digest alone', async () => {
+        await mkdir(cacheDir, { recursive: true });
+        await writeFile(cachedWinswPath(cacheDir), PINNED);
+        const old = new Date('2026-01-01T00:00:00Z');
+        await utimes(cachedWinswPath(cacheDir), old, old);
+
+        await obtainWinsw({ target, cacheDir, fetchImpl: fakeFetch(PINNED), ...io() });
+
+        expect((await stat(cachedWinswPath(cacheDir))).mtime).toEqual(old);
+        expect(lines.join('\n')).not.toContain('Kept a copy');
+    });
+
+    test('removes its temporary file when the copy cannot be renamed into place', async () => {
+        // A folder with something in it where the copy should go: the rename onto it fails.
+        await mkdir(join(cachedWinswPath(cacheDir), 'inside'), { recursive: true });
+
+        expect(
+            await obtainWinsw({ target, cacheDir, fetchImpl: fakeFetch(PINNED), ...io() })
+        ).toEqual({ source: 'download' });
+        expect((await readdir(cacheDir)).filter((name) => name.endsWith('.partial'))).toEqual([]);
+        expect(lines.join('\n')).toContain('Could not keep a copy of WinSW');
+    });
+
     test('goes on when the runner copy cannot be written', async () => {
         // A file where the cache folder should be: the folder cannot be made.
         await writeFile(cacheDir, 'not a folder');
@@ -182,10 +223,28 @@ describe('isRetryableStatus', () => {
         [500, true],
         [503, true],
         [618, true],
-        [403, false],
+        [403, true],
+        [400, false],
         [404, false],
     ])('%s is retried: %s', (status, retried) => {
         expect(isRetryableStatus(status)).toBe(retried);
+    });
+});
+
+describe('describeFetchError', () => {
+    test("uses the cause's message, as Node's fetch puts the reason there", () => {
+        const err = new TypeError('fetch failed', { cause: new Error('connect ECONNREFUSED') });
+        expect(describeFetchError(err)).toBe('connect ECONNREFUSED');
+    });
+
+    test('uses the code when the cause has an empty message, as an AggregateError can', () => {
+        const cause = Object.assign(new AggregateError([], ''), { code: 'ECONNREFUSED' });
+        expect(describeFetchError(new TypeError('fetch failed', { cause }))).toBe('ECONNREFUSED');
+    });
+
+    test('is never empty', () => {
+        expect(describeFetchError(new Error(''))).toBe('Error');
+        expect(describeFetchError(undefined)).toBe('the request failed with no reason given');
     });
 });
 
