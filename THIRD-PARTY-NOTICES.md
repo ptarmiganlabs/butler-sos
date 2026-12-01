@@ -7063,7 +7063,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## glob 14.0.4
+## glob 14.0.6
 
 - License: BlueOak-1.0.0
 - Source: git@github.com:isaacs/node-glob
