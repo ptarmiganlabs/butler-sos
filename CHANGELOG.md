@@ -1,5 +1,27 @@
 # Changelog
 
+## [15.5.1](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.5.0...butler-sos-v15.5.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* retry the WinSW download, and fall back on a copy kept on the build runner ([1ad08fa](https://github.com/ptarmiganlabs/butler-sos/commit/1ad08fab2579032df9a1bc60218e10235be90684)), closes [#1681](https://github.com/ptarmiganlabs/butler-sos/issues/1681)
+* time out stalled WinSW download attempts, and keep the runner cache tidy ([6c8437d](https://github.com/ptarmiganlabs/butler-sos/commit/6c8437dac6f74ec898d2937eece340186a81928c))
+* update glob to 14.0.6 for the ignore-pattern brace expansion advisory ([0a6d677](https://github.com/ptarmiganlabs/butler-sos/commit/0a6d6773621744dfcff75725beb8cceb09e72319))
+
+
+### Miscellaneous
+
+* accept the Debian zlib finding until a slim image has the fix ([2bdda0a](https://github.com/ptarmiganlabs/butler-sos/commit/2bdda0affecf9b792959a1a29770638be90f6424))
+* regenerate third-party notices for posthog-node 5.73.1 ([371b99d](https://github.com/ptarmiganlabs/butler-sos/commit/371b99d0b34cbc060e439237e956363b29697f23))
+* regenerate third-party notices for semver 7.8.6 ([cbe7739](https://github.com/ptarmiganlabs/butler-sos/commit/cbe7739d5f052e13d77a8570130fe53471234efc))
+
+
+### Documentation
+
+* add the zlib finding to the Docker image's scan results ([1dd439b](https://github.com/ptarmiganlabs/butler-sos/commit/1dd439b1d9ebb960cbe7c999c1aeb89722503190))
+* mark the staged doc pages that are on the doc site as done ([8cecef6](https://github.com/ptarmiganlabs/butler-sos/commit/8cecef6a1182dde150688fe8e5805170bc0fc76a))
+
 ## [15.5.0](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.4.0...butler-sos-v15.5.0) (2026-11-30)
 
 
