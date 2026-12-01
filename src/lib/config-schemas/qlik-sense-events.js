@@ -1,3 +1,4 @@
+import { intervalSetting } from './timer-settings.js';
 /**
  * Schema definition for Butler SOS Qlik Sense events configuration.
  *
@@ -16,7 +17,7 @@ export const qlikSenseEventsSchema = {
                 type: 'object',
                 properties: {
                     enable: { type: 'boolean' },
-                    writeFrequency: { type: 'number' },
+                    writeFrequency: intervalSetting(),
                 },
                 required: ['enable', 'writeFrequency'],
                 additionalProperties: false,

@@ -54,7 +54,7 @@ export async function resolvesToIpAddress(
             const lookupResult = await dns.lookup(trimmedHost, { family: 4 });
             resolvedAddress = lookupResult.address;
         } catch (err) {
-            globals.logger.warn(
+            globals.logger?.warn(
                 `HOST-UTIL: DNS lookup failed for "${trimmedHost}": ${err.message}`
             );
             return false;
@@ -144,7 +144,9 @@ export async function verifyHost(host, port = null, timeoutMs = 5000) {
             const lookupResult = await dns.lookup(trimmedHost, { family: 4 });
             resolvedAddress = lookupResult.address;
         } catch (err) {
-            globals.logger.warn(
+            // The config checks call this before logging is set up, and report the failed
+            // lookup themselves.
+            globals.logger?.warn(
                 `HOST-UTIL: DNS lookup failed for "${trimmedHost}": ${err.message}`
             );
             return { resolvesToIp: false, tcpReachable: null };
