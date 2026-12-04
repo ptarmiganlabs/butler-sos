@@ -10,10 +10,12 @@ import {
     createAfterStartContext,
     createStartContext,
     hasAfterStart,
+    hasBeforeStop,
     isExpectedFailure,
     readOnlyConfig,
     runAfterStart,
     runBeforeStart,
+    runBeforeStop,
 } from '../apply.js';
 
 /**
@@ -409,6 +411,45 @@ describe('runAfterStart', () => {
             expect(report.mock.calls[0][0].message).toBe('broke');
         }
     );
+});
+
+describe('hasBeforeStop', () => {
+    test.each(NOTHING)('is false for %s', (_name, description) => {
+        expect(hasBeforeStop(description)).toBe(false);
+    });
+
+    test('is false for a description with only an afterStart hook', () => {
+        expect(hasBeforeStop({ hooks: { afterStart: () => {} } })).toBe(false);
+    });
+
+    test('is true for a description with a beforeStop hook', () => {
+        expect(hasBeforeStop({ hooks: { beforeStop: () => {} } })).toBe(true);
+    });
+});
+
+describe('runBeforeStop', () => {
+    test.each(NOTHING)('resolves at once for %s', async (_name, description) => {
+        await expect(runBeforeStop(description)).resolves.toBeUndefined();
+    });
+
+    test('awaits the hook', async () => {
+        const order = [];
+        const beforeStop = jest.fn(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 1));
+            order.push('stopped');
+        });
+
+        await runBeforeStop({ hooks: { beforeStop } });
+
+        expect(order).toEqual(['stopped']);
+        expect(beforeStop).toHaveBeenCalledTimes(1);
+    });
+
+    test('passes on what the hook throws, so that the stop exits with 1', async () => {
+        const beforeStop = () => Promise.reject(new Error('broke'));
+
+        await expect(runBeforeStop({ hooks: { beforeStop } })).rejects.toThrow('broke');
+    });
 });
 
 describe('isExpectedFailure', () => {

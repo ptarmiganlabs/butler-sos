@@ -6,7 +6,7 @@
  * can be inspected in a test without a running service, and the committed default can be a literal -
  * which is what lets the ordinary test suite cover the every-run path.
  *
- * A description reaches core at four points, in this order, each once per process:
+ * A description reaches core at five points, in this order, each once per process:
  *
  * 1. **Command line.** {@link applyOptions} adds its options to the root command before it is parsed.
  * 2. **Config file.** {@link applyConfigSchema} merges its settings into the schema the config file
@@ -20,6 +20,10 @@
  * 4. **After startup.** {@link runAfterStart} awaits its `afterStart` hook once core's own services
  *    have started, with core's InfluxDB and MQTT outputs to write through
  *    ({@link createAfterStartContext}). A failure there is reported, and Butler SOS keeps running.
+ * 5. **Stopping.** {@link runBeforeStop} awaits its `beforeStop` hook when Butler SOS stops, once
+ *    core has processed the events it had received and before it closes its InfluxDB and MQTT
+ *    connections, so that what `afterStart` started can write what it holds through the writers it
+ *    was given. A failure there is reported, and the stop exits with 1.
  *
  * This module imports nothing from the rest of Butler SOS, so it can be used while the globals
  * singleton is still being built.
@@ -53,6 +57,8 @@
  *     instead of exiting. It must be idempotent, and it must read `configValid` before trusting
  *     the config.
  * @property {AfterStart} [afterStart] - Runs once, after core's own services have started.
+ * @property {BeforeStop} [beforeStop] - Runs once when Butler SOS stops, before core closes its
+ *     InfluxDB and MQTT connections.
  */
 
 /**
@@ -77,6 +83,23 @@
  *
  * @callback AfterStart
  * @param {AfterStartContext} context - What `beforeStart` gets, and core's outputs.
+ * @returns {void|Promise<void>}
+ */
+
+/**
+ * A hook core awaits once when Butler SOS stops: after core has stopped taking in events and has
+ * processed the ones it had received, alongside core writing its own buffered data, and before
+ * core closes its InfluxDB and MQTT connections. The writers `afterStart` got still work then, so
+ * this is where a service it started stops, and writes what it holds.
+ *
+ * It shares the time limit of core's step that writes buffered data: what it has not finished by
+ * then is given up on, and the stop goes on to close the connections. A throw is reported, and
+ * the stop exits with 1.
+ *
+ * A stop can come before `afterStart` has run, during startup or while Butler SOS waits for a
+ * valid config. The hook runs then too, and must do nothing for what was never started.
+ *
+ * @callback BeforeStop
  * @returns {void|Promise<void>}
  */
 
@@ -387,6 +410,30 @@ export const runAfterStart = async (extensions, context, report) => {
     } catch (err) {
         report(err);
     }
+};
+
+/**
+ * Whether a description has a `beforeStop` hook, so core adds a stop for it only when there is
+ * one. The stock build has none.
+ *
+ * @param {SeamDescription|undefined|null} extensions - The description.
+ *
+ * @returns {boolean} True when there is a hook to run.
+ */
+export const hasBeforeStop = (extensions) => typeof extensions?.hooks?.beforeStop === 'function';
+
+/**
+ * Run a description's `beforeStop` hook, if it has one.
+ *
+ * @param {SeamDescription|undefined|null} extensions - The description.
+ *
+ * @returns {Promise<void>} Resolves when the hook has finished, at once when there is none.
+ *
+ * @throws {unknown} What the hook throws, so that the stop step reports it and the stop exits
+ *     with 1.
+ */
+export const runBeforeStop = async (extensions) => {
+    await extensions?.hooks?.beforeStop?.();
 };
 
 /**

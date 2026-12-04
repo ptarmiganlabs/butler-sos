@@ -12,7 +12,8 @@
  *    wait for the writes to InfluxDB, MQTT and New Relic that those events and the last polls
  *    started.
  * 4. Write buffered data: the audit events buffered for InfluxDB, Parquet and QVD, the event
- *    counts and the queue metrics.
+ *    counts and the queue metrics. An extension's `beforeStop` hook runs here too, so that what
+ *    it started writes what it holds while the connections are still open.
  * 5. Close the connections: InfluxDB, MQTT, the telemetry client, and the HTTP servers for
  *    Prometheus, the config visualisation and the Docker health check.
  *
@@ -125,11 +126,13 @@ export async function closeHttpServer(server) {
  * @param {[string, { close: () => Promise<unknown> }][]} [options.httpServers] - HTTP servers set
  *     up outside the services' own modules (Prometheus, the Docker health check), each with its
  *     name, to close in the last step. A server that is not listening is left alone.
+ * @param {() => Promise<void>} [options.extensionStop] - Stops what an extension started, before
+ *     the connections close. Runs alongside the writes of buffered data, in that step.
  * @param {(name: string, run: () => Promise<void>, options: object) => void} [options.add] - Adds
  *     a step. For tests.
  * @returns {void}
  */
-export function registerShutdownSteps({ httpServers = [], add = addStopStep } = {}) {
+export function registerShutdownSteps({ httpServers = [], extensionStop, add = addStopStep } = {}) {
     add(
         'stop taking in events',
         () =>
@@ -172,6 +175,7 @@ export function registerShutdownSteps({ httpServers = [], add = addStopStep } = 
                 ['audit event destinations', () => stopAuditDestinations()],
                 ['event counts', () => stopUdpEventsStorage()],
                 ['queue metrics', () => stopUdpQueueMetricsStorage()],
+                ...(extensionStop ? [['extensions', extensionStop]] : []),
             ]),
         { timeoutMs: STOP_STEP_TIMEOUTS_MS.buffers }
     );

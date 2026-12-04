@@ -155,6 +155,28 @@ describe('registerShutdownSteps', () => {
 
         expect(calls).toEqual(['event queues', 'writes under way']);
     });
+
+    test("stops an extension's services with the buffered data, before the connections close", async () => {
+        const extensionStop = stop('extensions');
+        const steps = registeredSteps({ extensionStop });
+
+        await steps[3].run();
+        expect(calls.sort()).toEqual(
+            ['audit destinations', 'event counts', 'extensions', 'queue metrics'].sort()
+        );
+
+        calls.length = 0;
+        await steps[4].run();
+        expect(calls).not.toContain('extensions');
+    });
+
+    test('names a failed extension stop, so that the stop exits with 1', async () => {
+        const steps = registeredSteps({
+            extensionStop: async () => Promise.reject(new Error('writer gone')),
+        });
+
+        await expect(steps[3].run()).rejects.toThrow('extensions: writer gone');
+    });
 });
 
 describe('runAll', () => {

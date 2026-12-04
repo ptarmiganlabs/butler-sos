@@ -39,7 +39,9 @@ import {
     createAfterStartContext,
     createStartContext,
     hasAfterStart,
+    hasBeforeStop,
     runAfterStart,
+    runBeforeStop,
 } from './lib/extensions/apply.js';
 import { createExtensionWriters } from './lib/extension-writers.js';
 import { waitWithInvalidConfig } from './lib/invalid-config-wait.js';
@@ -426,13 +428,23 @@ const stopHandler = registerStopHandler();
 
 // What a stop does: stop taking in events, stop the pollers, process the events already received,
 // write out buffered data, and close the connections, within the stop handler's deadline. Each
-// step stops only what has started, so a stop during startup is safe too.
+// step stops only what has started, so a stop during startup is safe too. A variant build's stop
+// step, if it has one, runs before the connections close; the stock build has none.
 registerShutdownSteps({
     httpServers: [
         ['Prometheus server', promServer],
         ['Prometheus Node.js metrics server', promFastifyMetricsServer],
         ['Docker health check server', dockerHealthCheckServer],
     ],
+    extensionStop: hasBeforeStop(extensions)
+        ? async () => {
+              try {
+                  await runBeforeStop(extensions);
+              } catch (err) {
+                  throw new Error(redactSensitivePatterns(globals.getErrorMessage(err)));
+              }
+          }
+        : undefined,
 });
 
 // A startup failure must exit non-zero. Without this catch the rejection falls through to
