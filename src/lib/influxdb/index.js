@@ -142,7 +142,8 @@ function startQueueMetricsTimer(write, writeFrequency) {
     timer.id = setInterval(() => {
         const run = write();
         timer.running.add(run);
-        run.finally(() => timer.running.delete(run));
+        // The write handles its own errors, as it did as a plain setInterval callback.
+        void run.finally(() => timer.running.delete(run));
     }, writeFrequency);
     queueMetricsTimers.push(timer);
     return timer.id;
@@ -302,7 +303,7 @@ export function setupUdpQueueMetricsStorage() {
 export async function stopUdpQueueMetricsStorage() {
     const timers = clearQueueMetricsTimers();
     for (const timer of timers) {
-        await Promise.allSettled([...timer.running]);
+        await Promise.allSettled(timer.running);
         await timer.write();
     }
 }

@@ -67,14 +67,14 @@ export function startIntervalTask(run, intervalMs, { onError } = {}) {
                 graceTimer = setTimeout(() => resolve('grace over'), graceMs);
             });
             const outcome = await Promise.race([
-                Promise.allSettled([...running]).then(() => 'finished'),
+                Promise.allSettled(running).then(() => 'finished'),
                 graceOver,
             ]);
             clearTimeout(graceTimer);
 
             if (outcome !== 'finished') {
                 controller.abort();
-                await Promise.allSettled([...running]);
+                await Promise.allSettled(running);
             }
         },
     };

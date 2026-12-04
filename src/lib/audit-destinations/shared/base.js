@@ -126,8 +126,11 @@ export function createAuditDestination({
     async function stop() {
         stopFlushTimer();
 
-        while (flushRunning) {
-            await flushRunning;
+        // A full batch can start another flush while this one is waited for: wait for that too.
+        let running = flushRunning;
+        while (running !== null) {
+            await running;
+            running = flushRunning;
         }
 
         if (buffer.length > 0) {

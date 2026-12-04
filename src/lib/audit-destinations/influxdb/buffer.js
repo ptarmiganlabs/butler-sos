@@ -614,8 +614,11 @@ export async function flushNow() {
 export async function stopAuditInfluxBuffer() {
     stopFlushTimer();
 
-    while (flushRunning) {
-        await flushRunning;
+    // A full batch can ask for another flush while this one is waited for: wait for that too.
+    let running = flushRunning;
+    while (running !== null) {
+        await running;
+        running = flushRunning;
     }
 
     if (auditInfluxBuffer.length > 0) {
