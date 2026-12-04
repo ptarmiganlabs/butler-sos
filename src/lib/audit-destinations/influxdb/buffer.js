@@ -10,6 +10,8 @@ import { buildAuditInfluxPoint, buildAuditInfluxPointModel } from './shared/mapp
 let auditInfluxBuffer = [];
 let flushTimer = null;
 let flushQueued = false;
+/** @type {Promise<void>|null} The flush asked for and not yet ended, if there is one. */
+let flushRunning = null;
 let configKey = null;
 let ensuredBucketKey = null;
 
@@ -215,6 +217,17 @@ function requestFlush(_reason) {
 
     const queueManager = globals.auditEventsQueueManager;
 
+    // Ends when the flush has run, or will not run because it could not be queued. Stopping
+    // waits for it, so that no flush is left to write through a client that has been closed.
+    let flushEnded;
+    const thisFlush = new Promise((resolve) => {
+        flushEnded = resolve;
+    });
+    flushRunning = thisFlush;
+    void thisFlush.then(() => {
+        if (flushRunning === thisFlush) flushRunning = null;
+    });
+
     /**
      * Flush runner invoked from a queue job.
      *
@@ -225,6 +238,7 @@ function requestFlush(_reason) {
             await flushNow();
         } finally {
             flushQueued = false;
+            flushEnded();
         }
     };
 
@@ -232,11 +246,16 @@ function requestFlush(_reason) {
     if (queueManager?.addToQueue) {
         queueManager
             .addToQueue(run)
-            .catch((err) =>
+            .then((queued) => {
+                // A full queue drops the flush: it will not run.
+                if (queued === false) flushEnded();
+            })
+            .catch((err) => {
+                flushEnded();
                 globals.logger.error(
                     `AUDIT INFLUX BUFFER: Failed to enqueue flush: ${globals.getErrorMessage(err)}`
-                )
-            )
+                );
+            })
             .finally(() => {
                 // If enqueue fails, allow future flush attempts.
                 flushQueued = false;
@@ -551,6 +570,7 @@ export function _resetState() {
     auditInfluxBuffer = [];
     stopFlushTimer();
     flushQueued = false;
+    flushRunning = null;
     configKey = null;
     ensuredBucketKey = null;
 }
@@ -578,6 +598,36 @@ export async function flushNow() {
         auditInfluxBuffer.unshift(...pointsToWrite);
         globals.logger.error(
             `AUDIT INFLUX BUFFER: Flush failed; will retry later: ${globals.getErrorMessage(err)}`
+        );
+    }
+}
+
+/**
+ * Stops the flush timer and writes the buffered audit points to InfluxDB. Used when Butler SOS
+ * stops: without it, the events buffered since the last flush would be lost.
+ *
+ * A flush that was asked for before, by the timer or by a full batch, is waited for first, so
+ * that it has ended before the InfluxDB client is closed.
+ *
+ * @returns {Promise<void>} Resolves when the buffer has been written, or the write failed.
+ */
+export async function stopAuditInfluxBuffer() {
+    stopFlushTimer();
+
+    while (flushRunning) {
+        await flushRunning;
+    }
+
+    if (auditInfluxBuffer.length > 0) {
+        globals.logger.info(
+            `AUDIT INFLUX BUFFER: Writing ${auditInfluxBuffer.length} buffered point(s) before stopping`
+        );
+        await flushNow();
+    }
+
+    if (auditInfluxBuffer.length > 0) {
+        globals.logger.error(
+            `AUDIT INFLUX BUFFER: ${auditInfluxBuffer.length} buffered point(s) could not be written before stopping, and are lost`
         );
     }
 }

@@ -7,21 +7,42 @@
  * systemd with SIGTERM.
  *
  * The handler logs that Butler SOS is stopping, runs the stop steps, logs that it stopped
- * cleanly, and exits 0. It stops well within the 15 seconds the Windows service gives it, and
- * the 10 seconds `docker stop` waits before it kills the process.
+ * cleanly, and exits 0. It stops within the 15 seconds the Windows service gives it, and the 10
+ * seconds `docker stop` waits before it kills the process: the steps get
+ * {@link STOP_DEADLINE_MS} between them, and writing out the log afterwards gets at most
+ * {@link STOP_TAIL_MS} more. That leaves a margin of 1.5 seconds under Docker's 10.
  *
  * Exit code 0 means a running Butler SOS was stopped. A stop that comes before startup has
  * finished, for example during `--check-config`, ends the process with 128 plus the signal's
  * number instead (130 for SIGINT, 143 for SIGTERM), as an interrupted command does. Otherwise an
  * interrupted config check would exit 0, which says the config is valid.
  *
- * No stop step exists yet: buffered data is not written out and destinations are not closed. A
- * graceful shutdown adds those as steps with {@link addStopStep}. Each step gets a share of
- * {@link STOP_DEADLINE_MS}, after which Butler SOS exits anyway.
+ * The stop steps, added with {@link addStopStep}, stop Butler SOS's services: they stop taking
+ * in events, stop the pollers, process the events already received, write out buffered data,
+ * and close the connections to destinations. They run one after the other, in the order they
+ * were added. A step may have a time limit of its own: a step that goes over it is given up on,
+ * and the next step runs. All the steps together get {@link STOP_DEADLINE_MS}, after which
+ * Butler SOS exits anyway.
  */
 
-/** How long stopping may take before Butler SOS exits anyway. */
-export const STOP_DEADLINE_MS = 10_000;
+/** How long the stop steps may take, all together, before Butler SOS exits anyway. */
+export const STOP_DEADLINE_MS = 6_500;
+
+/** How long the log file may take to be written and closed, after the stop steps. */
+const LOG_FILE_CLOSE_MS = 1_500;
+
+/** How long stdout and stderr may take to drain, after the log file has closed. */
+const OUTPUT_DRAIN_MS = 500;
+
+/** The most that writing out the log takes after the stop steps, before the exit. */
+export const STOP_TAIL_MS = LOG_FILE_CLOSE_MS + OUTPUT_DRAIN_MS;
+
+/**
+ * How soon after the first a second signal is taken to be the same stop, and ignored. A process
+ * manager or a terminal can deliver one Ctrl+C twice. A second signal after this ends Butler SOS
+ * at once.
+ */
+export const REPEAT_SIGNAL_GRACE_MS = 1_000;
 
 /** The signals that stop Butler SOS. */
 export const STOP_SIGNALS = ['SIGINT', 'SIGTERM'];
@@ -29,18 +50,22 @@ export const STOP_SIGNALS = ['SIGINT', 'SIGTERM'];
 /** The exit code of a process interrupted by a signal before it had started: 128 + its number. */
 const INTERRUPTED_EXIT_CODES = { SIGINT: 130, SIGTERM: 143 };
 
-/** @type {{ name: string, run: () => (void|Promise<void>) }[]} */
+/** @type {{ name: string, run: () => (void|Promise<void>), timeoutMs?: number }[]} */
 const stopSteps = [];
 
 /**
  * Adds a step to run when Butler SOS stops, after the ones added before it.
  *
- * @param {string} name - What the step does, for the log when it fails.
+ * @param {string} name - What the step does, for the log.
  * @param {() => (void|Promise<void>)} run - The step.
+ * @param {object} [options] - Options.
+ * @param {number} [options.timeoutMs] - How long the step may take. A step that takes longer is
+ *     given up on, and the next step runs. Without a limit, the step may take all the time that
+ *     is left.
  * @returns {void}
  */
-export function addStopStep(name, run) {
-    stopSteps.push({ name, run });
+export function addStopStep(name, run, { timeoutMs } = {}) {
+    stopSteps.push({ name, run, timeoutMs });
 }
 
 /**
@@ -151,18 +176,26 @@ function runWithTimeout(run, timeoutMs) {
  * counts as one before startup had finished.
  *
  * A second signal while Butler SOS is stopping ends it at once, with exit code 1, for when a
- * stop step hangs and the user presses Ctrl+C again.
+ * stop step hangs and the user presses Ctrl+C again. A second signal within
+ * {@link REPEAT_SIGNAL_GRACE_MS} of the first is taken to be the same stop, delivered twice, and
+ * is ignored, so that it does not throw away the data being written.
  *
  * @param {object} [options] - Options, for tests.
  * @param {object} [options.proc] - The process: its `on`, `off`, `exit`, `stdout` and `stderr`.
  * @param {number} [options.deadlineMs] - How long stopping may take.
+ * @param {() => number} [options.now] - The clock, in milliseconds.
  * @returns {StopHandler} The handler.
  */
-export function registerStopHandler({ proc = process, deadlineMs = STOP_DEADLINE_MS } = {}) {
+export function registerStopHandler({
+    proc = process,
+    deadlineMs = STOP_DEADLINE_MS,
+    now = Date.now,
+} = {}) {
     // Until the real logger exists, the console is the log.
     let logger = console;
     let started = false;
     let stopping = false;
+    let startedAt = 0;
 
     /**
      * Stops Butler SOS.
@@ -172,23 +205,38 @@ export function registerStopHandler({ proc = process, deadlineMs = STOP_DEADLINE
      */
     const stop = async (signal) => {
         if (stopping) {
+            if (now() - startedAt < REPEAT_SIGNAL_GRACE_MS) {
+                logger.info(`MAIN: Received ${signal} again. Butler SOS is already stopping.`);
+                return;
+            }
             logger.warn(`MAIN: Received ${signal} again while stopping. Exiting now.`);
             proc.exit(1);
             return;
         }
         stopping = true;
-
-        const startedAt = Date.now();
+        startedAt = now();
         logger.info(`MAIN: Received ${signal}. Butler SOS is stopping.`);
 
         let clean = true;
         for (const step of stopSteps) {
-            const left = deadlineMs - (Date.now() - startedAt);
+            const left = Math.max(deadlineMs - (now() - startedAt), 0);
+            const stepLimited = step.timeoutMs !== undefined && step.timeoutMs < left;
+            logger.verbose?.(`MAIN: Stopping: ${step.name}`);
             try {
-                if ((await runWithTimeout(step.run, Math.max(left, 0))) === 'timeout') {
-                    logger.warn(`MAIN: Stopping took too long, at "${step.name}". Exiting anyway.`);
+                if (
+                    (await runWithTimeout(step.run, stepLimited ? step.timeoutMs : left)) ===
+                    'timeout'
+                ) {
                     clean = false;
-                    break;
+                    if (!stepLimited) {
+                        logger.warn(
+                            `MAIN: Stopping took too long, at "${step.name}". Exiting anyway.`
+                        );
+                        break;
+                    }
+                    logger.warn(
+                        `MAIN: Stop step "${step.name}" did not finish within ${step.timeoutMs} ms. Going on with the next one.`
+                    );
                 }
             } catch (err) {
                 logger.error(`MAIN: Stop step "${step.name}" failed: ${err?.message ?? err}`);
@@ -207,8 +255,8 @@ export function registerStopHandler({ proc = process, deadlineMs = STOP_DEADLINE
             exitCode = 1;
         }
 
-        await closeFileTransports(logger, 2_000);
-        await drainOutput(proc, 1_000);
+        await closeFileTransports(logger, LOG_FILE_CLOSE_MS);
+        await drainOutput(proc, OUTPUT_DRAIN_MS);
         proc.exit(exitCode);
     };
 

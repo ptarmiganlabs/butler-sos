@@ -1,0 +1,178 @@
+/**
+ * What Butler SOS stops, and in which order, when it is told to stop.
+ *
+ * The steps are added to the stop handler ({@link addStopStep}), which runs them on Ctrl+C,
+ * SIGTERM and a Windows service stop. In order:
+ *
+ * 1. Stop taking in events: close the UDP servers and the audit events API.
+ * 2. Stop the pollers and timers: the Sense health check, user session and app name pollers,
+ *    the heartbeat, uptime monitoring and the daily error counter reset. A poll under way gets a
+ *    short while to finish, so that what it gathered is passed on, and is aborted after that.
+ * 3. Process the events already received: the user event, log event and audit event queues.
+ * 4. Write buffered data: the audit events buffered for InfluxDB, Parquet and QVD, the event
+ *    counts and the queue metrics.
+ * 5. Close the connections: InfluxDB, MQTT, the telemetry client, and the HTTP servers for
+ *    Prometheus, the config visualisation and the Docker health check.
+ *
+ * Every stop is safe to run for a service that never started, so the steps can be added before
+ * Butler SOS starts anything, and a stop during startup stops what had started by then.
+ *
+ * Each step has a time limit, so that one that hangs (a destination that does not answer, say)
+ * leaves time for the steps after it. The stop handler's deadline bounds them all together.
+ */
+
+import globals from '../globals.js';
+import { addStopStep } from './stop-handler.js';
+import { stopAuditEventsApiServer } from './audit-events-api.js';
+import { stopAuditDestinations } from './audit-destinations/index.js';
+import { stopHealthMetricsTimer } from './healthmetrics.js';
+import { stopUserSessionsTimer } from './proxysessionmetrics.js';
+import { stopAppNamesExtractTimer } from './appnamesextract.js';
+import { stopHeartbeatTimer } from './heartbeat.js';
+import { serviceUptimeStop } from './service_uptime.js';
+import { stopErrorCounterReset } from './error-tracker.js';
+import { stopUdpEventsStorage } from './udp-event.js';
+import { stopUdpQueueMetricsStorage } from './influxdb/index.js';
+import { stopAnonUsageReportTimer } from './telemetry.js';
+import { stopConfigVisServer } from './config-visualise.js';
+import { drainEventQueues, stopUdpServers } from './globals/udp-servers.js';
+import { closeInfluxDB } from './globals/influxdb.js';
+
+/**
+ * Time limits of the stop steps, in milliseconds.
+ *
+ * Together they stay under the stop handler's deadline, with room to spare, so that every step
+ * gets its full limit even when the ones before it used theirs: a slow destination in one step
+ * never costs the last step, which closes the connections, its turn.
+ */
+export const STOP_STEP_TIMEOUTS_MS = {
+    intake: 500,
+    pollers: 1_000,
+    queues: 1_500,
+    buffers: 2_000,
+    connections: 1_000,
+};
+
+/**
+ * Runs tasks side by side, and waits for all of them. A task that fails does not stop the
+ * others.
+ *
+ * @param {[string, () => (void|Promise<void>)][]} tasks - Each task's name, for the error, and
+ *     the task.
+ * @returns {Promise<void>} Resolves when every task has finished.
+ * @throws {Error} Once all have finished, if any of them failed. The message names each one
+ *     that failed, and why.
+ */
+export async function runAll(tasks) {
+    const results = await Promise.allSettled(tasks.map(([, task]) => (async () => task())()));
+    const failures = results
+        .map((result, index) =>
+            result.status === 'rejected'
+                ? `${tasks[index][0]}: ${result.reason?.message ?? result.reason}`
+                : null
+        )
+        .filter(Boolean);
+    if (failures.length > 0) {
+        throw new Error(failures.join('; '));
+    }
+}
+
+/**
+ * Closes the MQTT client, after it has sent the messages it has under way, and takes it off the
+ * settings object: a closed client cannot be used again, and starting MQTT again makes a new
+ * one. Does nothing when there is no MQTT client.
+ *
+ * @param {object} settings - The settings object, with the MQTT client on it.
+ * @returns {Promise<void>} Resolves when the client has closed.
+ */
+export async function closeMqttClient(settings) {
+    const client = settings.mqttClient;
+    if (typeof client?.end !== 'function') {
+        return;
+    }
+    settings.mqttClient = undefined;
+    await new Promise((resolve) => {
+        client.end(false, {}, () => resolve());
+    });
+}
+
+/**
+ * Closes a Fastify server, if it is listening. A server that was set up but never listened, as
+ * when its feature is turned off, is left alone: closing it would first start its plugins.
+ *
+ * @param {{ close: () => Promise<unknown>, server?: { listening?: boolean } }} server - The
+ *     Fastify server.
+ * @returns {Promise<void>} Resolves when the server has closed.
+ */
+export async function closeHttpServer(server) {
+    if (server?.server?.listening) {
+        await server.close();
+    }
+}
+
+/**
+ * Adds the steps that stop Butler SOS's services to the stop handler.
+ *
+ * Call it once, before Butler SOS starts its services.
+ *
+ * @param {object} [options] - Options.
+ * @param {[string, { close: () => Promise<unknown> }][]} [options.httpServers] - HTTP servers set
+ *     up outside the services' own modules (Prometheus, the Docker health check), each with its
+ *     name, to close in the last step. A server that is not listening is left alone.
+ * @param {(name: string, run: () => Promise<void>, options: object) => void} [options.add] - Adds
+ *     a step. For tests.
+ * @returns {void}
+ */
+export function registerShutdownSteps({ httpServers = [], add = addStopStep } = {}) {
+    add(
+        'stop taking in events',
+        () =>
+            runAll([
+                ['UDP servers', () => stopUdpServers(globals)],
+                ['audit events API', () => stopAuditEventsApiServer()],
+            ]),
+        { timeoutMs: STOP_STEP_TIMEOUTS_MS.intake }
+    );
+
+    add(
+        'stop the pollers and timers',
+        () =>
+            runAll([
+                ['heartbeat', () => stopHeartbeatTimer()],
+                ['uptime monitor', () => serviceUptimeStop()],
+                ['error counter reset', () => stopErrorCounterReset()],
+                ['health check poller', () => stopHealthMetricsTimer()],
+                ['user session poller', () => stopUserSessionsTimer()],
+                ['app name poller', () => stopAppNamesExtractTimer()],
+            ]),
+        { timeoutMs: STOP_STEP_TIMEOUTS_MS.pollers }
+    );
+
+    add('process the events already received', () => drainEventQueues(globals), {
+        timeoutMs: STOP_STEP_TIMEOUTS_MS.queues,
+    });
+
+    add(
+        'write buffered data',
+        () =>
+            runAll([
+                ['audit event destinations', () => stopAuditDestinations()],
+                ['event counts', () => stopUdpEventsStorage()],
+                ['queue metrics', () => stopUdpQueueMetricsStorage()],
+            ]),
+        { timeoutMs: STOP_STEP_TIMEOUTS_MS.buffers }
+    );
+
+    add(
+        'close connections',
+        () =>
+            runAll([
+                ['InfluxDB', () => closeInfluxDB(globals)],
+                ['MQTT', () => closeMqttClient(globals)],
+                ['telemetry', () => stopAnonUsageReportTimer()],
+                ['config visualisation server', () => stopConfigVisServer()],
+                ...httpServers.map(([name, server]) => [name, () => closeHttpServer(server)]),
+            ]),
+        { timeoutMs: STOP_STEP_TIMEOUTS_MS.connections }
+    );
+}

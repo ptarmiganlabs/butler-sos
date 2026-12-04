@@ -438,4 +438,58 @@ describe('InfluxDB Audit Buffer', () => {
             expect.stringContaining('No organization named "no-org" found')
         );
     });
+
+    describe('stopAuditInfluxBuffer', () => {
+        test('writes the buffered points, and stops the flush timer', async () => {
+            buffer.bufferAuditInfluxEvent({ id: 'e1' });
+            const { client } = mockClient.getAuditInfluxClient();
+
+            await buffer.stopAuditInfluxBuffer();
+
+            expect(client.writePoints).toHaveBeenCalledTimes(1);
+            expect(mockLogger.info).toHaveBeenCalledWith(
+                'AUDIT INFLUX BUFFER: Writing 1 buffered point(s) before stopping'
+            );
+
+            jest.advanceTimersByTime(20_000);
+            await Promise.resolve();
+            expect(client.writePoints).toHaveBeenCalledTimes(1);
+        });
+
+        test('waits for a flush that was queued before it, so it ends before the client closes', async () => {
+            let runQueued;
+            mockQueueManager.addToQueue.mockImplementationOnce((fn) => {
+                runQueued = fn;
+                return Promise.resolve(true);
+            });
+
+            // Three events fill a batch, which asks for a flush through the queue.
+            buffer.bufferAuditInfluxEvent({ id: 'e1' });
+            buffer.bufferAuditInfluxEvent({ id: 'e2' });
+            buffer.bufferAuditInfluxEvent({ id: 'e3' });
+            expect(runQueued).toBeDefined();
+
+            let stopped = false;
+            const stopping = buffer.stopAuditInfluxBuffer().then(() => {
+                stopped = true;
+            });
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(stopped).toBe(false);
+
+            await runQueued();
+            await stopping;
+            expect(stopped).toBe(true);
+        });
+
+        test('does not wait for a flush that a full queue dropped', async () => {
+            mockQueueManager.addToQueue.mockImplementationOnce(() => Promise.resolve(false));
+
+            buffer.bufferAuditInfluxEvent({ id: 'e1' });
+            buffer.bufferAuditInfluxEvent({ id: 'e2' });
+            buffer.bufferAuditInfluxEvent({ id: 'e3' });
+
+            await expect(buffer.stopAuditInfluxBuffer()).resolves.toBeUndefined();
+        });
+    });
 });

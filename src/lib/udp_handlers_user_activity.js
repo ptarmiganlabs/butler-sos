@@ -130,6 +130,6 @@ export async function udpInitUserActivityServer() {
 
     // Handler for UDP server close event
     globals.udpServerUserActivity.socket.on('close', () => {
-        globals.logger.warn('[UDP] User activity server socket closed');
+        globals.logger.info('[UDP] User activity server socket closed');
     });
 }

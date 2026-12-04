@@ -1,0 +1,140 @@
+# Butler SOS Writes Out Its Data Before It Stops
+
+When Butler SOS is told to stop, it now finishes the work it has accepted before it exits. Events
+that have arrived are processed, data held in memory is written to its destinations, and the
+connections to those destinations are closed properly. Before, everything Butler SOS held in
+memory at the moment it stopped was lost.
+
+This applies to every way of stopping Butler SOS:
+
+- **Ctrl+C** in a console window;
+- **the Windows service** being stopped, which sends Ctrl+C;
+- **`docker stop`**, `docker compose down`, Kubernetes, and **systemd** (`systemctl stop`), which
+  send SIGTERM.
+
+Nothing needs to be configured. The behaviour is on by default.
+
+---
+
+## What was lost before
+
+Butler SOS keeps some data in memory for a while before it writes it, so that it can write many
+records at once rather than one at a time. When Butler SOS stopped, all of that was thrown away:
+
+- **Audit events buffered for InfluxDB, Parquet and QVD.** These destinations write every
+  `writeFrequency` milliseconds (20 seconds by default). Up to one full interval of audit events
+  was lost on every stop, restart, upgrade or host reboot. The audit events API had already told
+  the sender that those events were accepted.
+- **Events waiting in the user event, log event and audit event queues**, which Butler SOS had
+  received but not yet processed.
+- **Event counts and queue metrics** gathered since they were last written to InfluxDB.
+- **A health check or user session poll that was under way**, together with what it had fetched
+  from Qlik Sense.
+
+---
+
+## What happens now when Butler SOS stops
+
+Butler SOS stops in five steps, in this order. The order matters: nothing new comes in while the
+data already accepted is written.
+
+| Step | What Butler SOS does |
+| --- | --- |
+| 1. Stop taking in events | Closes the UDP servers for user events and log events, and the audit events API. A request to the audit API that is being answered finishes first. |
+| 2. Stop the pollers and timers | Stops polling the Qlik Sense health check API, user sessions and app names, and stops the heartbeat, uptime monitor and other timers. A poll that is under way gets half a second to finish, so that what it has fetched is passed on. After that its request to Qlik Sense is cancelled, and the servers it has not reached yet are skipped. |
+| 3. Process the events already received | Works through the events left in the user event, log event and audit event queues. |
+| 4. Write buffered data | Writes the audit events buffered for InfluxDB, Parquet and QVD, the event counts, and the queue metrics. |
+| 5. Close connections | Closes the connections to InfluxDB and MQTT, and the web servers for Prometheus, the config visualisation and the Docker health check. |
+
+New Relic receives its data as it is gathered, so there is nothing buffered to send to it.
+
+### How long stopping takes
+
+Usually well under a second. Each step has its own time limit, so that a destination that does
+not answer cannot hold up the steps after it: a step that goes over its limit is given up on and
+the next step runs. The limits are set so that every step, the last one included, always gets
+its turn. All five steps together get at most 6.5 seconds. Writing out the last log lines
+afterwards takes at most 2 seconds more.
+
+That keeps Butler SOS more than a second inside the 10 seconds `docker stop` waits by default
+before it kills a container, and well inside the 15 seconds the Windows service waits. You do
+not need to raise `stop_grace_period` in Docker Compose, or `--stop-timeout` with `docker run`.
+
+### Pressing Ctrl+C twice
+
+A second Ctrl+C (or SIGTERM) within a second of the first is taken to be the same request,
+delivered twice, and is ignored: Butler SOS goes on writing out its data. Some terminals and
+process managers send the signal twice for one key press. A second Ctrl+C after that ends
+Butler SOS at once, without waiting for the remaining steps, and it exits with code 1. Use it
+only when a stop seems stuck.
+
+### What you see in the log
+
+A clean stop now looks like this:
+
+```text
+2026-12-04T18:52:54.742Z info: MAIN: Received SIGTERM. Butler SOS is stopping.
+2026-12-04T18:52:54.743Z info: [UDP] User activity server socket closed
+2026-12-04T18:52:54.743Z info: [UDP] Log events server socket closed
+2026-12-04T18:52:54.743Z info: AUDIT API: Stopped
+2026-12-04T18:52:54.743Z info: AUDIT PARQUET: Writing 5 buffered events before stopping
+2026-12-04T18:52:54.747Z info: AUDIT PARQUET: Wrote 5 events to /data/audit/parquet/20261204_part1.parquet
+2026-12-04T18:52:54.748Z info: MAIN: Butler SOS stopped cleanly.
+```
+
+The lines in between depend on which features are enabled. At log level `verbose`, Butler SOS
+also names each step as it starts it, for example `MAIN: Stopping: write buffered data`.
+
+The `[UDP] ... server socket closed` lines used to be logged as warnings. They are now
+information: the sockets are closed on purpose.
+
+---
+
+## Log messages
+
+| Message | Level | Meaning |
+| --- | --- | --- |
+| `MAIN: Stopping: <step>` | verbose | Butler SOS started this step of the stop. |
+| `[UDP Queue] Processing the <n> message(s) still in the <queue> queue before stopping` | info | Events had arrived but were not yet processed when Butler SOS was told to stop. They are processed now. `<queue>` is `user_events`, `log_events` or `audit_events`. |
+| `AUDIT PARQUET: Writing <n> buffered events before stopping` | info | The Parquet destination writes the audit events it held. |
+| `AUDIT QVD: Writing <n> buffered events before stopping` | info | The same, for the QVD destination. |
+| `AUDIT INFLUX BUFFER: Writing <n> buffered point(s) before stopping` | info | The same, for the InfluxDB audit destination. |
+| `AUDIT PARQUET: <n> buffered events could not be written before stopping, and are lost` | error | The write failed, for example because the disk was full or the folder could not be written to. The reason is in an error line just before this one. The same message exists for `AUDIT QVD` and, with `point(s)`, for `AUDIT INFLUX BUFFER`. |
+| `EVENT COUNTS: Storing the last event counts before stopping` | verbose | The event counts gathered since the last write are written to InfluxDB. |
+| `AUDIT API: Stopped` | info | The audit events API takes no more requests. |
+| `INFLUXDB: Error closing the connection to InfluxDB: <reason>` | warn | Closing the InfluxDB connection failed. Butler SOS stops anyway. |
+| `MAIN: Stop step "<step>" did not finish within <n> ms. Going on with the next one.` | warn | A step took longer than its time limit, usually because a destination did not answer. Butler SOS goes on with the next step, and exits with code 1. |
+| `MAIN: Stop step "<step>" failed: <reason>` | error | Something in that step failed. The reason names what. Butler SOS goes on with the next step, and exits with code 1. |
+| `HEALTH: Gave up on the health check of server '<name>' (<host>): Butler SOS is stopping` | verbose | A health check was still waiting for Qlik Sense when Butler SOS stopped, and was cancelled. It is not counted as an error. |
+| `PROXY SESSIONS: Gave up on the session poll of server '<name>' (<host>), virtual proxy '<prefix>': Butler SOS is stopping` | verbose | The same, for a user session poll. |
+| `MAIN: Received <signal> again. Butler SOS is already stopping.` | info | A second Ctrl+C or SIGTERM came within a second of the first, and was ignored. |
+| `MAIN: Received <signal> again while stopping. Exiting now.` | warn | A second Ctrl+C or SIGTERM came later than that. Butler SOS exits at once, with code 1, without finishing the stop. |
+| `MAIN: Stopping took too long, at "<step>". Exiting anyway.` | warn | The 6.5 seconds for all steps ran out. Butler SOS exits with code 1. |
+| `MAIN: Butler SOS stopped, but not every stop step finished.` | warn | The last line of a stop where a step failed or ran out of time. Exit code 1. |
+
+---
+
+## Exit codes
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Butler SOS stopped cleanly, and everything it held was written. |
+| 1 | Butler SOS stopped, but at least one step failed or ran out of time, or a second Ctrl+C ended the stop early. Check the log for which. Some data may not have been written. |
+| 130 / 143 | Butler SOS was stopped before it had finished starting (after Ctrl+C / SIGTERM). Unchanged from earlier versions. |
+
+A container or service that you stop yourself, with `docker stop` or `systemctl stop`, is not
+restarted by its restart policy, whatever the exit code. The exit code is there for you and your
+monitoring: a 1 says that the log is worth a look.
+
+---
+
+## What is still not covered
+
+- **Events that Qlik Sense sends while Butler SOS is stopped are not received.** Qlik Sense sends
+  user events and log events over UDP and does not send them again, so events sent between the
+  moment Butler SOS closes its UDP servers and the moment it is running again are lost. This is
+  how it has always been, and keeping restarts short keeps the gap short.
+- **A destination that is down when Butler SOS stops** cannot receive the buffered data. Butler
+  SOS tries to write it within the time limits above, logs what could not be written, and stops.
+- **A forced kill** (`docker kill`, `kill -9`, ending the process in Task Manager, a power cut)
+  gives Butler SOS no chance to write anything, as before.

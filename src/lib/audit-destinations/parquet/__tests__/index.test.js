@@ -124,6 +124,50 @@ describe('Parquet Audit Destination', () => {
         expect(callArgs.columnData.find((c) => c.name === 'userId').data).toEqual([null, null]);
     });
 
+    test('Writes the buffered events when it stops, and stops its flush timer', async () => {
+        const event = {
+            eventId: '123',
+            timestamp: '2023-10-27T10:00:00Z',
+            payload: { context: { user: 'user1' }, event: { objectId: 'obj1' } },
+        };
+
+        parquet.bufferAuditParquetEvent(event);
+        expect(mockFs.writeFileSync).not.toHaveBeenCalled();
+
+        await parquet.stopAuditParquetDestination();
+
+        expect(mockFs.writeFileSync).toHaveBeenCalledTimes(1);
+        expect(mockLogger.info).toHaveBeenCalledWith(
+            'AUDIT PARQUET: Writing 1 buffered events before stopping'
+        );
+
+        // The timer is gone: nothing more is written.
+        jest.advanceTimersByTime(10_000);
+        await Promise.resolve();
+        expect(mockFs.writeFileSync).toHaveBeenCalledTimes(1);
+    });
+
+    test('Says how many buffered events are lost when the write at stop fails', async () => {
+        mockHyparquet.parquetWriteBuffer.mockRejectedValueOnce(new Error('disk full'));
+        const event = {
+            eventId: '123',
+            timestamp: '2023-10-27T10:00:00Z',
+            payload: { context: { user: 'user1' }, event: { objectId: 'obj1' } },
+        };
+
+        parquet.bufferAuditParquetEvent(event);
+        await parquet.stopAuditParquetDestination();
+
+        expect(mockLogger.error).toHaveBeenCalledWith(
+            'AUDIT PARQUET: 1 buffered events could not be written before stopping, and are lost'
+        );
+    });
+
+    test('Stops without writing when nothing is buffered', async () => {
+        await parquet.stopAuditParquetDestination();
+        expect(mockFs.writeFileSync).not.toHaveBeenCalled();
+    });
+
     test('Flushes when writeFrequency is reached', async () => {
         const event = {
             eventId: '123',

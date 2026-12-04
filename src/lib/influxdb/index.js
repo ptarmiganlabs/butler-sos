@@ -123,6 +123,46 @@ export async function postAuditEventQueueMetricsToInfluxdb(queueMetrics) {
 }
 
 /**
+ * The queue metrics timers that are running. Each has its interval id, its write, and the
+ * writes it has under way.
+ *
+ * @type {{ id: ReturnType<typeof setInterval>, write: () => Promise<void>, running: Set<Promise<void>> }[]}
+ */
+let queueMetricsTimers = [];
+
+/**
+ * Starts a timer that writes queue metrics, and keeps track of it so that it can be stopped.
+ *
+ * @param {() => Promise<void>} write - The write. It handles its own errors.
+ * @param {number} writeFrequency - The time between writes, in milliseconds.
+ * @returns {ReturnType<typeof setInterval>} The timer's interval id.
+ */
+function startQueueMetricsTimer(write, writeFrequency) {
+    const timer = { write, running: new Set() };
+    timer.id = setInterval(() => {
+        const run = write();
+        timer.running.add(run);
+        run.finally(() => timer.running.delete(run));
+    }, writeFrequency);
+    queueMetricsTimers.push(timer);
+    return timer.id;
+}
+
+/**
+ * Clears the queue metrics timers, and forgets them.
+ *
+ * @returns {object[]} The timers that were cleared.
+ */
+function clearQueueMetricsTimers() {
+    const timers = queueMetricsTimers;
+    queueMetricsTimers = [];
+    for (const timer of timers) {
+        clearInterval(timer.id);
+    }
+    return timers;
+}
+
+/**
  * Sets up timers for queue metrics storage.
  *
  * @returns {object} Object containing interval IDs for cleanup
@@ -133,6 +173,9 @@ export function setupUdpQueueMetricsStorage() {
         logEvents: null,
         auditEvents: null,
     };
+
+    // Timers set up twice must not leave the first ones running unseen.
+    clearQueueMetricsTimers();
 
     const isAuditEventsEnabled =
         globals.config.has('Butler-SOS.auditEvents.enable') &&
@@ -155,7 +198,7 @@ export function setupUdpQueueMetricsStorage() {
             'Butler-SOS.userEvents.udpServerConfig.queueMetrics.influxdb.writeFrequency'
         );
 
-        intervalIds.userEvents = setInterval(async () => {
+        intervalIds.userEvents = startQueueMetricsTimer(async () => {
             try {
                 globals.logger.verbose(
                     'UDP QUEUE METRICS: Timer for storing user event queue metrics to InfluxDB triggered'
@@ -188,7 +231,7 @@ export function setupUdpQueueMetricsStorage() {
             'Butler-SOS.logEvents.udpServerConfig.queueMetrics.influxdb.writeFrequency'
         );
 
-        intervalIds.logEvents = setInterval(async () => {
+        intervalIds.logEvents = startQueueMetricsTimer(async () => {
             try {
                 globals.logger.verbose(
                     'UDP QUEUE METRICS: Timer for storing log event queue metrics to InfluxDB triggered'
@@ -222,7 +265,7 @@ export function setupUdpQueueMetricsStorage() {
             'Butler-SOS.auditEvents.queue.queueMetrics.influxdb.writeFrequency'
         );
 
-        intervalIds.auditEvents = setInterval(async () => {
+        intervalIds.auditEvents = startQueueMetricsTimer(async () => {
             try {
                 globals.logger.verbose(
                     'AUDIT QUEUE METRICS: Timer for storing audit event queue metrics to InfluxDB triggered'
@@ -247,4 +290,19 @@ export function setupUdpQueueMetricsStorage() {
     }
 
     return intervalIds;
+}
+
+/**
+ * Stops storing queue metrics in InfluxDB, after one last write of each kind that was being
+ * stored, so that the metrics gathered since the previous write are not lost. Does nothing when
+ * no queue metrics are being stored.
+ *
+ * @returns {Promise<void>} Resolves when the last metrics have been written.
+ */
+export async function stopUdpQueueMetricsStorage() {
+    const timers = clearQueueMetricsTimers();
+    for (const timer of timers) {
+        await Promise.allSettled([...timer.running]);
+        await timer.write();
+    }
 }

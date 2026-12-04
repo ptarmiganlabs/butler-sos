@@ -32,6 +32,7 @@ import { getAuditDestinationEnabled } from './helpers.js';
  * @param {CreateAuditDestinationOptions} options Factory options.
  * @returns {{
  *   bufferEvent: (envelope: unknown, extras?: object) => void,
+ *   stop: () => Promise<void>,
  *   _resetState: () => void,
  * }} Destination API.
  */
@@ -48,6 +49,8 @@ export function createAuditDestination({
     let flushTimer = null;
     let flushQueued = false;
     let flushPending = false;
+    /** @type {Promise<void>|null} The flush under way, if there is one. */
+    let flushRunning = null;
 
     /**
      * Stop the interval-based flush timer.
@@ -97,15 +100,47 @@ export function createAuditDestination({
         }
 
         flushQueued = true;
-        try {
-            let flushReason = reason;
-            do {
-                flushPending = false;
-                await flushBuffer(flushReason);
-                flushReason = 'pending';
-            } while (flushPending && buffer.length > 0);
-        } finally {
-            flushQueued = false;
+        flushRunning = (async () => {
+            try {
+                let flushReason = reason;
+                do {
+                    flushPending = false;
+                    await flushBuffer(flushReason);
+                    flushReason = 'pending';
+                } while (flushPending && buffer.length > 0);
+            } finally {
+                flushQueued = false;
+                flushRunning = null;
+            }
+        })();
+        await flushRunning;
+    }
+
+    /**
+     * Stop the flush timer and write what the buffer holds, waiting for a flush that is already
+     * under way first. Used when Butler SOS stops: without it, the events buffered since the
+     * last flush would be lost.
+     *
+     * @returns {Promise<void>} Resolves when the buffer has been written, or the write failed.
+     */
+    async function stop() {
+        stopFlushTimer();
+
+        while (flushRunning) {
+            await flushRunning;
+        }
+
+        if (buffer.length > 0) {
+            globals.logger.info(
+                `AUDIT ${label}: Writing ${buffer.length} buffered events before stopping`
+            );
+            await requestFlush('stop');
+        }
+
+        if (buffer.length > 0) {
+            globals.logger.error(
+                `AUDIT ${label}: ${buffer.length} buffered events could not be written before stopping, and are lost`
+            );
         }
     }
 
@@ -212,5 +247,5 @@ export function createAuditDestination({
         flushPending = false;
     }
 
-    return { bufferEvent, _resetState };
+    return { bufferEvent, stop, _resetState };
 }

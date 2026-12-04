@@ -5,6 +5,9 @@ import globals from '../globals.js';
 import { postButlerSOSMemoryUsageToInfluxdb } from './influxdb/index.js';
 import { postButlerSOSUptimeToNewRelic } from './post-to-new-relic.js';
 
+/** The running uptime schedule, if there is one: `later.setInterval`'s handle. */
+let uptimeSchedule = null;
+
 const fullUnits = ['years', 'months', 'days', 'hours', 'minutes', 'seconds'];
 
 /**
@@ -79,7 +82,10 @@ export function serviceUptimeStart() {
         `UPTIME: Interval between uptime events: ${intervalMillisec} milliseconds`
     );
 
-    later.setInterval(() => {
+    // Uptime monitoring started twice must not leave the first schedule running unseen.
+    serviceUptimeStop();
+
+    uptimeSchedule = later.setInterval(() => {
         startIterations += 1;
         const uptimeMilliSec = Date.now() - startTime;
 
@@ -147,4 +153,15 @@ export function serviceUptimeStart() {
             });
         }
     }, later.parse.text(uptimeInterval));
+}
+
+/**
+ * Stops logging and storing Butler SOS's uptime and memory use. Does nothing when uptime
+ * monitoring is not running.
+ *
+ * @returns {void}
+ */
+export function serviceUptimeStop() {
+    uptimeSchedule?.clear();
+    uptimeSchedule = null;
 }

@@ -251,6 +251,60 @@ describe('udp-event', () => {
         expect(globals.udpEvents.clearUserEvents).toHaveBeenCalled();
     }, 10000);
 
+    test('stopUdpEventsStorage writes the counts one last time, and stops the timer', async () => {
+        const { stopUdpEventsStorage } = await import('../udp-event.js');
+        setupUdpEventsStorage();
+
+        await stopUdpEventsStorage();
+
+        expect(influxDBModule.storeEventCountInfluxDB).toHaveBeenCalledTimes(1);
+        expect(influxDBModule.storeRejectedEventCountInfluxDB).toHaveBeenCalledTimes(1);
+        expect(globals.udpEvents.clearLogEvents).toHaveBeenCalledTimes(1);
+
+        // The timer is gone: nothing more is written.
+        jest.advanceTimersByTime(30000);
+        await Promise.resolve();
+        expect(influxDBModule.storeEventCountInfluxDB).toHaveBeenCalledTimes(1);
+    });
+
+    test('stopUdpEventsStorage writes nothing when the timer is not running', async () => {
+        const { stopUdpEventsStorage } = await import('../udp-event.js');
+
+        await stopUdpEventsStorage();
+
+        expect(influxDBModule.storeEventCountInfluxDB).not.toHaveBeenCalled();
+    });
+
+    test('stopUdpEventsStorage waits for a write under way, and does not overlap it', async () => {
+        const { stopUdpEventsStorage } = await import('../udp-event.js');
+        let finishWrite;
+        let writing = 0;
+        let mostAtOnce = 0;
+        influxDBModule.storeEventCountInfluxDB.mockImplementation(async () => {
+            writing += 1;
+            mostAtOnce = Math.max(mostAtOnce, writing);
+            if (!finishWrite) {
+                await new Promise((resolve) => {
+                    finishWrite = resolve;
+                });
+            }
+            writing -= 1;
+        });
+
+        setupUdpEventsStorage();
+        jest.advanceTimersByTime(10000);
+        await Promise.resolve();
+
+        const stopping = stopUdpEventsStorage();
+        await Promise.resolve();
+        finishWrite();
+        await stopping;
+
+        expect(influxDBModule.storeEventCountInfluxDB).toHaveBeenCalledTimes(2);
+        expect(mostAtOnce).toBe(1);
+        influxDBModule.storeEventCountInfluxDB.mockReset();
+    });
+
     test('setupUdpEventsStorage should not set up timer if feature is disabled', () => {
         // Mock config to disable the feature
         globals.config.get.mockImplementationOnce((path) => {

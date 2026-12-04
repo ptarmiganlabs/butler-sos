@@ -4,6 +4,10 @@ import clonedeep from 'lodash.clonedeep';
 
 import globals from '../globals.js';
 import { logError } from './log-error.js';
+import { startIntervalTask } from './util/interval-task.js';
+
+/** The running app name extraction, if there is one. */
+let appNamesTask = null;
 
 /**
  * Records a failed app-names extraction attempt in the error tracker.
@@ -93,10 +97,27 @@ export async function getAppNames() {
  * @returns {void}
  */
 export function setupAppNamesExtractTimer() {
+    // A timer started twice must not leave the first one running unseen.
+    void appNamesTask?.stop();
+
     // Configure timer for getting app names data
-    setInterval(() => {
+    appNamesTask = startIntervalTask(() => {
         globals.logger.verbose('APP NAMES: Event started: Get app names');
 
-        getAppNames();
+        return getAppNames();
     }, globals.config.get('Butler-SOS.appNames.extractInterval'));
+}
+
+/**
+ * Stops getting app names from the Qlik Sense repository.
+ *
+ * No new request starts, and the returned promise resolves once a request that was under way
+ * has finished. Does nothing when the timer is not running.
+ *
+ * @returns {Promise<void>} Resolves when the timer has stopped.
+ */
+export async function stopAppNamesExtractTimer() {
+    const task = appNamesTask;
+    appNamesTask = null;
+    await task?.stop();
 }

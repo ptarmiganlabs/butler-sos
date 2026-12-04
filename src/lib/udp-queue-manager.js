@@ -244,6 +244,10 @@ export class UdpQueueManager {
         // Drop tracking for logging
         this.droppedSinceLastLog = 0;
         this.lastDropLog = Date.now();
+
+        // Messages on their way into the queue: addToQueue() has been called, but the message is
+        // not in the queue yet. drain() waits for these too.
+        this.adding = 0;
     }
 
     /**
@@ -323,6 +327,22 @@ export class UdpQueueManager {
      * @returns {Promise<boolean>} True if message was queued, false if dropped
      */
     async addToQueue(processFunction) {
+        this.adding++;
+        try {
+            return await this.#addToQueue(processFunction);
+        } finally {
+            this.adding--;
+        }
+    }
+
+    /**
+     * Adds a message to the queue: the work of addToQueue(), which counts the message as on its
+     * way in while this runs.
+     *
+     * @param {() => Promise<void>} processFunction - Async function that processes the message
+     * @returns {Promise<boolean>} True if message was queued, false if dropped
+     */
+    async #addToQueue(processFunction) {
         let queueSize;
         const release = await this.metricsMutex.acquire();
         try {
@@ -416,6 +436,33 @@ export class UdpQueueManager {
             release();
         }
         this.logDroppedMessages();
+    }
+
+    /**
+     * Waits until every message in the queue has been processed: the ones waiting, and the ones
+     * being processed. Used when Butler SOS stops, once nothing new can arrive, so that the
+     * messages it had already accepted are stored before it exits.
+     *
+     * @returns {Promise<number>} Resolves, once the queue is empty, with how many messages were
+     *     waiting or being processed when the drain started.
+     */
+    async drain() {
+        const inQueue = this.queue.size + this.queue.pending + this.adding;
+        if (inQueue > 0) {
+            this.logger.info(
+                `[UDP Queue] Processing the ${inQueue} message(s) still in the ${this.queueType} queue before stopping`
+            );
+        }
+
+        // A message on its way in reaches the queue after the queue may have gone idle, so look
+        // again until nothing is left anywhere.
+        while (this.queue.size + this.queue.pending + this.adding > 0) {
+            await this.queue.onIdle();
+            if (this.adding > 0) {
+                await new Promise((resolve) => setImmediate(resolve));
+            }
+        }
+        return inQueue;
     }
 
     /**

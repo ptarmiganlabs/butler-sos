@@ -1,8 +1,10 @@
 import globals from '../../globals.js';
 import { writeAuditEventToInfluxdb } from './influxdb/index.js';
+import { stopAuditInfluxBuffer } from './influxdb/buffer.js';
+import { closeAuditInfluxClient } from './influxdb/shared/client.js';
 import { writeAuditEventToJson } from './json/index.js';
-import { writeAuditEventToParquet } from './parquet/index.js';
-import { writeAuditEventToQvd } from './qvd/index.js';
+import { stopAuditParquetDestination, writeAuditEventToParquet } from './parquet/index.js';
+import { stopAuditQvdDestination, writeAuditEventToQvd } from './qvd/index.js';
 
 /**
  * Write an audit event to all configured audit destinations.
@@ -55,4 +57,23 @@ export async function writeAuditEventToDestinations(envelope, extras = {}) {
             )}`
         );
     }
+}
+
+/**
+ * Writes the audit events that the InfluxDB, Parquet and QVD destinations have buffered, stops
+ * their flush timers, and closes the audit InfluxDB client. The JSON destination writes each
+ * event as it comes, and holds nothing.
+ *
+ * A destination that fails to write is logged by that destination, and does not keep the others
+ * from writing.
+ *
+ * @returns {Promise<void>} Resolves when every destination has written what it held, or failed.
+ */
+export async function stopAuditDestinations() {
+    await Promise.allSettled([
+        stopAuditInfluxBuffer(),
+        stopAuditParquetDestination(),
+        stopAuditQvdDestination(),
+    ]);
+    await closeAuditInfluxClient();
 }

@@ -116,6 +116,15 @@ export async function writeAuditEventToQvd(envelope, extras = {}) {
 }
 
 /**
+ * Stops the QVD destination's flush timer and writes the events it has buffered.
+ *
+ * @returns {Promise<void>} Resolves when the buffered events have been written.
+ */
+export async function stopAuditQvdDestination() {
+    await destination.stop();
+}
+
+/**
  * Reset the internal state of the QVD destination.
  * ONLY FOR TESTING PURPOSES.
  *
