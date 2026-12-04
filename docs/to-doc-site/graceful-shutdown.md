@@ -41,8 +41,8 @@ data already accepted is written.
 | Step | What Butler SOS does |
 | --- | --- |
 | 1. Stop taking in events | Closes the UDP servers for user events and log events, and the audit events API. A request to the audit API that is being answered finishes first. |
-| 2. Stop the pollers and timers | Stops polling the Qlik Sense health check API, user sessions and app names, and stops the heartbeat, uptime monitor and other timers. A poll that is under way gets half a second to finish, so that what it has fetched is passed on. After that its request to Qlik Sense is cancelled, and the servers it has not reached yet are skipped. |
-| 3. Process the events already received | Works through the events left in the user event, log event and audit event queues. |
+| 2. Stop the pollers and timers | Stops polling the Qlik Sense health check API, user sessions and app names, and stops the heartbeat, uptime monitor and other timers. A poll that is under way gets half a second to finish, so that what it has fetched is passed on. After that its request to Qlik Sense is cancelled, and the servers it has not reached yet are skipped. The request for app names cannot be cancelled: Butler SOS stops waiting for it instead, and keeps the app names it already had. |
+| 3. Process the events already received | Works through the events left in the user event, log event and audit event queues, and waits for the writes to InfluxDB, MQTT and New Relic that these events and the last polls started. |
 | 4. Write buffered data | Writes the audit events buffered for InfluxDB, Parquet and QVD, the event counts, and the queue metrics. |
 | 5. Close connections | Closes the connections to InfluxDB and MQTT, and the web servers for Prometheus, the config visualisation and the Docker health check. |
 
@@ -99,14 +99,16 @@ information: the sockets are closed on purpose.
 | `AUDIT PARQUET: Writing <n> buffered events before stopping` | info | The Parquet destination writes the audit events it held. |
 | `AUDIT QVD: Writing <n> buffered events before stopping` | info | The same, for the QVD destination. |
 | `AUDIT INFLUX BUFFER: Writing <n> buffered point(s) before stopping` | info | The same, for the InfluxDB audit destination. |
-| `AUDIT PARQUET: <n> buffered events could not be written before stopping, and are lost` | error | The write failed, for example because the disk was full or the folder could not be written to. The reason is in an error line just before this one. The same message exists for `AUDIT QVD` and, with `point(s)`, for `AUDIT INFLUX BUFFER`. |
+| `AUDIT PARQUET: <n> buffered events could not be written before stopping, and are lost` | error | The write failed, for example because the disk was full or the folder could not be written to. The reason is in an error line just before this one. Butler SOS goes on stopping, and exits with code 1. The same message exists for `AUDIT QVD` and, with `point(s)`, for `AUDIT INFLUX BUFFER`. |
 | `EVENT COUNTS: Storing the last event counts before stopping` | verbose | The event counts gathered since the last write are written to InfluxDB. |
 | `AUDIT API: Stopped` | info | The audit events API takes no more requests. |
-| `INFLUXDB: Error closing the connection to InfluxDB: <reason>` | warn | Closing the InfluxDB connection failed. Butler SOS stops anyway. |
+| `INFLUXDB: Error closing the connection to InfluxDB: <reason>` | warn | Closing the InfluxDB connection failed. With InfluxDB v2, the points the connection still held may not have been written. Butler SOS goes on stopping, and exits with code 1. |
 | `MAIN: Stop step "<step>" did not finish within <n> ms. Going on with the next one.` | warn | A step took longer than its time limit, usually because a destination did not answer. Butler SOS goes on with the next step, and exits with code 1. |
 | `MAIN: Stop step "<step>" failed: <reason>` | error | Something in that step failed. The reason names what. Butler SOS goes on with the next step, and exits with code 1. |
 | `HEALTH: Gave up on the health check of server '<name>' (<host>): Butler SOS is stopping` | verbose | A health check was still waiting for Qlik Sense when Butler SOS stopped, and was cancelled. It is not counted as an error. |
 | `PROXY SESSIONS: Gave up on the session poll of server '<name>' (<host>), virtual proxy '<prefix>': Butler SOS is stopping` | verbose | The same, for a user session poll. |
+| `APP NAMES: Gave up on getting app names from the repository db: Butler SOS is stopping` | verbose | The same, for the app names. Butler SOS keeps the app names it already had. |
+| `TELEMETRY: Could not send the last telemetry before stopping: <reason>` | verbose | The anonymous telemetry could not be sent in time, for example because the telemetry host cannot be reached from this server. It does not change the exit code. |
 | `MAIN: Received <signal> again. Butler SOS is already stopping.` | info | A second Ctrl+C or SIGTERM came within a second of the first, and was ignored. |
 | `MAIN: Received <signal> again while stopping. Exiting now.` | warn | A second Ctrl+C or SIGTERM came later than that. Butler SOS exits at once, with code 1, without finishing the stop. |
 | `MAIN: Stopping took too long, at "<step>". Exiting anyway.` | warn | The 6.5 seconds for all steps ran out. Butler SOS exits with code 1. |
@@ -119,7 +121,7 @@ information: the sockets are closed on purpose.
 | Exit code | Meaning |
 | --- | --- |
 | 0 | Butler SOS stopped cleanly, and everything it held was written. |
-| 1 | Butler SOS stopped, but at least one step failed or ran out of time, or a second Ctrl+C ended the stop early. Check the log for which. Some data may not have been written. |
+| 1 | Butler SOS stopped, but at least one step failed or ran out of time, or a second Ctrl+C ended the stop early. A step fails when data it held could not be written. Check the log for which. Some data may not have been written. |
 | 130 / 143 | Butler SOS was stopped before it had finished starting (after Ctrl+C / SIGTERM). Unchanged from earlier versions. |
 
 A container or service that you stop yourself, with `docker stop` or `systemctl stop`, is not

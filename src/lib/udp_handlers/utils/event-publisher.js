@@ -1,4 +1,5 @@
 import globals from '../../../globals.js';
+import { trackWrite } from '../../util/pending-writes.js';
 
 /**
  * Publishes an event to all configured destinations (MQTT, InfluxDB, New Relic).
@@ -6,6 +7,9 @@ import globals from '../../../globals.js';
  * This utility centralizes the destination routing logic that was previously duplicated
  * across multiple event handlers. It checks both global and per-event-type configuration
  * to determine which destinations should receive the event.
+ *
+ * The writes are not waited for, so that a destination that is slow or down does not hold up the
+ * event queue. They are tracked instead, so that Butler SOS waits for them when it stops.
  *
  * @param {object} eventData - The event data to publish
  * @param {string} eventType - Event type config key (e.g., 'logEvents', 'userEvents')
@@ -32,7 +36,7 @@ export function publishToDestinations(eventData, eventType, publishers) {
         publishers.mqtt
     ) {
         globals.logger.debug(`${eventTypeUpper}: Calling ${eventTypeLower} MQTT posting method`);
-        publishers.mqtt(eventData);
+        trackWrite(publishers.mqtt(eventData));
     }
 
     // Post to InfluxDB (if enabled)
@@ -44,7 +48,7 @@ export function publishToDestinations(eventData, eventType, publishers) {
         globals.logger.debug(
             `${eventTypeUpper}: Calling ${eventTypeLower} InfluxDB posting method`
         );
-        publishers.influxdb(eventData);
+        trackWrite(publishers.influxdb(eventData));
     }
 
     // Post to New Relic (if enabled)
@@ -56,6 +60,6 @@ export function publishToDestinations(eventData, eventType, publishers) {
         globals.logger.debug(
             `${eventTypeUpper}: Calling ${eventTypeLower} New Relic posting method`
         );
-        publishers.newRelic(eventData);
+        trackWrite(publishers.newRelic(eventData));
     }
 }

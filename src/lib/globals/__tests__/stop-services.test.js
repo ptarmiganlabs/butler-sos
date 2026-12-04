@@ -107,7 +107,7 @@ describe('closeInfluxDB', () => {
         expect(client.close).toHaveBeenCalledTimes(1);
     });
 
-    test('tries every close, and warns about one that fails', async () => {
+    test('tries every close, warns about one that fails, and then fails', async () => {
         const failing = { close: jest.fn(async () => Promise.reject(new Error('timed out'))) };
         const working = { close: jest.fn(async () => {}) };
         const settings = settingsWith({
@@ -115,7 +115,9 @@ describe('closeInfluxDB', () => {
             influxWriteApi: [{ writeAPI: failing }, { writeAPI: working }],
         });
 
-        await closeInfluxDB(settings);
+        await expect(closeInfluxDB(settings)).rejects.toThrow(
+            'InfluxDB: 1 connection(s) did not close cleanly'
+        );
 
         expect(working.close).toHaveBeenCalled();
         expect(settings.logger.warn).toHaveBeenCalledWith(

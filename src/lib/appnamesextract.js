@@ -30,6 +30,37 @@ async function trackAppNamesFailure(hostname, err = null) {
 }
 
 /**
+ * Waits for `promise`, or until `signal` is aborted, whichever comes first.
+ *
+ * The QRS client cannot cancel a request. Stopping Butler SOS then gives up waiting for it
+ * instead: the request is left to finish on its own, and what it returns is not used.
+ *
+ * @param {Promise<unknown>} promise - What to wait for.
+ * @param {AbortSignal} [signal] - Ends the wait when aborted.
+ * @returns {Promise<unknown>} Settles as `promise` does, or rejects with the signal's reason.
+ */
+function untilAborted(promise, signal) {
+    if (!signal) return promise;
+
+    return new Promise((resolve, reject) => {
+        /**
+         * Ends the wait with the signal's reason.
+         *
+         * @returns {void}
+         */
+        const onAbort = () => reject(signal.reason);
+        if (signal.aborted) {
+            onAbort();
+            return;
+        }
+        signal.addEventListener('abort', onAbort, { once: true });
+        void promise
+            .then(resolve, reject)
+            .finally(() => signal.removeEventListener('abort', onAbort));
+    });
+}
+
+/**
  * Retrieves application names from the Qlik Repository Service (QRS) API.
  *
  * This function connects to the Qlik Sense repository database and fetches
@@ -37,9 +68,11 @@ async function trackAppNamesFailure(hostname, err = null) {
  * (id, name, description) in the global appNames variable for use throughout
  * the Butler SOS application.
  *
+ * @param {AbortSignal} [signal] - Gives up waiting for the repository when aborted, as Butler
+ *     SOS stops. The app names are then left as they were.
  * @returns {Promise<void>}
  */
-export async function getAppNames() {
+export async function getAppNames(signal) {
     globals.logger.verbose(`APP NAMES: Start getting app names from repository db`);
 
     // Set up Sense repository service configuration
@@ -61,7 +94,7 @@ export async function getAppNames() {
     const appList = [];
 
     try {
-        const result = await qrsInteractInstance.Get('app');
+        const result = await untilAborted(qrsInteractInstance.Get('app'), signal);
 
         result.body.forEach((element) => {
             appList.push({
@@ -79,6 +112,14 @@ export async function getAppNames() {
 
         globals.logger.verbose('APP NAMES: Done getting app names from repository db');
     } catch (err) {
+        // Only the wait that stopping ended; any other error is counted and logged.
+        if (signal?.aborted && err === signal.reason) {
+            globals.logger.verbose(
+                'APP NAMES: Gave up on getting app names from the repository db: Butler SOS is stopping'
+            );
+            return;
+        }
+
         const hostname = globals.config.get('Butler-SOS.appNames.hostIP');
         await trackAppNamesFailure(hostname, err);
 
@@ -101,10 +142,10 @@ export function setupAppNamesExtractTimer() {
     void appNamesTask?.stop();
 
     // Configure timer for getting app names data
-    appNamesTask = startIntervalTask(() => {
+    appNamesTask = startIntervalTask((signal) => {
         globals.logger.verbose('APP NAMES: Event started: Get app names');
 
-        return getAppNames();
+        return getAppNames(signal);
     }, globals.config.get('Butler-SOS.appNames.extractInterval'));
 }
 
@@ -112,7 +153,8 @@ export function setupAppNamesExtractTimer() {
  * Stops getting app names from the Qlik Sense repository.
  *
  * No new request starts, and the returned promise resolves once a request that was under way
- * has finished. Does nothing when the timer is not running.
+ * has finished, or has been given up on after a short grace time. Does nothing when the timer
+ * is not running.
  *
  * @returns {Promise<void>} Resolves when the timer has stopped.
  */

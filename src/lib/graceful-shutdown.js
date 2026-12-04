@@ -8,7 +8,9 @@
  * 2. Stop the pollers and timers: the Sense health check, user session and app name pollers,
  *    the heartbeat, uptime monitoring and the daily error counter reset. A poll under way gets a
  *    short while to finish, so that what it gathered is passed on, and is aborted after that.
- * 3. Process the events already received: the user event, log event and audit event queues.
+ * 3. Process the events already received: the user event, log event and audit event queues, and
+ *    wait for the writes to InfluxDB, MQTT and New Relic that those events and the last polls
+ *    started.
  * 4. Write buffered data: the audit events buffered for InfluxDB, Parquet and QVD, the event
  *    counts and the queue metrics.
  * 5. Close the connections: InfluxDB, MQTT, the telemetry client, and the HTTP servers for
@@ -37,6 +39,7 @@ import { stopAnonUsageReportTimer } from './telemetry.js';
 import { stopConfigVisServer } from './config-visualise.js';
 import { drainEventQueues, stopUdpServers } from './globals/udp-servers.js';
 import { closeInfluxDB } from './globals/influxdb.js';
+import { waitForPendingWrites } from './util/pending-writes.js';
 
 /**
  * Time limits of the stop steps, in milliseconds.
@@ -78,9 +81,13 @@ export async function runAll(tasks) {
 }
 
 /**
- * Closes the MQTT client, after it has sent the messages it has under way, and takes it off the
- * settings object: a closed client cannot be used again, and starting MQTT again makes a new
- * one. Does nothing when there is no MQTT client.
+ * Closes the MQTT client, after it has sent the messages it has under way. Does nothing when
+ * there is no MQTT client.
+ *
+ * The closed client stays on the settings object, as the InfluxDB clients do. A publish that
+ * comes late, from a poll that was given up on, then fails with the MQTT client's own "client
+ * disconnecting" error rather than on a missing client. A closed client cannot be used again:
+ * publishing to MQTT again, as a config reload would, needs a new client.
  *
  * @param {object} settings - The settings object, with the MQTT client on it.
  * @returns {Promise<void>} Resolves when the client has closed.
@@ -90,7 +97,6 @@ export async function closeMqttClient(settings) {
     if (typeof client?.end !== 'function') {
         return;
     }
-    settings.mqttClient = undefined;
     await new Promise((resolve) => {
         client.end(false, {}, () => resolve());
     });
@@ -148,9 +154,16 @@ export function registerShutdownSteps({ httpServers = [], add = addStopStep } = 
         { timeoutMs: STOP_STEP_TIMEOUTS_MS.pollers }
     );
 
-    add('process the events already received', () => drainEventQueues(globals), {
-        timeoutMs: STOP_STEP_TIMEOUTS_MS.queues,
-    });
+    add(
+        'process the events already received',
+        async () => {
+            await drainEventQueues(globals);
+            // The event handlers and pollers do not wait for their writes: wait for them here,
+            // before the connections they write through are closed.
+            await waitForPendingWrites();
+        },
+        { timeoutMs: STOP_STEP_TIMEOUTS_MS.queues }
+    );
 
     add(
         'write buffered data',

@@ -491,5 +491,55 @@ describe('InfluxDB Audit Buffer', () => {
 
             await expect(buffer.stopAuditInfluxBuffer()).resolves.toBeUndefined();
         });
+
+        test('waits for every flush under way, not only the newest one', async () => {
+            const queuedRuns = [];
+            const holdRun = (fn) => {
+                queuedRuns.push(fn);
+                return Promise.resolve(true);
+            };
+            mockQueueManager.addToQueue
+                .mockImplementationOnce(holdRun)
+                .mockImplementationOnce(holdRun);
+
+            // Two full batches ask for two flushes: the second once the first has been queued.
+            buffer.bufferAuditInfluxEvent({ id: 'e1' });
+            buffer.bufferAuditInfluxEvent({ id: 'e2' });
+            buffer.bufferAuditInfluxEvent({ id: 'e3' });
+            for (let i = 0; i < 5; i++) await Promise.resolve();
+            buffer.bufferAuditInfluxEvent({ id: 'e4' });
+            buffer.bufferAuditInfluxEvent({ id: 'e5' });
+            buffer.bufferAuditInfluxEvent({ id: 'e6' });
+            expect(queuedRuns).toHaveLength(2);
+
+            let stopped = false;
+            const stopping = buffer.stopAuditInfluxBuffer().then(() => {
+                stopped = true;
+            });
+
+            // The newer flush ends first; the older one is still under way.
+            await queuedRuns[1]();
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(stopped).toBe(false);
+
+            await queuedRuns[0]();
+            await stopping;
+            expect(stopped).toBe(true);
+        });
+
+        test('fails, so that the stop exits with 1, when buffered points are lost', async () => {
+            mockClient.getAuditInfluxClient.mockReturnValue({
+                client: { writePoints: jest.fn().mockRejectedValue(new Error('Influx Down')) },
+            });
+            buffer.bufferAuditInfluxEvent({ id: 'e1' });
+
+            await expect(buffer.stopAuditInfluxBuffer()).rejects.toThrow(
+                'audit InfluxDB: 1 buffered point(s) lost'
+            );
+            expect(mockLogger.error).toHaveBeenCalledWith(
+                'AUDIT INFLUX BUFFER: 1 buffered point(s) could not be written before stopping, and are lost'
+            );
+        });
     });
 });

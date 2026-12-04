@@ -147,7 +147,7 @@ describe('Parquet Audit Destination', () => {
         expect(mockFs.writeFileSync).toHaveBeenCalledTimes(1);
     });
 
-    test('Says how many buffered events are lost when the write at stop fails', async () => {
+    test('Says how many buffered events are lost when the write at stop fails, and fails the stop', async () => {
         mockHyparquet.parquetWriteBuffer.mockRejectedValueOnce(new Error('disk full'));
         const event = {
             eventId: '123',
@@ -156,7 +156,9 @@ describe('Parquet Audit Destination', () => {
         };
 
         parquet.bufferAuditParquetEvent(event);
-        await parquet.stopAuditParquetDestination();
+        await expect(parquet.stopAuditParquetDestination()).rejects.toThrow(
+            '1 buffered events lost'
+        );
 
         expect(mockLogger.error).toHaveBeenCalledWith(
             'AUDIT PARQUET: 1 buffered events could not be written before stopping, and are lost'

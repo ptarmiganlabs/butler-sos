@@ -10,8 +10,13 @@ import { buildAuditInfluxPoint, buildAuditInfluxPointModel } from './shared/mapp
 let auditInfluxBuffer = [];
 let flushTimer = null;
 let flushQueued = false;
-/** @type {Promise<void>|null} The flush asked for and not yet ended, if there is one. */
-let flushRunning = null;
+/**
+ * The flushes asked for and not yet ended. More than one can be under way: a flush is asked for
+ * again as soon as the previous one has been queued, and the queue may run them side by side.
+ *
+ * @type {Set<Promise<void>>}
+ */
+const flushesRunning = new Set();
 let configKey = null;
 let ensuredBucketKey = null;
 
@@ -223,10 +228,8 @@ function requestFlush(_reason) {
     const thisFlush = new Promise((resolve) => {
         flushEnded = resolve;
     });
-    flushRunning = thisFlush;
-    void thisFlush.then(() => {
-        if (flushRunning === thisFlush) flushRunning = null;
-    });
+    flushesRunning.add(thisFlush);
+    void thisFlush.then(() => flushesRunning.delete(thisFlush));
 
     /**
      * Flush runner invoked from a queue job.
@@ -570,7 +573,7 @@ export function _resetState() {
     auditInfluxBuffer = [];
     stopFlushTimer();
     flushQueued = false;
-    flushRunning = null;
+    flushesRunning.clear();
     configKey = null;
     ensuredBucketKey = null;
 }
@@ -609,16 +612,17 @@ export async function flushNow() {
  * A flush that was asked for before, by the timer or by a full batch, is waited for first, so
  * that it has ended before the InfluxDB client is closed.
  *
- * @returns {Promise<void>} Resolves when the buffer has been written, or the write failed.
+ * @returns {Promise<void>} Resolves when the buffer has been written.
+ * @throws {Error} When buffered points could not be written, so that the stop exits with 1.
  */
 export async function stopAuditInfluxBuffer() {
     stopFlushTimer();
 
-    // A full batch can ask for another flush while this one is waited for: wait for that too.
-    let running = flushRunning;
-    while (running !== null) {
-        await running;
-        running = flushRunning;
+    // Wait for every flush under way, and for any that a full batch asks for meanwhile.
+    let running = [...flushesRunning];
+    while (running.length > 0) {
+        await Promise.all(running);
+        running = [...flushesRunning];
     }
 
     if (auditInfluxBuffer.length > 0) {
@@ -629,8 +633,10 @@ export async function stopAuditInfluxBuffer() {
     }
 
     if (auditInfluxBuffer.length > 0) {
+        const lost = auditInfluxBuffer.length;
         globals.logger.error(
-            `AUDIT INFLUX BUFFER: ${auditInfluxBuffer.length} buffered point(s) could not be written before stopping, and are lost`
+            `AUDIT INFLUX BUFFER: ${lost} buffered point(s) could not be written before stopping, and are lost`
         );
+        throw new Error(`audit InfluxDB: ${lost} buffered point(s) lost`);
     }
 }

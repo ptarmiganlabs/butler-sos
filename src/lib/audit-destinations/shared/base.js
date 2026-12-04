@@ -121,7 +121,8 @@ export function createAuditDestination({
      * under way first. Used when Butler SOS stops: without it, the events buffered since the
      * last flush would be lost.
      *
-     * @returns {Promise<void>} Resolves when the buffer has been written, or the write failed.
+     * @returns {Promise<void>} Resolves when the buffer has been written.
+     * @throws {Error} When buffered events could not be written, so that the stop exits with 1.
      */
     async function stop() {
         stopFlushTimer();
@@ -141,9 +142,11 @@ export function createAuditDestination({
         }
 
         if (buffer.length > 0) {
+            const lost = buffer.length;
             globals.logger.error(
-                `AUDIT ${label}: ${buffer.length} buffered events could not be written before stopping, and are lost`
+                `AUDIT ${label}: ${lost} buffered events could not be written before stopping, and are lost`
             );
+            throw new Error(`${name}: ${lost} buffered events lost`);
         }
     }
 

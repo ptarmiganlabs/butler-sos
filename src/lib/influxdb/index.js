@@ -302,8 +302,11 @@ export function setupUdpQueueMetricsStorage() {
  */
 export async function stopUdpQueueMetricsStorage() {
     const timers = clearQueueMetricsTimers();
-    for (const timer of timers) {
-        await Promise.allSettled(timer.running);
-        await timer.write();
-    }
+    // Side by side, so that a slow write of one kind does not keep the others from being written.
+    await Promise.all(
+        timers.map(async (timer) => {
+            await Promise.allSettled(timer.running);
+            await timer.write();
+        })
+    );
 }

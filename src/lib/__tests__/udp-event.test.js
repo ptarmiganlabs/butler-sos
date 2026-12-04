@@ -56,7 +56,15 @@ describe('udp-event', () => {
         udpEventsInstance = new UdpEvents(globals.logger);
     });
 
-    afterEach(() => {
+    afterEach(async () => {
+        // The timer and the store mocks outlive a test. Stop a timer a test left running, with
+        // writes that end, so that the next test starts with neither.
+        influxDBModule.storeEventCountInfluxDB.mockReset();
+        influxDBModule.storeEventCountInfluxDB.mockResolvedValue(undefined);
+        influxDBModule.storeRejectedEventCountInfluxDB.mockReset();
+        influxDBModule.storeRejectedEventCountInfluxDB.mockResolvedValue(undefined);
+        const { stopUdpEventsStorage } = await import('../udp-event.js');
+        await stopUdpEventsStorage();
         jest.clearAllTimers();
     });
 
@@ -302,7 +310,6 @@ describe('udp-event', () => {
 
         expect(influxDBModule.storeEventCountInfluxDB).toHaveBeenCalledTimes(2);
         expect(mostAtOnce).toBe(1);
-        influxDBModule.storeEventCountInfluxDB.mockReset();
     });
 
     test('setupUdpEventsStorage should not set up timer if feature is disabled', () => {

@@ -49,6 +49,9 @@ jest.unstable_mockModule('../globals/udp-servers.js', () => ({
     drainEventQueues: stop('event queues'),
 }));
 jest.unstable_mockModule('../globals/influxdb.js', () => ({ closeInfluxDB: stop('InfluxDB') }));
+jest.unstable_mockModule('../util/pending-writes.js', () => ({
+    waitForPendingWrites: stop('writes under way'),
+}));
 
 const { registerShutdownSteps, runAll, closeMqttClient, closeHttpServer, STOP_STEP_TIMEOUTS_MS } =
     await import('../graceful-shutdown.js');
@@ -127,7 +130,7 @@ describe('registerShutdownSteps', () => {
                 'uptime',
                 'user session poller',
             ],
-            ['event queues'],
+            ['event queues', 'writes under way'],
             ['audit destinations', 'event counts', 'queue metrics'],
             ['InfluxDB', 'Prometheus server', 'config visualisation server', 'telemetry'].sort(),
         ]);
@@ -141,7 +144,16 @@ describe('registerShutdownSteps', () => {
         await steps.at(-1).run();
 
         expect(end).toHaveBeenCalledWith(false, {}, expect.any(Function));
-        expect(globals.mqttClient).toBeUndefined();
+        // The closed client stays, so that a late publish fails with the client's own error.
+        expect(globals.mqttClient).toEqual({ end });
+    });
+
+    test('waits for the writes under way once the event queues are processed', async () => {
+        const steps = registeredSteps();
+
+        await steps[2].run();
+
+        expect(calls).toEqual(['event queues', 'writes under way']);
     });
 });
 

@@ -19,6 +19,7 @@ import { saveUserSessionMetricsToPrometheus } from './prom-client.js';
 import { getCertificates, createCertificateOptions } from './cert-utils.js';
 import { logError } from './log-error.js';
 import { startIntervalTask } from './util/interval-task.js';
+import { trackWrite } from './util/pending-writes.js';
 
 /** The running user session poller, if there is one. */
 let userSessionsTask = null;
@@ -342,11 +343,13 @@ export async function getProxySessionStatsFromSense(
             if (globals.config.get('Butler-SOS.mqttConfig.enable') === true) {
                 globals.logger.debug('PROXY SESSIONS: Calling user sessions MQTT posting method');
 
-                postUserSessionsToMQTT(
-                    host.split(':')[0],
-                    // response.request._headers.xvirtualproxy,
-                    virtualProxy,
-                    JSON.stringify(response.data, null, 2)
+                trackWrite(
+                    postUserSessionsToMQTT(
+                        host.split(':')[0],
+                        // response.request._headers.xvirtualproxy,
+                        virtualProxy,
+                        JSON.stringify(response.data, null, 2)
+                    )
                 );
             }
 
@@ -364,7 +367,7 @@ export async function getProxySessionStatsFromSense(
                     'PROXY SESSIONS: Calling user sessions Influxdb posting method'
                 );
 
-                postProxySessionsToInfluxdb(userProxySessionsData);
+                trackWrite(postProxySessionsToInfluxdb(userProxySessionsData));
             }
 
             // Post to New Relic
@@ -377,7 +380,7 @@ export async function getProxySessionStatsFromSense(
                     'PROXY SESSIONS: Calling user sessions New Relic posting method'
                 );
 
-                postProxySessionsToNewRelic(userProxySessionsData);
+                trackWrite(postProxySessionsToNewRelic(userProxySessionsData));
             }
 
             // Save latest available data for Prometheus
@@ -387,7 +390,8 @@ export async function getProxySessionStatsFromSense(
             }
         }
     } catch (err) {
-        if (signal?.aborted) {
+        // Only the request that stopping cancelled; any other error is counted and logged.
+        if (signal?.aborted && err?.code === 'ERR_CANCELED') {
             globals.logger.verbose(
                 `PROXY SESSIONS: Gave up on the session poll of server '${serverName}' (${host}), virtual proxy '${virtualProxy}': Butler SOS is stopping`
             );

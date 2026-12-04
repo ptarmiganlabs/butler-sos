@@ -67,13 +67,21 @@ export async function writeAuditEventToDestinations(envelope, extras = {}) {
  * A destination that fails to write is logged by that destination, and does not keep the others
  * from writing.
  *
- * @returns {Promise<void>} Resolves when every destination has written what it held, or failed.
+ * @returns {Promise<void>} Resolves when every destination has written what it held.
+ * @throws {Error} When a destination could not write what it held, so that the stop exits with 1.
  */
 export async function stopAuditDestinations() {
-    await Promise.allSettled([
+    const results = await Promise.allSettled([
         stopAuditInfluxBuffer(),
         stopAuditParquetDestination(),
         stopAuditQvdDestination(),
     ]);
     await closeAuditInfluxClient();
+
+    const failures = results
+        .filter((result) => result.status === 'rejected')
+        .map((result) => result.reason?.message ?? String(result.reason));
+    if (failures.length > 0) {
+        throw new Error(failures.join('; '));
+    }
 }

@@ -16,6 +16,7 @@ import { saveHealthMetricsToPrometheus } from './prom-client.js';
 import { getCertificates, createCertificateOptions } from './cert-utils.js';
 import { logError } from './log-error.js';
 import { startIntervalTask } from './util/interval-task.js';
+import { trackWrite } from './util/pending-writes.js';
 
 /** The running health check poller, if there is one. */
 let healthMetricsTask = null;
@@ -90,19 +91,19 @@ export async function getHealthStatsFromSense(serverName, host, tags, headers, s
             // Post to MQTT
             if (globals.config.get('Butler-SOS.mqttConfig.enable') === true) {
                 globals.logger.debug('HEALTH: Calling HEALTH metrics MQTT posting method');
-                postHealthToMQTT(host, tags.host, response.data);
+                trackWrite(postHealthToMQTT(host, tags.host, response.data));
             }
 
             // Post to Influxdb
             if (globals.config.get('Butler-SOS.influxdbConfig.enable') === true) {
                 globals.logger.debug('HEALTH: Calling HEALTH metrics Influxdb posting method');
-                postHealthMetricsToInfluxdb(serverName, host, response.data, tags);
+                trackWrite(postHealthMetricsToInfluxdb(serverName, host, response.data, tags));
             }
 
             // Post to New Relic
             if (globals.config.get('Butler-SOS.newRelic.enable') === true) {
                 globals.logger.debug('HEALTH: Calling HEALTH metrics New Relic posting method');
-                postHealthMetricsToNewRelic(host, response.data, tags);
+                trackWrite(postHealthMetricsToNewRelic(host, response.data, tags));
             }
 
             // Save latest available data for Prometheus
@@ -116,7 +117,8 @@ export async function getHealthStatsFromSense(serverName, host, tags, headers, s
             );
         }
     } catch (err) {
-        if (signal?.aborted) {
+        // Only the request that stopping cancelled; any other error is counted and logged.
+        if (signal?.aborted && err?.code === 'ERR_CANCELED') {
             globals.logger.verbose(
                 `HEALTH: Gave up on the health check of server '${serverName}' (${host}): Butler SOS is stopping`
             );

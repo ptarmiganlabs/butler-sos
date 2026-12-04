@@ -645,7 +645,8 @@ export async function initInfluxDB(settings) {
  * `initInfluxDBClient()` and `initInfluxDB()`.
  *
  * @param {object} settings - The settings object, with the InfluxDB client on it.
- * @returns {Promise<void>} Resolves when every connection has closed, or failed to.
+ * @returns {Promise<void>} Resolves when every connection has closed.
+ * @throws {Error} When a connection did not close cleanly, so that the stop exits with 1.
  */
 export async function closeInfluxDB(settings) {
     const closable = new Set();
@@ -659,11 +660,14 @@ export async function closeInfluxDB(settings) {
     }
 
     const results = await Promise.allSettled([...closable].map((client) => client.close()));
-    for (const result of results) {
-        if (result.status === 'rejected') {
-            settings.logger.warn(
-                `INFLUXDB: Error closing the connection to InfluxDB: ${settings.getErrorMessage(result.reason)}`
-            );
-        }
+    const failures = results.filter((result) => result.status === 'rejected');
+    for (const result of failures) {
+        settings.logger.warn(
+            `INFLUXDB: Error closing the connection to InfluxDB: ${settings.getErrorMessage(result.reason)}`
+        );
+    }
+    // Closing a v2 write API writes the points it still holds: a failure there loses them.
+    if (failures.length > 0) {
+        throw new Error(`InfluxDB: ${failures.length} connection(s) did not close cleanly`);
     }
 }
