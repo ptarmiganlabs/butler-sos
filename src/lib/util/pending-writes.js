@@ -7,8 +7,8 @@
  * them before it closes the connections they write through. {@link waitForPendingWrites} does that.
  */
 
-/** @type {Set<Promise<unknown>>} */
-const pendingWrites = new Set();
+/** @type {Map<Promise<unknown>, string>} Each write on its way, and its destination. */
+const pendingWrites = new Map();
 
 /**
  * Keeps track of a write until it has finished.
@@ -17,12 +17,14 @@ const pendingWrites = new Set();
  * before it was tracked: as an unhandled rejection, which the process-level safety net logs.
  *
  * @param {Promise<unknown>|unknown} write - The write: what the write function returned.
+ * @param {string} [destination] - Where it writes to, such as `MQTT`, for the log when Butler SOS
+ *     stops before it has finished.
  * @returns {void}
  */
-export function trackWrite(write) {
+export function trackWrite(write, destination = 'other') {
     if (typeof write?.then !== 'function') return;
 
-    pendingWrites.add(write);
+    pendingWrites.set(write, destination);
     void write.then(
         () => pendingWrites.delete(write),
         (err) => {
@@ -38,9 +40,22 @@ export function trackWrite(write) {
  * @returns {Promise<void>} Resolves when no write is on its way.
  */
 export async function waitForPendingWrites() {
-    let pending = [...pendingWrites];
+    let pending = [...pendingWrites.keys()];
     while (pending.length > 0) {
         await Promise.allSettled(pending);
-        pending = [...pendingWrites];
+        pending = [...pendingWrites.keys()];
     }
+}
+
+/**
+ * Says which writes are still on their way, by destination, for the log.
+ *
+ * @returns {string} For example `MQTT (2), InfluxDB (1)`. Empty when no write is on its way.
+ */
+export function describePendingWrites() {
+    const counts = new Map();
+    for (const destination of pendingWrites.values()) {
+        counts.set(destination, (counts.get(destination) ?? 0) + 1);
+    }
+    return [...counts].map(([destination, count]) => `${destination} (${count})`).join(', ');
 }

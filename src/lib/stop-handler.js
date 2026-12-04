@@ -50,7 +50,14 @@ export const STOP_SIGNALS = ['SIGINT', 'SIGTERM'];
 /** The exit code of a process interrupted by a signal before it had started: 128 + its number. */
 const INTERRUPTED_EXIT_CODES = { SIGINT: 130, SIGTERM: 143 };
 
-/** @type {{ name: string, run: () => (void|Promise<void>), timeoutMs?: number }[]} */
+/**
+ * @type {{
+ *   name: string,
+ *   run: () => (void|Promise<void>),
+ *   timeoutMs?: number,
+ *   unfinished?: () => (string|undefined),
+ * }[]}
+ */
 const stopSteps = [];
 
 /**
@@ -62,10 +69,13 @@ const stopSteps = [];
  * @param {number} [options.timeoutMs] - How long the step may take. A step that takes longer is
  *     given up on, and the next step runs. Without a limit, the step may take all the time that
  *     is left.
+ * @param {() => (string|undefined)} [options.unfinished] - Says what the step was still waiting
+ *     for, when it runs out of time, so that the log can name it. Nothing is logged when it
+ *     returns nothing.
  * @returns {void}
  */
-export function addStopStep(name, run, { timeoutMs } = {}) {
-    stopSteps.push({ name, run, timeoutMs });
+export function addStopStep(name, run, { timeoutMs, unfinished } = {}) {
+    stopSteps.push({ name, run, timeoutMs, unfinished });
 }
 
 /**
@@ -228,15 +238,20 @@ export function registerStopHandler({
                     'timeout'
                 ) {
                     clean = false;
-                    if (!stepLimited) {
+                    logger.warn(
+                        stepLimited
+                            ? `MAIN: Stop step "${step.name}" did not finish within ${step.timeoutMs} ms. Going on with the next one.`
+                            : `MAIN: Stopping took too long, at "${step.name}". Exiting anyway.`
+                    );
+                    const waitingFor = step.unfinished?.();
+                    if (waitingFor) {
                         logger.warn(
-                            `MAIN: Stopping took too long, at "${step.name}". Exiting anyway.`
+                            `MAIN: Stop step "${step.name}" was still waiting for ${waitingFor}.`
                         );
+                    }
+                    if (!stepLimited) {
                         break;
                     }
-                    logger.warn(
-                        `MAIN: Stop step "${step.name}" did not finish within ${step.timeoutMs} ms. Going on with the next one.`
-                    );
                 }
             } catch (err) {
                 logger.error(`MAIN: Stop step "${step.name}" failed: ${err?.message ?? err}`);

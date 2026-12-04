@@ -40,7 +40,7 @@ import { stopAnonUsageReportTimer } from './telemetry.js';
 import { stopConfigVisServer } from './config-visualise.js';
 import { drainEventQueues, stopUdpServers } from './globals/udp-servers.js';
 import { closeInfluxDB } from './globals/influxdb.js';
-import { waitForPendingWrites } from './util/pending-writes.js';
+import { describePendingWrites, waitForPendingWrites } from './util/pending-writes.js';
 
 /**
  * Time limits of the stop steps, in milliseconds.
@@ -165,7 +165,19 @@ export function registerShutdownSteps({ httpServers = [], extensionStop, add = a
             // before the connections they write through are closed.
             await waitForPendingWrites();
         },
-        { timeoutMs: STOP_STEP_TIMEOUTS_MS.queues }
+        {
+            timeoutMs: STOP_STEP_TIMEOUTS_MS.queues,
+            /**
+             * Names the writes still under way. A destination that is down holds its writes:
+             * naming it makes the log point at it rather than at the event queues.
+             *
+             * @returns {string|undefined} The writes, by destination, or nothing.
+             */
+            unfinished: () => {
+                const writes = describePendingWrites();
+                return writes ? `writes to ${writes}` : undefined;
+            },
+        }
     );
 
     add(

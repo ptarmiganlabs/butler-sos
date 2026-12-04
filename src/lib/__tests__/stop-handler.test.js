@@ -219,6 +219,29 @@ describe('registerStopHandler', () => {
         expect(proc.exit).toHaveBeenCalledWith(1);
     });
 
+    test('names what a step that ran out of time was still waiting for', async () => {
+        const { proc, logger } = setUp({ deadlineMs: 5_000 });
+        addStopStep('hang', () => new Promise(() => {}), {
+            timeoutMs: 20,
+            unfinished: () => 'writes to MQTT (1)',
+        });
+        addStopStep('quiet', () => new Promise(() => {}), {
+            timeoutMs: 20,
+            unfinished: () => undefined,
+        });
+
+        proc.emit('SIGTERM', 'SIGTERM');
+        await exited(proc);
+
+        expect(logger.lines).toContain(
+            'warn MAIN: Stop step "hang" was still waiting for writes to MQTT (1).'
+        );
+        expect(logger.lines.filter((line) => line.includes('was still waiting for'))).toHaveLength(
+            1
+        );
+        expect(proc.exit).toHaveBeenCalledWith(1);
+    });
+
     test('lets the deadline win over a longer time limit of a step', async () => {
         const { proc, logger } = setUp({ deadlineMs: 20 });
         addStopStep('hang', () => new Promise(() => {}), { timeoutMs: 5_000 });

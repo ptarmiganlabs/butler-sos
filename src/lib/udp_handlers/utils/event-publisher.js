@@ -36,7 +36,7 @@ export function publishToDestinations(eventData, eventType, publishers) {
         publishers.mqtt
     ) {
         globals.logger.debug(`${eventTypeUpper}: Calling ${eventTypeLower} MQTT posting method`);
-        trackWrite(publishers.mqtt(eventData));
+        trackWrite(publishers.mqtt(eventData), 'MQTT');
     }
 
     // Post to InfluxDB (if enabled)
@@ -48,7 +48,7 @@ export function publishToDestinations(eventData, eventType, publishers) {
         globals.logger.debug(
             `${eventTypeUpper}: Calling ${eventTypeLower} InfluxDB posting method`
         );
-        trackWrite(publishers.influxdb(eventData));
+        trackWrite(publishers.influxdb(eventData), 'InfluxDB');
     }
 
     // Post to New Relic (if enabled)
@@ -60,6 +60,6 @@ export function publishToDestinations(eventData, eventType, publishers) {
         globals.logger.debug(
             `${eventTypeUpper}: Calling ${eventTypeLower} New Relic posting method`
         );
-        trackWrite(publishers.newRelic(eventData));
+        trackWrite(publishers.newRelic(eventData), 'New Relic');
     }
 }

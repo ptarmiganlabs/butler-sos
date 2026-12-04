@@ -1,6 +1,6 @@
 import { describe, expect, test } from '@jest/globals';
 
-import { trackWrite, waitForPendingWrites } from '../pending-writes.js';
+import { describePendingWrites, trackWrite, waitForPendingWrites } from '../pending-writes.js';
 
 /**
  * A write that ends when the test says so.
@@ -62,6 +62,21 @@ describe('pending writes', () => {
 
         second.finish();
         await waiting;
+    });
+
+    test('names the writes on their way by destination, and how many each has', async () => {
+        expect(describePendingWrites()).toBe('');
+
+        const writes = [heldWrite(), heldWrite(), heldWrite()];
+        trackWrite(writes[0].write, 'MQTT');
+        trackWrite(writes[1].write, 'InfluxDB');
+        trackWrite(writes[2].write, 'MQTT');
+
+        expect(describePendingWrites()).toBe('MQTT (2), InfluxDB (1)');
+
+        writes.forEach(({ finish }) => finish());
+        await waitForPendingWrites();
+        expect(describePendingWrites()).toBe('');
     });
 
     test('ignores what is not a promise', async () => {

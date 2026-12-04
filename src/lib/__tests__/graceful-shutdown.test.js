@@ -49,8 +49,10 @@ jest.unstable_mockModule('../globals/udp-servers.js', () => ({
     drainEventQueues: stop('event queues'),
 }));
 jest.unstable_mockModule('../globals/influxdb.js', () => ({ closeInfluxDB: stop('InfluxDB') }));
+const describePendingWrites = jest.fn(() => '');
 jest.unstable_mockModule('../util/pending-writes.js', () => ({
     waitForPendingWrites: stop('writes under way'),
+    describePendingWrites,
 }));
 
 const { registerShutdownSteps, runAll, closeMqttClient, closeHttpServer, STOP_STEP_TIMEOUTS_MS } =
@@ -154,6 +156,16 @@ describe('registerShutdownSteps', () => {
         await steps[2].run();
 
         expect(calls).toEqual(['event queues', 'writes under way']);
+    });
+
+    test('names the writes still under way when processing the events runs out of time', () => {
+        const { unfinished } = registeredSteps()[2].options;
+
+        describePendingWrites.mockReturnValueOnce('MQTT (2), InfluxDB (1)');
+        expect(unfinished()).toBe('writes to MQTT (2), InfluxDB (1)');
+
+        describePendingWrites.mockReturnValueOnce('');
+        expect(unfinished()).toBeUndefined();
     });
 
     test("stops an extension's services with the buffered data, before the connections close", async () => {

@@ -349,7 +349,8 @@ export async function getProxySessionStatsFromSense(
                         // response.request._headers.xvirtualproxy,
                         virtualProxy,
                         JSON.stringify(response.data, null, 2)
-                    )
+                    ),
+                    'MQTT'
                 );
             }
 
@@ -367,7 +368,7 @@ export async function getProxySessionStatsFromSense(
                     'PROXY SESSIONS: Calling user sessions Influxdb posting method'
                 );
 
-                trackWrite(postProxySessionsToInfluxdb(userProxySessionsData));
+                trackWrite(postProxySessionsToInfluxdb(userProxySessionsData), 'InfluxDB');
             }
 
             // Post to New Relic
@@ -380,7 +381,7 @@ export async function getProxySessionStatsFromSense(
                     'PROXY SESSIONS: Calling user sessions New Relic posting method'
                 );
 
-                trackWrite(postProxySessionsToNewRelic(userProxySessionsData));
+                trackWrite(postProxySessionsToNewRelic(userProxySessionsData), 'New Relic');
             }
 
             // Save latest available data for Prometheus

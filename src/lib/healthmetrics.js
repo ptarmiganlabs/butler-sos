@@ -91,19 +91,22 @@ export async function getHealthStatsFromSense(serverName, host, tags, headers, s
             // Post to MQTT
             if (globals.config.get('Butler-SOS.mqttConfig.enable') === true) {
                 globals.logger.debug('HEALTH: Calling HEALTH metrics MQTT posting method');
-                trackWrite(postHealthToMQTT(host, tags.host, response.data));
+                trackWrite(postHealthToMQTT(host, tags.host, response.data), 'MQTT');
             }
 
             // Post to Influxdb
             if (globals.config.get('Butler-SOS.influxdbConfig.enable') === true) {
                 globals.logger.debug('HEALTH: Calling HEALTH metrics Influxdb posting method');
-                trackWrite(postHealthMetricsToInfluxdb(serverName, host, response.data, tags));
+                trackWrite(
+                    postHealthMetricsToInfluxdb(serverName, host, response.data, tags),
+                    'InfluxDB'
+                );
             }
 
             // Post to New Relic
             if (globals.config.get('Butler-SOS.newRelic.enable') === true) {
                 globals.logger.debug('HEALTH: Calling HEALTH metrics New Relic posting method');
-                trackWrite(postHealthMetricsToNewRelic(host, response.data, tags));
+                trackWrite(postHealthMetricsToNewRelic(host, response.data, tags), 'New Relic');
             }
 
             // Save latest available data for Prometheus
