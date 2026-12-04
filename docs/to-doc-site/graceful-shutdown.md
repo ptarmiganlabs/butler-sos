@@ -100,6 +100,7 @@ information: the sockets are closed on purpose.
 | `AUDIT QVD: Writing <n> buffered events before stopping` | info | The same, for the QVD destination. |
 | `AUDIT INFLUX BUFFER: Writing <n> buffered point(s) before stopping` | info | The same, for the InfluxDB audit destination. |
 | `AUDIT PARQUET: <n> buffered events could not be written before stopping, and are lost` | error | The write failed, for example because the disk was full or the folder could not be written to. The reason is in an error line just before this one. Butler SOS goes on stopping, and exits with code 1. The same message exists for `AUDIT QVD` and, with `point(s)`, for `AUDIT INFLUX BUFFER`. |
+| `AUDIT PARQUET: An audit event came in after the buffered events were written at stop, and is lost (<n> so far)` | error | An audit event was still being processed when the time for processing the received events ran out, and reached the Parquet destination after it had written its buffer. That event is not written. The same message exists for `AUDIT QVD`. Butler SOS exits with code 1. |
 | `EVENT COUNTS: Storing the last event counts before stopping` | verbose | The event counts gathered since the last write are written to InfluxDB. |
 | `AUDIT API: Stopped` | info | The audit events API takes no more requests. |
 | `INFLUXDB: Error closing the connection to InfluxDB: <reason>` | warn | Closing the InfluxDB connection failed. With InfluxDB v2, the points the connection still held may not have been written. Butler SOS goes on stopping, and exits with code 1. |

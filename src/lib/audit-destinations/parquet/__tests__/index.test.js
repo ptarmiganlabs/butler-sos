@@ -165,6 +165,25 @@ describe('Parquet Audit Destination', () => {
         );
     });
 
+    test('Logs an event that comes in after the stop as lost, and does not start its timer again', async () => {
+        const event = {
+            eventId: '123',
+            timestamp: '2023-10-27T10:00:00Z',
+            payload: { context: { user: 'user1' }, event: { objectId: 'obj1' } },
+        };
+
+        await parquet.stopAuditParquetDestination();
+        parquet.bufferAuditParquetEvent(event);
+        parquet.bufferAuditParquetEvent(event);
+
+        expect(mockLogger.error).toHaveBeenLastCalledWith(
+            'AUDIT PARQUET: An audit event came in after the buffered events were written at stop, and is lost (2 so far)'
+        );
+        // Nothing was buffered or written, and no flush timer runs.
+        expect(mockFs.writeFileSync).not.toHaveBeenCalled();
+        expect(jest.getTimerCount()).toBe(0);
+    });
+
     test('Stops without writing when nothing is buffered', async () => {
         await parquet.stopAuditParquetDestination();
         expect(mockFs.writeFileSync).not.toHaveBeenCalled();
