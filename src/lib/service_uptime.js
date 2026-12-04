@@ -4,6 +4,7 @@ import { Duration } from 'luxon';
 import globals from '../globals.js';
 import { postButlerSOSMemoryUsageToInfluxdb } from './influxdb/index.js';
 import { postButlerSOSUptimeToNewRelic } from './post-to-new-relic.js';
+import { trackWrite } from './util/pending-writes.js';
 
 /** The running uptime schedule, if there is one: `later.setInterval`'s handle. */
 let uptimeSchedule = null;
@@ -130,27 +131,33 @@ export function serviceUptimeStart() {
                 true &&
             enableInfluxDB === true
         ) {
-            postButlerSOSMemoryUsageToInfluxdb({
-                instanceTag: butlerSosMemoryInfluxTag,
-                heapUsedMByte,
-                heapTotalMByte,
-                externalMemoryMByte,
-                processMemoryMByte,
-            });
+            trackWrite(
+                postButlerSOSMemoryUsageToInfluxdb({
+                    instanceTag: butlerSosMemoryInfluxTag,
+                    heapUsedMByte,
+                    heapTotalMByte,
+                    externalMemoryMByte,
+                    processMemoryMByte,
+                }),
+                'InfluxDB'
+            );
         }
 
         // Send to New Relic
         if (globals.config.get('Butler-SOS.uptimeMonitor.storeNewRelic.enable') === true) {
-            postButlerSOSUptimeToNewRelic({
-                intervalMillisec,
-                heapUsed,
-                heapTotal,
-                externalMemory,
-                processMemory,
-                startIterations,
-                uptimeMilliSec,
-                uptimeString,
-            });
+            trackWrite(
+                postButlerSOSUptimeToNewRelic({
+                    intervalMillisec,
+                    heapUsed,
+                    heapTotal,
+                    externalMemory,
+                    processMemory,
+                    startIterations,
+                    uptimeMilliSec,
+                    uptimeString,
+                }),
+                'New Relic'
+            );
         }
     }, later.parse.text(uptimeInterval));
 }

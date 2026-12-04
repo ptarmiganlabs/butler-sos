@@ -42,7 +42,7 @@ data already accepted is written.
 | --- | --- |
 | 1. Stop taking in events | Closes the UDP servers for user events and log events, and the audit events API. A request to the audit API that is being answered finishes first. |
 | 2. Stop the pollers and timers | Stops polling the Qlik Sense health check API, user sessions and app names, and stops the heartbeat, uptime monitor and other timers. A poll that is under way gets half a second to finish, so that what it has fetched is passed on. After that its request to Qlik Sense is cancelled, and the servers it has not reached yet are skipped. The request for app names cannot be cancelled: Butler SOS stops waiting for it instead, and keeps the app names it already had. |
-| 3. Process the events already received | Works through the events left in the user event, log event and audit event queues, and waits for the writes to InfluxDB, MQTT and New Relic that these events and the last polls started. |
+| 3. Process the events already received | Works through the events left in the user event, log event and audit event queues, and waits for the writes to InfluxDB, MQTT and New Relic that these events, the last polls and the uptime monitor started. |
 | 4. Write buffered data | Writes the audit events buffered for InfluxDB, Parquet and QVD, the event counts, and the queue metrics. |
 | 5. Close connections | Closes the connections to InfluxDB and MQTT, and the web servers for Prometheus, the config visualisation and the Docker health check. |
 
