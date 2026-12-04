@@ -441,7 +441,8 @@ registerShutdownSteps({
               try {
                   await runBeforeStop(extensions);
               } catch (err) {
-                  throw new Error(redactSensitivePatterns(globals.getErrorMessage(err)));
+                  // The message only, not a stack: it goes into the stop step's one-line error.
+                  throw new Error(redactSensitivePatterns(err?.message ?? String(err)));
               }
           }
         : undefined,
