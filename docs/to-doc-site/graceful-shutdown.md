@@ -140,5 +140,10 @@ monitoring: a 1 says that the log is worth a look.
   how it has always been, and keeping restarts short keeps the gap short.
 - **A destination that is down when Butler SOS stops** cannot receive the buffered data. Butler
   SOS tries to write it within the time limits above, logs what could not be written, and stops.
+- **Event counts are only stored when `rejectedEventCount` is turned on.** Butler SOS writes
+  the event counts to InfluxDB, on their timer and when it stops, only when
+  `Butler-SOS.qlikSenseEvents.rejectedEventCount.enable` is `true`. With only
+  `Butler-SOS.qlikSenseEvents.eventCount.enable` on, they are not written to InfluxDB, when
+  Butler SOS stops or at any other time. This is how it has been in earlier versions too.
 - **A forced kill** (`docker kill`, `kill -9`, ending the process in Task Manager, a power cut)
   gives Butler SOS no chance to write anything, as before.
