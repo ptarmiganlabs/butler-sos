@@ -4,6 +4,7 @@ import axios from 'axios';
 import globals from '../globals.js';
 import { logError } from './log-error.js';
 import { getConfigArray } from './util/config-utils.js';
+import { newRelicAccountsForLog } from './util/new-relic-accounts.js';
 
 // const sessionAppPrefix = 'SessionApp';
 
@@ -299,7 +300,7 @@ export async function postHealthMetricsToNewRelic(_host, body, tags) {
         }
 
         globals.logger.debug(
-            `HEALTH METRICS NEW RELIC: Complete New Relic config=${JSON.stringify(nrAccounts)}`
+            `HEALTH METRICS NEW RELIC: Complete New Relic config=${JSON.stringify(newRelicAccountsForLog(nrAccounts))}`
         );
 
         for (const accountName of getConfigArray(
@@ -315,7 +316,7 @@ export async function postHealthMetricsToNewRelic(_host, body, tags) {
             // Is there any config available for the current account?
             const newRelicConfig = nrAccounts.filter((item) => item.accountName === accountName);
             globals.logger.debug(
-                `HEALTH METRICS NEW RELIC: New Relic config=${JSON.stringify(newRelicConfig)}`
+                `HEALTH METRICS NEW RELIC: New Relic config=${JSON.stringify(newRelicAccountsForLog(newRelicConfig))}`
             );
 
             if (newRelicConfig.length === 0) {
@@ -458,7 +459,7 @@ export async function postProxySessionsToNewRelic(userSessions) {
             nrAccounts = [];
         }
         globals.logger.debug(
-            `PROXY SESSIONS NEW RELIC: Complete New Relic config=${JSON.stringify(nrAccounts)}`
+            `PROXY SESSIONS NEW RELIC: Complete New Relic config=${JSON.stringify(newRelicAccountsForLog(nrAccounts))}`
         );
 
         for (const accountName of getConfigArray(
@@ -474,7 +475,7 @@ export async function postProxySessionsToNewRelic(userSessions) {
             // Is there any config available for the current account?
             const newRelicConfig = nrAccounts.filter((item) => item.accountName === accountName);
             globals.logger.debug(
-                `PROXY SESSIONS NEW RELIC: New Relic config=${JSON.stringify(newRelicConfig)}`
+                `PROXY SESSIONS NEW RELIC: New Relic config=${JSON.stringify(newRelicAccountsForLog(newRelicConfig))}`
             );
 
             if (newRelicConfig.length === 0) {
@@ -646,7 +647,7 @@ export async function postButlerSOSUptimeToNewRelic(fields) {
             nrAccounts = [];
         }
         globals.logger.debug(
-            `UPTIME NEW RELIC: Complete New Relic config=${JSON.stringify(nrAccounts)}`
+            `UPTIME NEW RELIC: Complete New Relic config=${JSON.stringify(newRelicAccountsForLog(nrAccounts))}`
         );
 
         for (const accountName of getConfigArray(
@@ -660,7 +661,7 @@ export async function postButlerSOSUptimeToNewRelic(fields) {
             // Is there any config available for the current account?
             const newRelicConfig = nrAccounts.filter((item) => item.accountName === accountName);
             globals.logger.debug(
-                `UPTIME NEW RELIC: New Relic config=${JSON.stringify(newRelicConfig)}`
+                `UPTIME NEW RELIC: New Relic config=${JSON.stringify(newRelicAccountsForLog(newRelicConfig))}`
             );
 
             if (newRelicConfig.length === 0) {
@@ -792,7 +793,7 @@ export async function postUserEventToNewRelic(msg) {
             nrAccounts = [];
         }
         globals.logger.debug(
-            `USER EVENT NEW RELIC: Complete New Relic config=${JSON.stringify(nrAccounts)}`
+            `USER EVENT NEW RELIC: Complete New Relic config=${JSON.stringify(newRelicAccountsForLog(nrAccounts))}`
         );
 
         for (const accountName of getConfigArray(
@@ -806,7 +807,7 @@ export async function postUserEventToNewRelic(msg) {
             // Is there any config available for the current account?
             const newRelicConfig = nrAccounts.filter((item) => item.accountName === accountName);
             globals.logger.debug(
-                `USER EVENT NEW RELIC: New Relic config=${JSON.stringify(newRelicConfig)}`
+                `USER EVENT NEW RELIC: New Relic config=${JSON.stringify(newRelicAccountsForLog(newRelicConfig))}`
             );
 
             if (newRelicConfig.length === 0) {
@@ -1075,7 +1076,7 @@ export async function postLogEventToNewRelic(msg) {
                 nrAccounts = [];
             }
             globals.logger.debug(
-                `LOG EVENT NEW RELIC: Complete New Relic config=${JSON.stringify(nrAccounts)}`
+                `LOG EVENT NEW RELIC: Complete New Relic config=${JSON.stringify(newRelicAccountsForLog(nrAccounts))}`
             );
 
             for (const accountName of getConfigArray(
@@ -1093,7 +1094,7 @@ export async function postLogEventToNewRelic(msg) {
                     (item) => item.accountName === accountName
                 );
                 globals.logger.debug(
-                    `LOG EVENT NEW RELIC: New Relic config=${JSON.stringify(newRelicConfig)}`
+                    `LOG EVENT NEW RELIC: New Relic config=${JSON.stringify(newRelicAccountsForLog(newRelicConfig))}`
                 );
 
                 if (newRelicConfig.length === 0) {

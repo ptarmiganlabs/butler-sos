@@ -1093,4 +1093,177 @@ describe('post-to-new-relic', () => {
             );
         });
     });
+
+    // #1697: the debug lines in every posting function used to stringify whole account
+    // objects, insertApiKey included. Each case below runs one exported function down its
+    // posting path with two accounts configured, one of them a destination, and checks that no
+    // log call at any level carries either key, while the debug output still names the accounts.
+    describe('never logs an insert API key (#1697)', () => {
+        const KEY_MARKER = 'NRAK-SENTINEL-1697';
+        const DESTINATION_KEY = `${KEY_MARKER}-DESTINATION`;
+        const credentials = [
+            { accountName: 'account1', accountId: '12345', insertApiKey: DESTINATION_KEY },
+            { accountName: 'account2', accountId: '67890', insertApiKey: `${KEY_MARKER}-OTHER` },
+        ];
+
+        /**
+         * Everything passed to any method of the mocked logger, as one string.
+         *
+         * @returns {string} The arguments of every logger call, one call per line.
+         */
+        const allLoggedText = () =>
+            Object.values(globals.logger)
+                .filter((method) => jest.isMockFunction(method))
+                .flatMap((method) => method.mock.calls)
+                .map((args) =>
+                    args
+                        .map((arg) => (typeof arg === 'string' ? arg : JSON.stringify(arg)))
+                        .join(' ')
+                )
+                .join('\n');
+
+        const cases = [
+            {
+                name: 'postHealthMetricsToNewRelic',
+                config: {
+                    'Butler-SOS.newRelic.metric.url': 'https://metric-api.newrelic.com/metric/v1',
+                    'Butler-SOS.newRelic.metric.dynamic.engine.memory.enable': true,
+                    'Butler-SOS.serversToMonitor.pollingInterval': 5000,
+                    'Butler-SOS.userEvents.sendToNewRelic.destinationAccount': ['account1'],
+                },
+                run: () =>
+                    newRelic.postHealthMetricsToNewRelic(
+                        'server1.example.com',
+                        {
+                            started: '20240101T120000',
+                            mem: { committed: 1024, allocated: 512, free: 256 },
+                            cpu: { total: 45.5 },
+                            apps: {
+                                calls: 100,
+                                selections: 50,
+                                active_docs: [],
+                                loaded_docs: [],
+                                in_memory_docs: [],
+                            },
+                            session: { active: 5, total: 10 },
+                            users: { active: 3, total: 8 },
+                            saturated: false,
+                            cache: {
+                                hits: 100,
+                                lookups: 120,
+                                added: 5,
+                                replaced: 2,
+                                bytes_added: 1024,
+                            },
+                        },
+                        { host: 'server1.example.com', server_name: 'Qlik1' }
+                    ),
+            },
+            {
+                name: 'postProxySessionsToNewRelic',
+                config: {
+                    'Butler-SOS.newRelic.metric.dynamic.proxy.sessions.enable': true,
+                    'Butler-SOS.newRelic.metric.url': 'https://metric-api.newrelic.com/metric/v1',
+                    'Butler-SOS.userEvents.sendToNewRelic.destinationAccount': ['account1'],
+                    'Butler-SOS.userSessions.pollingInterval': 5000,
+                },
+                run: () =>
+                    newRelic.postProxySessionsToNewRelic({
+                        host: 'host1.example.com',
+                        virtualProxy: 'default',
+                        sessionCount: 25,
+                        datapointNewRelic: {
+                            butlersos_user_session_summary_total: {
+                                value: 25,
+                                attributes: {
+                                    host: 'host1.example.com',
+                                    virtual_proxy: 'default',
+                                },
+                            },
+                        },
+                    }),
+            },
+            {
+                name: 'postButlerSOSUptimeToNewRelic',
+                config: {
+                    'Butler-SOS.uptimeMonitor.storeNewRelic.destinationAccount': ['account1'],
+                    'Butler-SOS.uptimeMonitor.storeNewRelic.metric.dynamic.butlerMemoryUsage.enable': true,
+                    'Butler-SOS.newRelic.metric.url': 'https://metric-api.newrelic.com/metric/v1',
+                },
+                run: () =>
+                    newRelic.postButlerSOSUptimeToNewRelic({
+                        intervalMillisec: 30000,
+                        heapUsed: 50000000,
+                        heapTotal: 100000000,
+                        externalMemory: 5000000,
+                        processMemory: 120000000,
+                        uptimeMillisec: 86400000,
+                    }),
+            },
+            {
+                name: 'postUserEventToNewRelic',
+                config: {
+                    'Butler-SOS.newRelic.event.url': 'https://insights-collector.newrelic.com/',
+                    'Butler-SOS.userEvents.sendToNewRelic.destinationAccount': ['account1'],
+                },
+                run: () =>
+                    newRelic.postUserEventToNewRelic({
+                        userId: 'testuser',
+                        userDirectory: 'DOMAIN',
+                        session: { sessionId: 'session123', virtualProxy: 'header' },
+                        source: { engine: true, proxy: false, repository: false },
+                        ts_iso: '2024-01-01T12:00:00.000Z',
+                    }),
+            },
+            {
+                name: 'postLogEventToNewRelic',
+                config: {
+                    'Butler-SOS.newRelic.event.url': 'https://insights-collector.newrelic.com/',
+                    'Butler-SOS.logEvents.sendToNewRelic.source.engine.enable': true,
+                    'Butler-SOS.logEvents.sendToNewRelic.source.engine.logLevel.error': true,
+                    'Butler-SOS.logEvents.sendToNewRelic.destinationAccount': ['account1'],
+                },
+                run: () =>
+                    newRelic.postLogEventToNewRelic({
+                        source: 'qseow-engine',
+                        level: 'ERROR',
+                        host: 'server1.example.com',
+                    }),
+            },
+        ];
+
+        test.each(cases)(
+            '$name logs account names and ids, never keys',
+            async ({ config, run }) => {
+                const settings = {
+                    ...config,
+                    'Butler-SOS.thirdPartyToolsCredentials.newRelic': credentials,
+                };
+                // has() follows get() through the beforeEach implementation.
+                globals.config.get.mockImplementation((path) => settings[path]);
+                axios.post.mockResolvedValue({ status: 200, statusText: 'OK' });
+
+                await run();
+
+                // The posting path ran, and still sends the destination's key to New Relic. Without
+                // this, a case that never reached the account loop would pass vacuously.
+                expect(axios.post).toHaveBeenCalledWith(
+                    expect.any(String),
+                    expect.anything(),
+                    expect.objectContaining({
+                        headers: expect.objectContaining({ 'Api-Key': DESTINATION_KEY }),
+                    })
+                );
+
+                // No log call, at any level, holds either key.
+                expect(allLoggedText()).not.toContain(KEY_MARKER);
+
+                // The debug lines still say which accounts are configured and used.
+                const debugText = globals.logger.debug.mock.calls.map(([msg]) => msg).join('\n');
+                expect(debugText).toContain('Complete New Relic config=');
+                expect(debugText).toContain('"accountName":"account1","accountId":"12345"');
+                expect(debugText).toContain('"accountName":"account2","accountId":"67890"');
+            }
+        );
+    });
 });

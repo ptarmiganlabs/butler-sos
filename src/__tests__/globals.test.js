@@ -326,6 +326,35 @@ describe('globals', () => {
         expect(settings.logger).toBeDefined();
     });
 
+    test('init should log New Relic accounts without their insert API keys (#1697)', async () => {
+        mockFsAccessSync.mockReturnValue(undefined);
+        jest.spyOn(process, 'exit').mockImplementation(() => {});
+
+        // The config mock is shared by every test in this file: put the original list back.
+        const credentials = config['Butler-SOS'].thirdPartyToolsCredentials;
+        const originalAccounts = credentials.newRelic;
+        credentials.newRelic = [
+            { accountName: 'nr-account', accountId: '4242', insertApiKey: 'NRAK-SENTINEL-1697' },
+        ];
+
+        try {
+            const settings = new Settings();
+            settings.config = config;
+
+            await settings.init();
+
+            const verboseText = settings.logger.verbose.mock.calls
+                .map(([msg]) => String(msg))
+                .join('\n');
+            expect(verboseText).not.toContain('NRAK-SENTINEL-1697');
+            // The line is still written, and still says which account is configured.
+            expect(verboseText).toContain('"accountName": "nr-account"');
+            expect(verboseText).toContain('"accountId": "4242"');
+        } finally {
+            credentials.newRelic = originalAccounts;
+        }
+    });
+
     test('init should initialize InfluxDB v1', async () => {
         const settings = new Settings();
         settings.config = config;
