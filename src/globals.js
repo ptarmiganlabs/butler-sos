@@ -19,6 +19,7 @@ import { initHostInfo } from './lib/globals/host-info.js';
 import { extensions } from '#extensions';
 import { createStartContext, isExpectedFailure, runBeforeStart } from './lib/extensions/apply.js';
 import { redactSensitivePatterns } from './lib/secret-patterns.js';
+import { newRelicAccountsForLog } from './lib/util/new-relic-accounts.js';
 
 let instance = null;
 
@@ -142,10 +143,13 @@ export class Settings {
             process.exit(1);
         }
 
-        // Verbose: Show what New Relic account names/API keys/account IDs have been defined (on command line or in config file)
+        // Verbose: show which New Relic accounts are defined, on the command line or in the config
+        // file. Names and ids only: the insert API keys stay out of the log (#1697).
         this.logger.verbose(
-            `New Relic account names/API keys/account IDs (via command line or config file): ${JSON.stringify(
-                this.config['Butler-SOS'].thirdPartyToolsCredentials.newRelic,
+            `New Relic accounts (via command line or config file; API keys are not logged): ${JSON.stringify(
+                newRelicAccountsForLog(
+                    this.config['Butler-SOS'].thirdPartyToolsCredentials.newRelic
+                ),
                 null,
                 2
             )}`
