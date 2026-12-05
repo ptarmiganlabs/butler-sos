@@ -316,7 +316,7 @@ function applyCommandLineOverrides(settings, config) {
  *     file's path.
  * @param {object} config - The loaded config, changed in place.
  * @param {{info: (message: string) => void, warn: (message: string) => void}} log - Where the
- *     lines about what was changed go.
+ *     lines about what was changed go, and the application checks' warnings.
  * @returns {Promise<import('../config-error-format.js').ConfigProblem[]>} What is wrong with the
  *     config; empty when it is valid.
  */
@@ -367,6 +367,7 @@ async function finishLoadedConfig(settings, config, log) {
         configFile: settings.configFile,
         // A config check may run where the Qlik Sense host cannot be looked up, e.g. in CI.
         unresolvedHostIsWarning: settings.options.checkConfig === true,
+        log,
     });
     return appCheck.valid ? [] : appCheck.errors;
 }
