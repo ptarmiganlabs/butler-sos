@@ -266,7 +266,11 @@ export async function setupConfigVisServer(logger, config) {
                     butlerConfigYaml,
                 });
 
-                globals.logger.debug(`CONFIG VIS: Rendered text: ${renderedText}`);
+                // Log only the page's length. With obfuscate off, the page holds every secret in
+                // the config (#1546).
+                globals.logger.debug(
+                    `CONFIG VIS: Rendered config page, ${renderedText.length} characters`
+                );
 
                 // Send reply as HTML
                 reply
