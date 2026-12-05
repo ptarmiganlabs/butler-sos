@@ -111,6 +111,8 @@ When the reload was asked for by the file watch, the first line ends with
 - **The config file is the same file.** A reload reads the file Butler SOS started with.
 - **The day's error counts carry on.** The error counts that `Butler-SOS.errorTracking` keeps,
   and summarises in the log at midnight UTC, are not reset by a reload.
+- **The uptime counts from when Butler SOS started**, also when a reload is what turns
+  `Butler-SOS.uptimeMonitor` on.
 - **Anonymous telemetry carries on, on its schedule.** A reload sends no extra report. A reload
   that turns `Butler-SOS.anonTelemetry` off stops the reports.
 - **The startup banner** (version, host, memory) is not logged again.
