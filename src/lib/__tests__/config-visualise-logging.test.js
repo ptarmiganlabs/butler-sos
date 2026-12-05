@@ -1,4 +1,4 @@
-import { jest, describe, test, expect, afterEach } from '@jest/globals';
+import { jest, describe, test, expect, beforeEach, afterEach } from '@jest/globals';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -63,10 +63,18 @@ const allLoggedText = () =>
 
 describe('config visualisation page, with obfuscate off', () => {
     let server;
+    let exitSpy;
+
+    // setupConfigVisServer calls process.exit(1) when it cannot listen. The request below goes
+    // through inject(), which needs no socket, so a failed listen must not end the Jest worker.
+    beforeEach(() => {
+        exitSpy = jest.spyOn(process, 'exit').mockImplementation(() => {});
+    });
 
     afterEach(async () => {
         await server?.close();
         server = undefined;
+        exitSpy.mockRestore();
     });
 
     test('serves the un-masked config, but logs only the page length', async () => {
