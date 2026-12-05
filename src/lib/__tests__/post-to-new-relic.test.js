@@ -1338,4 +1338,94 @@ describe('post-to-new-relic', () => {
             }
         );
     });
+
+    // #1696: a proxy session id works as the user's session cookie, so the debug lines leave it
+    // out. It is still sent to New Relic as before.
+    describe('never logs proxy session ids (#1696)', () => {
+        const SESSION_MARKER = 'SESSION-SENTINEL-1696';
+        const credentials = [
+            { accountName: 'account1', accountId: '12345', insertApiKey: 'NRAK-TEST' },
+        ];
+
+        /**
+         * Everything passed to any method of the mocked logger, as one string.
+         *
+         * @returns {string} The arguments of every logger call, one call per line.
+         */
+        const allLoggedText = () =>
+            Object.values(globals.logger)
+                .flatMap((method) => method.mock.calls)
+                .map((args) => args.map(String).join(' '))
+                .join('\n');
+
+        test('postProxySessionsToNewRelic leaves out the per-session data points', async () => {
+            const settings = {
+                'Butler-SOS.newRelic.metric.dynamic.proxy.sessions.enable': true,
+                'Butler-SOS.newRelic.metric.url': 'https://metric-api.newrelic.com/metric/v1',
+                'Butler-SOS.userEvents.sendToNewRelic.destinationAccount': ['account1'],
+                'Butler-SOS.userSessions.pollingInterval': 5000,
+                'Butler-SOS.thirdPartyToolsCredentials.newRelic': credentials,
+            };
+            globals.config.get.mockImplementation((path) => settings[path]);
+            axios.post.mockResolvedValue({ status: 200, statusText: 'OK' });
+
+            await newRelic.postProxySessionsToNewRelic({
+                host: 'host1.example.com',
+                virtualProxy: 'default',
+                sessionCount: 1,
+                datapointInfluxdb: [
+                    {
+                        measurement: 'user_session_details',
+                        tags: { user_session_id: SESSION_MARKER },
+                        fields: { session_id: SESSION_MARKER },
+                    },
+                ],
+                datapointNewRelic: {
+                    butlersos_user_session_summary_total: {
+                        value: 1,
+                        attributes: { host: 'host1.example.com', virtual_proxy: 'default' },
+                    },
+                },
+            });
+
+            expect(axios.post).toHaveBeenCalled();
+            const debugText = globals.logger.debug.mock.calls.map(([msg]) => msg).join('\n');
+            expect(debugText).toContain('PROXY SESSIONS NEW RELIC: User sessions:');
+            expect(debugText).toContain('"sessionCount":1');
+            expect(allLoggedText()).not.toContain(SESSION_MARKER);
+        });
+
+        test('postLogEventToNewRelic leaves the proxy session id out of the logged payload', async () => {
+            const settings = {
+                'Butler-SOS.newRelic.event.url': 'https://insights-collector.newrelic.com/',
+                'Butler-SOS.logEvents.sendToNewRelic.source.engine.enable': true,
+                'Butler-SOS.logEvents.sendToNewRelic.source.engine.logLevel.error': true,
+                'Butler-SOS.logEvents.sendToNewRelic.destinationAccount': ['account1'],
+                'Butler-SOS.thirdPartyToolsCredentials.newRelic': credentials,
+            };
+            globals.config.get.mockImplementation((path) => settings[path]);
+            axios.post.mockResolvedValue({ status: 200, statusText: 'OK' });
+
+            await newRelic.postLogEventToNewRelic({
+                source: 'qseow-engine',
+                level: 'ERROR',
+                host: 'server1.example.com',
+                proxy_session_id: SESSION_MARKER,
+            });
+
+            // New Relic still gets the id.
+            expect(axios.post).toHaveBeenCalledWith(
+                expect.any(String),
+                expect.objectContaining({ qs_proxy_session_id: SESSION_MARKER }),
+                expect.anything()
+            );
+            const debugText = globals.logger.debug.mock.calls.map(([msg]) => msg).join('\n');
+            expect(debugText).toContain('LOG EVENT NEW RELIC: Payload:');
+            expect(allLoggedText()).not.toContain(SESSION_MARKER);
+
+            // The event URL line is labelled as a log event, not a user event.
+            expect(debugText).toContain('LOG EVENT NEW RELIC: Event API url=');
+            expect(allLoggedText()).not.toContain('USER EVENT NEW RELIC');
+        });
+    });
 });

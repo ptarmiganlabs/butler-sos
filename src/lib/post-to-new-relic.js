@@ -391,8 +391,12 @@ export async function postHealthMetricsToNewRelic(_host, body, tags) {
  * @returns {Promise<void>} Promise that resolves when data has been posted to New Relic
  */
 export async function postProxySessionsToNewRelic(userSessions) {
+    // Leave out datapointInfluxdb: it holds each session's id, which works as the user's session
+    // cookie (#1696).
     globals.logger.debug(
-        `PROXY SESSIONS NEW RELIC: User sessions: ${JSON.stringify(userSessions)}`
+        `PROXY SESSIONS NEW RELIC: User sessions: ${JSON.stringify(userSessions, (key, value) =>
+            key === 'datapointInfluxdb' ? undefined : value
+        )}`
     );
 
     try {
@@ -1105,8 +1109,13 @@ export async function postLogEventToNewRelic(msg) {
             const payload = { ...attributes };
             payload.eventType = 'qs_logEvent';
 
+            // Leave out the proxy session id: it works as the user's session cookie (#1696).
             globals.logger.debug(
-                `LOG EVENT NEW RELIC: Payload: ${JSON.stringify(payload, null, 2)}`
+                `LOG EVENT NEW RELIC: Payload: ${JSON.stringify(
+                    { ...payload, qs_proxy_session_id: undefined },
+                    null,
+                    2
+                )}`
             );
 
             // Preapare call to remote host
@@ -1164,7 +1173,7 @@ export async function postLogEventToNewRelic(msg) {
                 } else {
                     // Build final URL
                     const eventUrl = `${tmpUrl}v1/accounts/${newRelicConfig[0].accountId}/events`;
-                    globals.logger.debug(`USER EVENT NEW RELIC: Event API url=${eventUrl}`);
+                    globals.logger.debug(`LOG EVENT NEW RELIC: Event API url=${eventUrl}`);
 
                     // Each account has its own try, so a failed post still lets the next account
                     // receive the event.
