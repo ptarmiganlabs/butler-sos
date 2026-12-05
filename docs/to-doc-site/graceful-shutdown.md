@@ -19,7 +19,8 @@ This applies to every way of stopping Butler SOS:
 Nothing needs to be configured. The behaviour is on by default.
 
 **When the console goes away** while Butler SOS runs, for example because its terminal was closed
-or the program reading its output ended, Butler SOS stops writing to it. With
+or the program reading its output ended, what Butler SOS writes to it is lost, and the errors this
+gives are ignored. With
 `Butler-SOS.fileLogging` on, it carries on, and says so once in its log files. With file logging
 off, it carries on in a terminal, where closing the terminal stops it as above. Anywhere else, such
 as in a Docker container where the console is the log, nothing would record what it logs, so it

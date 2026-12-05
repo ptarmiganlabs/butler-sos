@@ -7,23 +7,24 @@
  * failure is an uncaught exception, and the uncaught exception handler itself writes to the
  * console again.
  *
- * Any error on these streams is taken to mean that the console is gone: a stream that has failed
- * once is not written to again anyway. Writes to it are dropped from then on, and the first error
- * decides what happens:
+ * Any error on these streams is taken to mean that the console is gone. Node keeps standard output
+ * and standard error open after a failed write, so what Butler SOS logs is still written to them,
+ * and each write fails again. Their errors are ignored from then on, and only the first decides
+ * what happens:
  *
  * - with file logging on, Butler SOS carries on, logging to its log files, and says so there;
  * - otherwise, in a terminal, Butler SOS carries on without a console. Closing a terminal sends
  *   SIGHUP, which stops Butler SOS with the stop steps, and those must be able to finish;
  * - otherwise nothing would record what Butler SOS logs, as in a Docker container with file
  *   logging off, where the console is the log. Butler SOS exits with code 1, as it did before
- *   writes to a lost console were dropped, so that a restart policy starts it again.
+ *   errors from a lost console were ignored, so that a restart policy starts it again.
  */
 
 import { handleUncaughtException } from './process-safety-net.js';
 
 /**
- * Drops writes to standard output and standard error once they have failed, and acts on the
- * first failure as the module describes.
+ * Ignores the errors of failed writes to standard output and standard error, and acts on the
+ * first as the module describes.
  *
  * @param {object} [options] - Options, for tests.
  * @param {object[]} [options.streams] - The console streams.

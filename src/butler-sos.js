@@ -148,9 +148,10 @@ async function mainScript() {
 // ---------------------------------------------------------------------------
 registerProcessSafetyNet();
 
-// A console that has gone away, such as a closed terminal window, is written to no more, rather
-// than each failed write becoming an uncaught exception. What is logged to files still is. When
-// nothing else records the log, outside a terminal, Butler SOS exits with code 1 instead.
+// Writes to a console that has gone away, such as a closed terminal window, fail, and their errors
+// are ignored, rather than each one becoming an uncaught exception. What is logged to files still
+// is written. When nothing else records the log, outside a terminal, Butler SOS exits with code 1
+// instead.
 dropWritesToLostConsole();
 
 // Ctrl+C and SIGTERM stop Butler SOS cleanly: it logs that it is stopping and that it stopped, and
