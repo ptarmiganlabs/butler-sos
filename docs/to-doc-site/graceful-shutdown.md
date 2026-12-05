@@ -18,6 +18,13 @@ This applies to every way of stopping Butler SOS:
 
 Nothing needs to be configured. The behaviour is on by default.
 
+**When the console goes away** while Butler SOS runs, for example because its terminal was closed
+or the program reading its output ended, Butler SOS stops writing to it. With
+`Butler-SOS.fileLogging` on, it carries on, and says so once in its log files. With file logging
+off, it carries on in a terminal, where closing the terminal stops it as above. Anywhere else, such
+as in a Docker container where the console is the log, nothing would record what it logs, so it
+exits with code 1, and a restart policy starts it again.
+
 ---
 
 ## What was lost before
@@ -120,6 +127,7 @@ information: the sockets are closed on purpose.
 | `MAIN: Received <signal> again while stopping. Exiting now.` | warn | A second Ctrl+C or SIGTERM came later than that. Butler SOS exits at once, with code 1, without finishing the stop. |
 | `MAIN: Stopping took too long, at "<step>". Exiting anyway.` | warn | The 6.5 seconds for all steps ran out. Butler SOS exits with code 1. |
 | `MAIN: Butler SOS stopped, but not every stop step finished.` | warn | The last line of a stop where a step failed or ran out of time. Exit code 1. A stop that comes while a config reload stops the services counts the reload's steps too. |
+| `MAIN: The console Butler SOS writes to has gone away (<code>). Butler SOS carries on, and logs to its log files only.` | warn | The console went away, and file logging is on. Butler SOS keeps running. `<code>` is the error the console gave, such as `EIO` or `EPIPE`. |
 
 ---
 

@@ -1,4 +1,4 @@
-import { describe, expect, test } from '@jest/globals';
+import { describe, expect, jest, test } from '@jest/globals';
 import { Writable } from 'stream';
 
 import { dropWritesToLostConsole } from '../lost-console.js';
@@ -23,11 +23,28 @@ const lostConsole = () =>
  */
 const nextTicks = () => new Promise((resolve) => setImmediate(resolve));
 
+/**
+ * The globals, as far as a lost console needs them.
+ *
+ * @param {boolean} fileLogging - Butler-SOS.fileLogging.
+ * @returns {object} The globals.
+ */
+const settingsWith = (fileLogging) => ({
+    logger: { warn: jest.fn() },
+    config: { get: (key) => (key === 'Butler-SOS.fileLogging' ? fileLogging : undefined) },
+});
+
 describe('dropWritesToLostConsole', () => {
-    test('a write to a lost console throws nothing, then or later', async () => {
+    test('with file logging on, a write to a lost console throws nothing, and the log files say so once', async () => {
         const stdout = lostConsole();
         const stderr = lostConsole();
-        dropWritesToLostConsole({ streams: [stdout, stderr] });
+        const settings = settingsWith(true);
+        const crash = jest.fn();
+        dropWritesToLostConsole({
+            streams: [stdout, stderr],
+            loadSettings: async () => settings,
+            crash,
+        });
 
         expect(() => stdout.write('a log line\n')).not.toThrow();
         expect(() => stderr.write('an error\n')).not.toThrow();
@@ -37,6 +54,63 @@ describe('dropWritesToLostConsole', () => {
 
         expect(stdout.destroyed).toBe(true);
         expect(stderr.destroyed).toBe(true);
+        expect(settings.logger.warn).toHaveBeenCalledTimes(1);
+        expect(settings.logger.warn).toHaveBeenCalledWith(
+            'MAIN: The console Butler SOS writes to has gone away (EIO). Butler SOS carries on, and logs to its log files only.'
+        );
+        expect(crash).not.toHaveBeenCalled();
+    });
+
+    test('with file logging off, in a terminal, Butler SOS carries on, for the stop that closing it starts', async () => {
+        const stdout = Object.assign(lostConsole(), { isTTY: true });
+        const crash = jest.fn();
+        dropWritesToLostConsole({
+            streams: [stdout],
+            loadSettings: async () => settingsWith(false),
+            crash,
+        });
+
+        stdout.write('a log line\n');
+        await nextTicks();
+
+        expect(crash).not.toHaveBeenCalled();
+    });
+
+    test('with file logging off, outside a terminal, Butler SOS exits, as nothing else records its log', async () => {
+        const stdout = lostConsole();
+        const stderr = lostConsole();
+        const settings = settingsWith(false);
+        const crash = jest.fn();
+        dropWritesToLostConsole({
+            streams: [stdout, stderr],
+            loadSettings: async () => settings,
+            crash,
+        });
+
+        stdout.write('a log line\n');
+        stderr.write('an error\n');
+        await nextTicks();
+
+        expect(crash).toHaveBeenCalledTimes(1);
+        expect(crash).toHaveBeenCalledWith(expect.objectContaining({ code: 'EIO' }));
+        expect(settings.logger.warn).not.toHaveBeenCalled();
+    });
+
+    test('before the globals can be had, it acts as with file logging off', async () => {
+        const stdout = lostConsole();
+        const crash = jest.fn();
+        dropWritesToLostConsole({
+            streams: [stdout],
+            loadSettings: async () => {
+                throw new Error('not loaded');
+            },
+            crash,
+        });
+
+        stdout.write('a log line\n');
+        await nextTicks();
+
+        expect(crash).toHaveBeenCalledTimes(1);
     });
 
     test('without it, a write to a lost console is an error nobody handles', async () => {
