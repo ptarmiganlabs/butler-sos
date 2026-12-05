@@ -18,6 +18,9 @@ import { redactSensitivePatterns } from './secret-patterns.js';
 /** @type {object|null} */
 let globalsRef = null;
 
+/** Set while an uncaught exception is reported and its crash dump written, before the exit. */
+let crashing = false;
+
 /**
  * Injects the initialised globals singleton so the handlers can log through the real logger.
  *
@@ -144,10 +147,20 @@ export function handleUnhandledRejection(reason) {
  * Handler for synchronous uncaught exceptions.
  * Writes a crash dump and exits with code 1.
  *
+ * One crash dump per crash: an uncaught exception that comes while the first one is still being
+ * handled is ignored, as the process is about to exit. Without that, an error that repeats, such
+ * as every write to a console that has gone away, started a crash dump of its own each time, faster
+ * than any of them finished.
+ *
  * @param {Error} err - The uncaught error.
  * @returns {Promise<void>} Resolves once the crash dump has been attempted.
  */
 export async function handleUncaughtException(err) {
+    if (crashing) {
+        return;
+    }
+    crashing = true;
+
     try {
         // Report the error itself, not just a banner. The crash dump is a no-op when
         // Butler-SOS.crashFile.enable is false, and its write failures are swallowed by
@@ -169,6 +182,9 @@ export async function handleUncaughtException(err) {
     } catch {
         // Must not throw
     } finally {
+        // process.exit() does not return, so nothing comes between these two lines. Clearing the
+        // flag matters only where exit is stubbed, as in tests.
+        crashing = false;
         process.exit(1);
     }
 }
