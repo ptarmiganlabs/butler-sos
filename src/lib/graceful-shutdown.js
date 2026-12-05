@@ -204,13 +204,17 @@ export function registerShutdownSteps({
         { timeoutMs: STOP_STEP_TIMEOUTS_MS.buffers }
     );
 
+    // A config reload leaves telemetry running, on its schedule: starting it again would report
+    // as if Butler SOS had just started.
     add(
         'close connections',
-        () =>
+        (run) =>
             runAll([
                 ['InfluxDB', () => closeInfluxDB(globals)],
                 ['MQTT', () => closeMqttClient(globals)],
-                ['telemetry', () => stopAnonUsageReportTimer()],
+                ...(run?.reason === 'reload'
+                    ? []
+                    : [['telemetry', () => stopAnonUsageReportTimer()]]),
                 ['config visualisation server', () => stopConfigVisServer()],
                 ...httpServers().map(([name, server]) => [name, () => closeHttpServer(server)]),
             ]),

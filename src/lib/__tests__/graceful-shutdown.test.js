@@ -142,6 +142,16 @@ describe('registerShutdownSteps', () => {
         ]);
     });
 
+    test('leaves telemetry running, on its schedule, when the services stop for a reload', async () => {
+        const steps = registeredSteps();
+
+        calls.length = 0;
+        await steps.at(-1).run({ signal: new AbortController().signal, reason: 'reload' });
+
+        expect(calls).toContain('InfluxDB');
+        expect(calls).not.toContain('telemetry');
+    });
+
     test('closes the MQTT client in the last step', async () => {
         const end = jest.fn((_force, _options, done) => done());
         globals.mqttClient = { end };

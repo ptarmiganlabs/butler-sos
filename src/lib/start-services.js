@@ -18,7 +18,11 @@ import { setupHeartbeatTimer } from './heartbeat.js';
 import { serviceUptimeStart } from './service_uptime.js';
 import { udpInitUserActivityServer } from './udp_handlers_user_activity.js';
 import { udpInitLogEventServer } from './udp_handlers_log_events.js';
-import { setupAnonUsageReportTimer } from './telemetry.js';
+import {
+    anonUsageReportRunning,
+    setupAnonUsageReportTimer,
+    stopAnonUsageReportTimer,
+} from './telemetry.js';
 import { clearPromMetrics, setupPromClient } from './prom-client.js';
 import { setupConfigVisServer } from './config-visualise.js';
 import { setupAuditEventsApiServer } from './audit-events-api.js';
@@ -134,6 +138,9 @@ async function logStartupBanner(globals) {
 /**
  * Sets up anonymous usage reports, if they are enabled, and says so either way.
  *
+ * A config reload leaves reports that run as they are, on their schedule, rather than report
+ * again as if Butler SOS had just started. It stops them when the reloaded config turns them off.
+ *
  * @param {object} globals - The globals.
  * @param {boolean} reload - Whether this is a start after a config reload, which says it more
  *     briefly.
@@ -141,6 +148,9 @@ async function logStartupBanner(globals) {
  */
 function startTelemetry(globals, reload) {
     if (globals.config.get('Butler-SOS.anonTelemetry') === true) {
+        if (reload && anonUsageReportRunning()) {
+            return;
+        }
         setupAnonUsageReportTimer();
         globals.logger.verbose('MAIN: Anonymous telemetry reporting has been set up.');
         globals.logger.verbose(
@@ -151,6 +161,7 @@ function startTelemetry(globals, reload) {
 
     globals.logger.info('MAIN: Anonymous telemetry reporting is disabled.');
     if (reload) {
+        void stopAnonUsageReportTimer();
         return;
     }
     globals.logger.info(
