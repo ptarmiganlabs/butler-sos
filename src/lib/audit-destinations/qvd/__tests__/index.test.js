@@ -418,5 +418,15 @@ describe('QVD Audit Destination', () => {
             );
             expect(jest.getTimerCount()).toBe(0);
         });
+
+        test('Takes events again once resumed after its stop, as a config reload does', async () => {
+            await qvd.stopAuditQvdDestination();
+            qvd.resumeAuditQvdDestination();
+            qvd.bufferAuditQvdEvent(event);
+
+            expect(mockLogger.error).not.toHaveBeenCalled();
+            // The event is buffered, and the flush timer runs again.
+            expect(jest.getTimerCount()).toBe(1);
+        });
     });
 });

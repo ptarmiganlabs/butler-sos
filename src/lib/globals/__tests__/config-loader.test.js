@@ -444,3 +444,220 @@ describe('initConfig on a config that is not valid', () => {
         });
     });
 });
+
+describe('reloading the config', () => {
+    let loader;
+    let verify;
+
+    beforeEach(async () => {
+        jest.clearAllMocks();
+        jest.spyOn(console, 'info').mockImplementation(() => {});
+        jest.spyOn(console, 'warn').mockImplementation(() => {});
+        // The module as the mocks set up at the top give it, whatever an earlier test reset.
+        loader = await import('../config-loader.js');
+        verify = await import('../../config-file-verify.js');
+        verify.verifyConfigFileSchema.mockResolvedValue({ valid: true, errors: [] });
+        verify.verifyAppConfig.mockResolvedValue({ valid: true, errors: [] });
+    });
+
+    /**
+     * Settings for a reload, with the config Butler SOS runs on, and node-config's loader giving
+     * the file as it is now.
+     *
+     * @param {object} [options] - Command-line options.
+     * @param {object} [fileTree] - The config file as it is now.
+     * @returns {object} Settings stand-in.
+     */
+    function reloadSettings(options = {}, fileTree = JSON.parse(JSON.stringify(configTree))) {
+        const config = JSON.parse(JSON.stringify(configTree));
+        Object.defineProperty(config, 'util', {
+            value: {
+                loadFileConfigs: jest.fn(() => fileTree),
+                attachProtoDeep: jest.fn((obj) => obj),
+            },
+        });
+        return {
+            options: { skipConfigVerification: false, ...options },
+            configFile: '/config/production.yaml',
+            config,
+        };
+    }
+
+    /** Where the lines about defaults go. */
+    const log = { info: jest.fn(), warn: jest.fn() };
+
+    test('gives the file as it is now, made ready as at startup', async () => {
+        const settings = reloadSettings();
+
+        const { config, problems } = await loader.loadConfigForReload(settings, log);
+
+        expect(problems).toEqual([]);
+        expect(settings.config.util.attachProtoDeep).toHaveBeenCalledWith(config);
+        expect(config['Butler-SOS'].logEvents.tags).toEqual([]);
+        expect(config['Butler-SOS'].serversToMonitor.servers[0].headers).toEqual([]);
+        expect(verify.verifyConfigFileSchema).toHaveBeenCalledWith('/config/production.yaml');
+        expect(verify.verifyAppConfig).toHaveBeenCalledWith(config, expect.anything());
+    });
+
+    test('leaves the config Butler SOS runs on as it is', async () => {
+        const settings = reloadSettings();
+        const before = JSON.parse(JSON.stringify(settings.config));
+
+        await loader.loadConfigForReload(settings, log);
+
+        expect(JSON.parse(JSON.stringify(settings.config))).toEqual(before);
+    });
+
+    test('gives only the problems, and loads nothing, when the file check fails', async () => {
+        const problem = { path: 'Butler-SOS.logLevel', message: 'must be one of the levels' };
+        verify.verifyConfigFileSchema.mockResolvedValue({ valid: false, errors: [problem] });
+        const settings = reloadSettings();
+
+        await expect(loader.loadConfigForReload(settings, log)).resolves.toEqual({
+            problems: [problem],
+        });
+        expect(settings.config.util.loadFileConfigs).not.toHaveBeenCalled();
+    });
+
+    test('gives only the problems when the app check fails', async () => {
+        const problem = { message: 'The Qlik Sense host cannot be found' };
+        verify.verifyAppConfig.mockResolvedValue({ valid: false, errors: [problem] });
+
+        await expect(loader.loadConfigForReload(reloadSettings(), log)).resolves.toEqual({
+            problems: [problem],
+        });
+    });
+
+    test('skips both checks under --skip-config-verification', async () => {
+        const { problems } = await loader.loadConfigForReload(
+            reloadSettings({ skipConfigVerification: true }),
+            log
+        );
+
+        expect(problems).toEqual([]);
+        expect(verify.verifyConfigFileSchema).not.toHaveBeenCalled();
+        expect(verify.verifyAppConfig).not.toHaveBeenCalled();
+    });
+
+    test('reports a config node-config cannot load as one problem', async () => {
+        const settings = reloadSettings();
+        settings.config.util.loadFileConfigs.mockImplementation(() => {
+            throw new Error('Cannot parse config file');
+        });
+
+        const { config, problems } = await loader.loadConfigForReload(settings, log);
+
+        expect(config).toBeUndefined();
+        expect(problems).toHaveLength(1);
+        expect(problems[0].message).toContain(
+            'The config could not be loaded: Cannot parse config file'
+        );
+    });
+
+    test("keeps the command line's log level and New Relic accounts", async () => {
+        const settings = reloadSettings({
+            loglevel: 'debug',
+            newRelicAccountName: ['Account'],
+            newRelicAccountId: ['123'],
+            newRelicApiKey: ['key'],
+        });
+
+        const { config } = await loader.loadConfigForReload(settings, log);
+
+        expect(config['Butler-SOS'].logLevel).toBe('debug');
+        expect(config['Butler-SOS'].thirdPartyToolsCredentials.newRelic).toEqual([
+            { accountName: 'Account', accountId: '123', insertApiKey: 'key' },
+        ]);
+    });
+});
+
+describe('newRelicAccountsFromCommandLine', () => {
+    let newRelicAccountsFromCommandLine;
+
+    beforeEach(async () => {
+        ({ newRelicAccountsFromCommandLine } = await import('../config-loader.js'));
+    });
+
+    test('gives nothing when no account is given', () => {
+        expect(newRelicAccountsFromCommandLine({})).toBeUndefined();
+        expect(newRelicAccountsFromCommandLine(undefined)).toBeUndefined();
+    });
+
+    test('gives nothing when there are not as many names, IDs and API keys', () => {
+        expect(
+            newRelicAccountsFromCommandLine({
+                newRelicAccountName: ['A', 'B'],
+                newRelicAccountId: ['1', '2'],
+                newRelicApiKey: ['key'],
+            })
+        ).toBeUndefined();
+    });
+
+    test('pairs each name with its ID and API key', () => {
+        expect(
+            newRelicAccountsFromCommandLine({
+                newRelicAccountName: ['A', 'B'],
+                newRelicAccountId: ['1', '2'],
+                newRelicApiKey: ['keyA', 'keyB'],
+            })
+        ).toEqual([
+            { accountName: 'A', accountId: '1', insertApiKey: 'keyA' },
+            { accountName: 'B', accountId: '2', insertApiKey: 'keyB' },
+        ]);
+    });
+});
+
+describe('replaceConfigContents', () => {
+    let replaceConfigContents;
+
+    beforeEach(async () => {
+        ({ replaceConfigContents } = await import('../config-loader.js'));
+    });
+
+    test('gives the same object the new settings, and drops the removed ones', () => {
+        const current = { a: { x: 1 }, removed: true };
+        const get = () => 'get';
+        Object.defineProperty(current, 'get', { value: get });
+        const held = current;
+
+        replaceConfigContents(current, { a: { x: 2 }, added: true });
+
+        expect(held).toBe(current);
+        expect(current).toEqual({ a: { x: 2 }, added: true });
+        expect(current.get).toBe(get);
+    });
+});
+
+describe('initConfig and the config file watch', () => {
+    test('takes the fingerprint of the config file before it reads the file', async () => {
+        const fs = await import('node:fs');
+        const os = await import('node:os');
+        const { fileFingerprint } = await import('../../util/file-fingerprint.js');
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'butler-sos-fingerprint-'));
+        const file = path.join(dir, 'production.yaml');
+        fs.writeFileSync(file, 'Butler-SOS:\n  logLevel: info\n');
+        const { NODE_CONFIG_DIR, NODE_ENV } = process.env;
+        jest.spyOn(console, 'info').mockImplementation(() => {});
+        jest.spyOn(console, 'warn').mockImplementation(() => {});
+        const { initConfig: loaderInitConfig } = await import('../config-loader.js');
+        const settings = makeSettings();
+        settings.options = { skipConfigVerification: true, configfile: file };
+        const before = fileFingerprint(file);
+
+        try {
+            await loaderInitConfig(settings);
+
+            expect(settings.configFileFingerprint).toBe(before);
+            expect(settings.configFileFingerprint).toEqual(expect.any(String));
+        } finally {
+            for (const [name, value] of Object.entries({ NODE_CONFIG_DIR, NODE_ENV })) {
+                if (value === undefined) {
+                    delete process.env[name];
+                } else {
+                    process.env[name] = value;
+                }
+            }
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+});

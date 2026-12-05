@@ -192,6 +192,19 @@ describe('service_uptime', () => {
         );
     });
 
+    test('keeps counting the uptime and the iterations when started again, as a config reload does', () => {
+        serviceUptimeStart();
+        const first = postButlerSOSUptimeToNewRelic.mock.calls.at(-1)[0];
+
+        // Started again ten minutes later, as a config reload starts every service again.
+        Date.now.mockReturnValue(1640995200000 + 10 * 60 * 1000);
+        serviceUptimeStart();
+        const second = postButlerSOSUptimeToNewRelic.mock.calls.at(-1)[0];
+
+        expect(second.uptimeMilliSec).toBe(first.uptimeMilliSec + 10 * 60 * 1000);
+        expect(second.startIterations).toBe(first.startIterations + 1);
+    });
+
     test('should not post to New Relic when disabled', () => {
         // Mock config to disable New Relic
         globals.config.get.mockImplementation((path) => {

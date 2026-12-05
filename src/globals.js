@@ -11,8 +11,12 @@ import {
 } from './lib/globals/utils.js';
 import { initAppInfo } from './lib/globals/app-info.js';
 import { initCommandLine } from './lib/globals/command-line.js';
-import { initConfig } from './lib/globals/config-loader.js';
-import { initFallbackLogging, initLogging } from './lib/globals/logging.js';
+import {
+    initConfig,
+    newRelicAccountsFromCommandLine,
+    replaceConfigContents,
+} from './lib/globals/config-loader.js';
+import { applyLoggingSettings, initFallbackLogging, initLogging } from './lib/globals/logging.js';
 import { initUdp } from './lib/globals/udp-servers.js';
 import { initInfluxDBClient, initInfluxDB } from './lib/globals/influxdb.js';
 import { initHostInfo } from './lib/globals/host-info.js';
@@ -108,33 +112,14 @@ export class Settings {
         // Logging
         initLogging(this);
 
-        // Are there New Relic account name(s), API key(s) and account ID(s) specified on the command line?
-        // There must be the same number of each specified!
-        // If so, replace any info from the config file with data from command line options
+        // New Relic account name(s), API key(s) and account ID(s) given on the command line have
+        // replaced the config file's already, when there are as many of each. Fewer of one than of
+        // another is an error.
         if (
-            this.options?.newRelicAccountName?.length > 0 &&
-            this.options?.newRelicApiKey?.length > 0 &&
-            this.options?.newRelicAccountId?.length > 0 &&
-            this.options?.newRelicAccountName?.length === this.options?.newRelicApiKey?.length &&
-            this.options?.newRelicApiKey?.length === this.options?.newRelicAccountId?.length
-        ) {
-            this.config['Butler-SOS'].thirdPartyToolsCredentials.newRelic = [];
-
-            for (let index = 0; index < this.options.newRelicApiKey.length; index += 1) {
-                const accountName = this.options.newRelicAccountName[index];
-                const accountId = this.options.newRelicAccountId[index];
-                const insertApiKey = this.options.newRelicApiKey[index];
-
-                this.config['Butler-SOS'].thirdPartyToolsCredentials.newRelic.push({
-                    accountName,
-                    accountId,
-                    insertApiKey,
-                });
-            }
-        } else if (
-            this.options?.newRelicAccountName?.length > 0 ||
-            this.options?.newRelicApiKey?.length > 0 ||
-            this.options?.newRelicAccountId?.length > 0
+            !newRelicAccountsFromCommandLine(this.options) &&
+            (this.options?.newRelicAccountName?.length > 0 ||
+                this.options?.newRelicApiKey?.length > 0 ||
+                this.options?.newRelicAccountId?.length > 0)
         ) {
             this.logger.error(
                 'Incorrect command line parameters: Number of New Relic account names/IDs/API keys must match.'
@@ -152,11 +137,7 @@ export class Settings {
         );
 
         // Get certificate file paths for QRS connection
-        const filename = fileURLToPath(import.meta.url);
-        const dirname = upath.dirname(filename);
-        this.certPath = upath.resolve(dirname, this.config.get('Butler-SOS.cert.clientCert'));
-        this.keyPath = upath.resolve(dirname, this.config.get('Butler-SOS.cert.clientCertKey'));
-        this.caPath = upath.resolve(dirname, this.config.get('Butler-SOS.cert.clientCertCA'));
+        this.resolveCertificatePaths();
 
         // A variant build's startup step, if it has one. It runs here - config loaded, logging up,
         // certificate paths resolved - and before any UDP port, InfluxDB or MQTT connection, or
@@ -180,16 +161,8 @@ export class Settings {
         // InfluxDB
         await initInfluxDBClient(this);
 
-        // ------------------------------------
-        // Create MQTT client object and connect to MQTT broker
-        // Only do this if MQTT is enabled
-        // ------------------------------------
-        if (this.config.get('Butler-SOS.mqttConfig.enable') === true) {
-            this.mqttClient = mqtt.connect({
-                port: this.config.get('Butler-SOS.mqttConfig.brokerPort'),
-                host: this.config.get('Butler-SOS.mqttConfig.brokerHost'),
-            });
-        }
+        // MQTT client, if MQTT is enabled
+        this.connectMqtt();
 
         // Anon telemetry reporting
         this.hostInfo = await initHostInfo(this);
@@ -226,6 +199,58 @@ export class Settings {
         }
 
         return instance;
+    }
+
+    /**
+     * Resolves the paths of the client certificates Butler SOS uses with Qlik Sense, from the
+     * config.
+     *
+     * @returns {void}
+     */
+    resolveCertificatePaths() {
+        const dirname = upath.dirname(fileURLToPath(import.meta.url));
+        this.certPath = upath.resolve(dirname, this.config.get('Butler-SOS.cert.clientCert'));
+        this.keyPath = upath.resolve(dirname, this.config.get('Butler-SOS.cert.clientCertKey'));
+        this.caPath = upath.resolve(dirname, this.config.get('Butler-SOS.cert.clientCertCA'));
+    }
+
+    /**
+     * Creates the MQTT client and connects it to the broker, when MQTT is enabled. Otherwise there
+     * is no client.
+     *
+     * @returns {void}
+     */
+    connectMqtt() {
+        this.mqttClient =
+            this.config.get('Butler-SOS.mqttConfig.enable') === true
+                ? mqtt.connect({
+                      port: this.config.get('Butler-SOS.mqttConfig.brokerPort'),
+                      host: this.config.get('Butler-SOS.mqttConfig.brokerHost'),
+                  })
+                : undefined;
+    }
+
+    /**
+     * Puts a reloaded config in place of the one Butler SOS runs on, and sets up again what
+     * startup builds from it: logging, the certificate paths, the UDP servers and event queues,
+     * the InfluxDB clients and the MQTT client. Call it once the services have stopped, and start
+     * them afterwards.
+     *
+     * The config stays the same object, with new contents, so that everything holding it reads
+     * the new settings. The day's error counts carry on.
+     *
+     * @param {object} next - The reloaded config, as `loadConfigForReload()` returns it.
+     * @returns {Promise<void>} Resolves when everything is set up again.
+     */
+    async applyReloadedConfig(next) {
+        replaceConfigContents(this.config, next);
+        applyLoggingSettings(this);
+        this.resolveCertificatePaths();
+        initUdp(this, { keepErrorTracker: true });
+        // A client that InfluxDB being turned off would leave behind is closed already.
+        this.influx = undefined;
+        await initInfluxDBClient(this);
+        this.connectMqtt();
     }
 
     /**

@@ -9,6 +9,14 @@ import { trackWrite } from './util/pending-writes.js';
 /** The running uptime schedule, if there is one: `later.setInterval`'s handle. */
 let uptimeSchedule = null;
 
+/**
+ * When uptime monitoring first started in this process, in milliseconds, and how many uptime
+ * events there have been since. A config reload starts the monitoring again, and must not make
+ * Butler SOS look restarted, so these are set once and kept.
+ */
+let startTime = null;
+let startIterations = 0;
+
 const fullUnits = ['years', 'months', 'days', 'hours', 'minutes', 'seconds'];
 
 /**
@@ -73,8 +81,7 @@ export function serviceUptimeStart() {
         return fmt;
     };
 
-    const startTime = Date.now();
-    let startIterations = 0;
+    startTime ??= Date.now();
 
     const sched = later.parse.text(uptimeInterval);
     const nextOccurence = later.schedule(sched).next(4);

@@ -10,7 +10,11 @@ This applies to every way of stopping Butler SOS:
 - **Ctrl+C** in a console window;
 - **the Windows service** being stopped, which sends Ctrl+C;
 - **`docker stop`**, `docker compose down`, Kubernetes, and **systemd** (`systemctl stop`), which
-  send SIGTERM.
+  send SIGTERM;
+- **closing the terminal window** Butler SOS runs in, on Linux and macOS, which sends SIGHUP.
+  The console is gone by then, so what Butler SOS logs while it stops goes only to its log files,
+  when `Butler-SOS.fileLogging` is on. Outside a terminal, SIGHUP reloads the config instead (see
+  the page on reloading the config).
 
 Nothing needs to be configured. The behaviour is on by default.
 
@@ -125,7 +129,7 @@ information: the sockets are closed on purpose.
 | --- | --- |
 | 0 | Butler SOS stopped cleanly, and everything it held was written. |
 | 1 | Butler SOS stopped, but at least one step failed or ran out of time, or a second Ctrl+C ended the stop early. A step fails when data it held could not be written. Check the log for which. Some data may not have been written. |
-| 130 / 143 | Butler SOS was stopped before it had finished starting (after Ctrl+C / SIGTERM). Unchanged from earlier versions. |
+| 129 / 130 / 143 | Butler SOS was stopped before it had finished starting (after SIGHUP / Ctrl+C / SIGTERM). 130 and 143 are unchanged from earlier versions. |
 
 A container or service that you stop yourself, with `docker stop` or `systemctl stop`, is not
 restarted by its restart policy, whatever the exit code. The exit code is there for you and your

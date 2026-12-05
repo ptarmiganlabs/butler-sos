@@ -189,6 +189,22 @@ describe('Parquet Audit Destination', () => {
         expect(jest.getTimerCount()).toBe(0);
     });
 
+    test('Takes events again once resumed after its stop, as a config reload does', async () => {
+        const event = {
+            eventId: '123',
+            timestamp: '2023-10-27T10:00:00Z',
+            payload: { context: { user: 'user1' }, event: { objectId: 'obj1' } },
+        };
+
+        await parquet.stopAuditParquetDestination();
+        parquet.resumeAuditParquetDestination();
+        parquet.bufferAuditParquetEvent(event);
+
+        expect(mockLogger.error).not.toHaveBeenCalled();
+        // The event is buffered, and the flush timer runs again.
+        expect(jest.getTimerCount()).toBe(1);
+    });
+
     test('Stops without writing when nothing is buffered', async () => {
         await parquet.stopAuditParquetDestination();
         expect(mockFs.writeFileSync).not.toHaveBeenCalled();

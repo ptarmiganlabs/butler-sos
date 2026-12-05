@@ -1,53 +1,18 @@
-// Add dependencies
-import path from 'path';
-import FastifyHealthcheck from 'fastify-healthcheck';
-import Fastify from 'fastify';
-
-const promServer = Fastify({ logger: false });
-const promFastifyMetricsServer = Fastify({ logger: false });
-const dockerHealthCheckServer = Fastify({ logger: false });
-
-import metricsPlugin from 'fastify-metrics';
-
-promServer.server.keepAliveTimeout = 0;
-promFastifyMetricsServer.register(metricsPlugin, { endpoint: '/metrics' });
-
 // Load code from sub modules
-import { setupHealthMetricsTimer } from './lib/healthmetrics.js';
-import { setupUserSessionsTimer } from './lib/proxysessionmetrics.js';
-import { setupAppNamesExtractTimer } from './lib/appnamesextract.js';
-import { setupHeartbeatTimer } from './lib/heartbeat.js';
-import { serviceUptimeStart } from './lib/service_uptime.js';
-import { udpInitUserActivityServer } from './lib/udp_handlers_user_activity.js';
-import { udpInitLogEventServer } from './lib/udp_handlers_log_events.js';
-import { setupAnonUsageReportTimer } from './lib/telemetry.js';
-import { setupPromClient } from './lib/prom-client.js';
-import { setupConfigVisServer } from './lib/config-visualise.js';
-import { setupAuditEventsApiServer } from './lib/audit-events-api.js';
-import { initAuditInfluxDestination } from './lib/audit-destinations/influxdb/init.js';
-import { setupUdpEventsStorage } from './lib/udp-event.js';
-import { setupUdpQueueMetricsStorage } from './lib/influxdb/index.js';
-import { logError } from './lib/log-error.js';
-import { versionStampLine } from './lib/util/version-report.js';
 import {
     handleStartupFailure,
     registerProcessSafetyNet,
     setGlobalsRef,
 } from './lib/process-safety-net.js';
 import { extensions } from '#extensions';
-import {
-    createAfterStartContext,
-    createStartContext,
-    hasAfterStart,
-    hasBeforeStop,
-    runAfterStart,
-    runBeforeStop,
-} from './lib/extensions/apply.js';
-import { createExtensionWriters } from './lib/extension-writers.js';
+import { hasBeforeStop, runBeforeStop } from './lib/extensions/apply.js';
 import { waitWithInvalidConfig } from './lib/invalid-config-wait.js';
 import { redactSensitivePatterns } from './lib/secret-patterns.js';
 import { registerStopHandler } from './lib/stop-handler.js';
 import { registerShutdownSteps } from './lib/graceful-shutdown.js';
+import { currentHttpServers, startServices } from './lib/start-services.js';
+import { registerConfigReload } from './lib/config-reload.js';
+import { dropWritesToLostConsole } from './lib/lost-console.js';
 
 // Suppress experimental warnings
 // https://stackoverflow.com/questions/55778283/how-to-disable-warnings-when-node-is-launched-via-a-global-shell-script
@@ -96,6 +61,18 @@ process.emit = function (name, data, ...args) {
  */
 async function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Starts Butler SOS's services again, after a config reload has stopped them and put the new
+ * config in place.
+ *
+ * @param {{changedSettings: string[]}} reload - The settings that changed.
+ * @returns {Promise<void>} Resolves when the services have started.
+ */
+async function startServicesAfterReload(reload) {
+    const globals = (await import('./globals.js')).default;
+    await startServices(globals, { reload });
 }
 
 /**
@@ -159,260 +136,10 @@ async function mainScript() {
         globals.logger.info('START: Globals initialised - all good.');
     }
 
-    if (globals.config.get('Butler-SOS.uptimeMonitor.enable') === true) {
-        serviceUptimeStart();
-    }
+    await startServices(globals);
 
-    // Load certificates to use when connecting to healthcheck API
-    const certFile = path.resolve(process.cwd(), globals.config.get('Butler-SOS.cert.clientCert'));
-    const keyFile = path.resolve(
-        process.cwd(),
-        globals.config.get('Butler-SOS.cert.clientCertKey')
-    );
-    const caFile = path.resolve(process.cwd(), globals.config.get('Butler-SOS.cert.clientCertCA'));
-
-    // Set up heartbeats, if enabled in the config file
-    if (globals.config.get('Butler-SOS.heartbeat.enable') === true) {
-        setupHeartbeatTimer(globals.config, globals.logger);
-    }
-
-    try {
-        // Get host info
-        globals.hostInfo = await globals.initHostInfo();
-        globals.logger.debug('CONFIG: Initiated host info data structures');
-
-        // Set specific log level (if/when needed to override the config file setting)
-        // Possible values are { error: 0, warn: 1, info: 2, verbose: 3, debug: 4, silly: 5 }
-        // Default is to use log level defined in config file
-        globals.logger.info('--------------------------------------');
-        globals.logger.info('Starting Butler SOS');
-        globals.logger.info(`Log level         : ${globals.getLoggingLevel()}`);
-        globals.logger.info(
-            `App version       : ${versionStampLine(globals.versionReport ?? globals.appVersion)}`
-        );
-        globals.logger.info(`Instance ID       : ${globals.hostInfo.id}`);
-        globals.logger.info(`Running in Docker : ${globals.hostInfo.isRunningInDocker}`);
-        globals.logger.info('');
-        globals.logger.info(`Node version      : ${globals.hostInfo.node.nodeVersion}`);
-        globals.logger.info(`Architecture      : ${globals.hostInfo.si.os.arch}`);
-        globals.logger.info(`Platform          : ${globals.hostInfo.si.os.platform}`);
-        globals.logger.info(`Release           : ${globals.hostInfo.si.os.release}`);
-        globals.logger.info(`Distro            : ${globals.hostInfo.si.os.distro}`);
-        globals.logger.info(`Codename          : ${globals.hostInfo.si.os.codename}`);
-        globals.logger.info(`Virtual           : ${globals.hostInfo.si.system.virtual}`);
-        globals.logger.info(`Processors        : ${globals.hostInfo.si.cpu.processors}`);
-        globals.logger.info(`Physical cores    : ${globals.hostInfo.si.cpu.physicalCores}`);
-        globals.logger.info(`Cores             : ${globals.hostInfo.si.cpu.cores}`);
-        globals.logger.info(
-            `Docker arch.      : ${
-                globals.hostInfo.isRunningInDocker
-                    ? globals.hostInfo.si.docker.architecture ||
-                      globals.hostInfo.si.os.arch ||
-                      'N/A'
-                    : 'N/A'
-            }`
-        );
-        globals.logger.info(`Total memory      : ${globals.hostInfo.si.memory.total}`);
-        globals.logger.info(`Standalone app    : ${globals.isSea}`);
-
-        // Log info about what Qlik Sense certificates are being used
-        globals.logger.info(`Client cert       : ${certFile}`);
-        globals.logger.info(`Client cert key   : ${keyFile}`);
-        globals.logger.info(`CA cert           : ${caFile}`);
-        globals.logger.info('--------------------------------------');
-
-        // Set up anon usage reports, if enabled
-        if (globals.config.get('Butler-SOS.anonTelemetry') === true) {
-            setupAnonUsageReportTimer();
-            globals.logger.verbose('MAIN: Anonymous telemetry reporting has been set up.');
-            globals.logger.verbose(
-                'MAIN: ❤️  Thank you for supporting Butler SOS by allowing telemetry! ❤️'
-            );
-        } else {
-            globals.logger.info('MAIN: Anonymous telemetry reporting is disabled.');
-            globals.logger.info(
-                'MAIN:     While not mandatory the telemetry data greatly helps the Butler SOS developers.'
-            );
-            globals.logger.info(
-                'MAIN:     It provides insights into which features are used most and what hardware/OSs are most used out there.'
-            );
-            globals.logger.info(
-                'MAIN:     This information makes it possible to focus development efforts where they will make most impact and be most valuable.'
-            );
-            globals.logger.info(
-                'MAIN:     ❤️ More info at https://butler-sos.ptarmiganlabs.com/docs/about/telemetry'
-            );
-        }
-    } catch (err) {
-        logError('CONFIG: Error initiating host info', err);
-    }
-
-    // Set up UDP handler for user activity/events
-    if (globals.config.get('Butler-SOS.userEvents.enable')) {
-        await udpInitUserActivityServer();
-
-        globals.logger.debug(
-            `MAIN: Server for user activity/events UDP server: ${globals.udpServerUserActivity.host}`
-        );
-
-        // Start UDP server for user activity events
-        globals.udpServerUserActivity.socket.bind(
-            globals.udpServerUserActivity.portUserActivity,
-            globals.udpServerUserActivity.host
-        );
-    }
-
-    // Set up UDP handler for log events
-    if (
-        globals.config.get('Butler-SOS.logEvents.source.repository.enable') ||
-        globals.config.get('Butler-SOS.logEvents.source.scheduler.enable') ||
-        globals.config.get('Butler-SOS.logEvents.source.proxy.enable') ||
-        globals.config.get('Butler-SOS.logEvents.source.engine.enable') ||
-        globals.config.get('Butler-SOS.logEvents.source.qixPerf.enable')
-    ) {
-        await udpInitLogEventServer();
-
-        globals.logger.debug(
-            `MAIN: Server for user activity/events UDP server: ${globals.udpServerLogEvents.host}`
-        );
-
-        // Start UDP server for user activity events
-        globals.udpServerLogEvents.socket.bind(
-            globals.udpServerLogEvents.port,
-            globals.udpServerLogEvents.host
-        );
-    }
-
-    // Start Docker healthcheck REST server on port set in config file
-    if (globals.config.get('Butler-SOS.dockerHealthCheck.enable') === true) {
-        try {
-            globals.logger.verbose('MAIN: Starting Docker healthcheck server...');
-
-            await dockerHealthCheckServer.register(FastifyHealthcheck);
-
-            await dockerHealthCheckServer.listen({
-                port: globals.config.get('Butler-SOS.dockerHealthCheck.port'),
-            });
-
-            globals.logger.info(
-                `MAIN: Started Docker healthcheck server on port ${globals.config.get(
-                    'Butler-SOS.dockerHealthCheck.port'
-                )}.`
-            );
-        } catch (err) {
-            globals.logger.error(
-                `MAIN: Error while starting Docker healthcheck server on port ${globals.config.get(
-                    'Butler-SOS.dockerHealthCheck.port'
-                )}. ${err.message}`
-            );
-            process.exit(1);
-        }
-    }
-
-    // Start Prometheus metrics REST server on port set in config file
-    if (globals.config.get('Butler-SOS.prometheus.enable') === true) {
-        const promHost = globals.config.get('Butler-SOS.prometheus.host');
-        const promPort = globals.config.get('Butler-SOS.prometheus.port');
-
-        // Node.js internal metrics are served by a second endpoint. Both settings are
-        // optional and default to 0.0.0.0:9001 — the address this listener was hardcoded to
-        // before it became configurable — so upgrading changes nothing for existing
-        // deployments. Restricting it is opt-in via nodeMetricsHost.
-        //
-        // Deliberately not defaulting to Butler-SOS.prometheus.host: that silently moves an
-        // established endpoint on upgrade, breaking remote scrapes with no warning, and makes
-        // the awaited listen() below fail fatally whenever the configured host is a VIP or
-        // cluster name that is not a local interface.
-        const promNodeHost = globals.config.has('Butler-SOS.prometheus.nodeMetricsHost')
-            ? globals.config.get('Butler-SOS.prometheus.nodeMetricsHost')
-            : '0.0.0.0';
-        const promNodePort = globals.config.has('Butler-SOS.prometheus.nodeMetricsPort')
-            ? globals.config.get('Butler-SOS.prometheus.nodeMetricsPort')
-            : 9001;
-
-        try {
-            // Set up Butler SOS metrics
-            globals.logger.info(
-                `MAIN: Starting Prometheus Butler SOS endpoint on ${promHost}:${promPort}.`
-            );
-            setupPromClient(promServer, promPort, promHost);
-        } catch (err) {
-            globals.logger.error(
-                `MAIN: Error while starting Prometheus Butler SOS endpoint on ${promHost}:${promPort}. ${err.message}`
-            );
-            process.exit(1);
-        }
-
-        try {
-            // Set up Node.js internal metrics
-            await promFastifyMetricsServer.listen({ port: promNodePort, host: promNodeHost });
-            globals.logger.info(
-                `PROM: Prometheus Node.js metrics server now listening on port ${promNodeHost}:${promNodePort}`
-            );
-        } catch (err) {
-            globals.logger.error(
-                `MAIN: Error while starting Prometheus Node.js endpoint on ${promNodeHost}:${promNodePort}. ${err.message}`
-            );
-            process.exit(1);
-        }
-    }
-
-    // Set up extraction of sessions data
-    if (globals.config.get('Butler-SOS.userSessions.enableSessionExtract') === true) {
-        setupUserSessionsTimer();
-    }
-
-    // Set up extraction on main metrics data (i.e. the Sense healthcheck API)
-    setupHealthMetricsTimer();
-
-    // Set up extraction of app IDs and names
-    if (globals.config.get('Butler-SOS.appNames.enableAppNameExtract') === true) {
-        setupAppNamesExtractTimer();
-    }
-
-    // Set up config server, if enabled
-    if (globals.config.get('Butler-SOS.configVisualisation.enable') === true) {
-        await setupConfigVisServer();
-    }
-
-    // Set up audit events API server, if enabled
-    if (
-        globals.config.has('Butler-SOS.auditEvents.enable') &&
-        globals.config.get('Butler-SOS.auditEvents.enable') === true
-    ) {
-        await initAuditInfluxDestination();
-        await setupAuditEventsApiServer();
-    } else {
-        globals.logger.info(
-            'AUDIT API: Audit events section not found or disabled in config, skipping.'
-        );
-    }
-
-    // Set up rejected user/log events storage, if enabled
-    if (globals.config.get('Butler-SOS.qlikSenseEvents.rejectedEventCount.enable') === true) {
-        globals.logger.info('MAIN: Rejected events storage enabled');
-        setupUdpEventsStorage();
-    }
-
-    // Set up UDP queue metrics storage, if enabled
-    setupUdpQueueMetricsStorage();
-
-    // A variant build's step after startup, if it has one. It runs last, once every service above
-    // is up, and gets core's InfluxDB and MQTT outputs to write through. Butler SOS is running by
-    // now, so a failure is reported and does not stop it. The stock build has no step, and builds
-    // nothing for one.
-    if (hasAfterStart(extensions)) {
-        await runAfterStart(
-            extensions,
-            createAfterStartContext(createStartContext(globals), createExtensionWriters(globals)),
-            (err) =>
-                globals.logger.error(
-                    `EXTENSIONS: The step after startup failed, and Butler SOS carries on without it: ${redactSensitivePatterns(
-                        globals.getErrorMessage(err)
-                    )}`
-                )
-        );
-    }
+    // A config reload is taken from now on.
+    configReloader.servicesStarted();
 }
 
 // ---------------------------------------------------------------------------
@@ -420,6 +147,10 @@ async function mainScript() {
 // Registered before mainScript() so failures during startup are captured too.
 // ---------------------------------------------------------------------------
 registerProcessSafetyNet();
+
+// A console that has gone away, such as a closed terminal window, is written to no more, rather
+// than each failed write becoming an uncaught exception. What is logged to files still is.
+dropWritesToLostConsole();
 
 // Ctrl+C and SIGTERM stop Butler SOS cleanly: it logs that it is stopping and that it stopped, and
 // exits 0. The Windows service wrapper stops it with Ctrl+C, and docker stop and systemd with
@@ -431,21 +162,26 @@ const stopHandler = registerStopHandler();
 // step stops only what has started, so a stop during startup is safe too. A variant build's stop
 // step, if it has one, runs before the connections close; the stock build has none.
 registerShutdownSteps({
-    httpServers: [
-        ['Prometheus server', promServer],
-        ['Prometheus Node.js metrics server', promFastifyMetricsServer],
-        ['Docker health check server', dockerHealthCheckServer],
-    ],
+    httpServers: currentHttpServers,
     extensionStop: hasBeforeStop(extensions)
-        ? async () => {
+        ? async (run) => {
               try {
-                  await runBeforeStop(extensions);
+                  await runBeforeStop(extensions, run);
               } catch (err) {
                   // The message only, not a stack: it goes into the stop step's one-line error.
                   throw new Error(redactSensitivePatterns(err?.message ?? String(err)));
               }
           }
         : undefined,
+});
+
+// SIGHUP, and a change to the config file when it is watched, reload the config: the services
+// stop as they would for a stop, and start again with the new config. In a terminal, SIGHUP
+// stops Butler SOS instead. Registered before mainScript() so that a SIGHUP during startup is
+// answered by Butler SOS, not by Node's default of exiting at once.
+const configReloader = registerConfigReload({
+    stopHandler,
+    startServices: startServicesAfterReload,
 });
 
 // A startup failure must exit non-zero. Without this catch the rejection falls through to

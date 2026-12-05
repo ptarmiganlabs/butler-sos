@@ -21,8 +21,12 @@
  * in events, stop the pollers, process the events already received, write out buffered data,
  * and close the connections to destinations. They run one after the other, in the order they
  * were added. A step may have a time limit of its own: a step that goes over it is given up on,
- * and the next step runs. All the steps together get {@link STOP_DEADLINE_MS}, after which
- * Butler SOS exits anyway.
+ * its AbortSignal aborts, and the next step runs. All the steps together get
+ * {@link STOP_DEADLINE_MS}, after which Butler SOS exits anyway.
+ *
+ * The same steps stop the services when Butler SOS reloads its config: {@link StopHandler.restart}
+ * runs them without exiting, and then starts the services again. A stop that comes during a
+ * restart waits for it, within the deadline, and the services are not started again after that.
  */
 
 /** How long the stop steps may take, all together, before Butler SOS exits anyway. */
@@ -48,12 +52,22 @@ export const REPEAT_SIGNAL_GRACE_MS = 1_000;
 export const STOP_SIGNALS = ['SIGINT', 'SIGTERM'];
 
 /** The exit code of a process interrupted by a signal before it had started: 128 + its number. */
-const INTERRUPTED_EXIT_CODES = { SIGINT: 130, SIGTERM: 143 };
+const INTERRUPTED_EXIT_CODES = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
+
+/**
+ * What a stop step is told when it runs.
+ *
+ * @typedef {object} StopStepRun
+ * @property {AbortSignal} signal - Aborts when the step's time is up, so that work the step
+ *     started can give up rather than run on unseen.
+ * @property {'stop'|'reload'} reason - Why the services are stopping: Butler SOS is stopping, or
+ *     it is restarting its services to use a reloaded config.
+ */
 
 /**
  * @type {{
  *   name: string,
- *   run: () => (void|Promise<void>),
+ *   run: (run: StopStepRun) => (void|Promise<void>),
  *   timeoutMs?: number,
  *   unfinished?: () => (string|undefined),
  * }[]}
@@ -61,10 +75,11 @@ const INTERRUPTED_EXIT_CODES = { SIGINT: 130, SIGTERM: 143 };
 const stopSteps = [];
 
 /**
- * Adds a step to run when Butler SOS stops, after the ones added before it.
+ * Adds a step to run when Butler SOS stops, after the ones added before it. The steps also run
+ * when Butler SOS restarts its services to use a reloaded config.
  *
  * @param {string} name - What the step does, for the log.
- * @param {() => (void|Promise<void>)} run - The step.
+ * @param {(run: StopStepRun) => (void|Promise<void>)} run - The step.
  * @param {object} [options] - Options.
  * @param {number} [options.timeoutMs] - How long the step may take. A step that takes longer is
  *     given up on, and the next step runs. Without a limit, the step may take all the time that
@@ -153,18 +168,23 @@ function closeFileTransports(logger, timeoutMs) {
 }
 
 /**
- * Runs a step, giving up on it when it takes longer than its time.
+ * Runs a step, giving up on it when it takes longer than its time. The step's signal aborts then.
  *
- * @param {() => (void|Promise<void>)} run - The step.
+ * @param {(run: StopStepRun) => (void|Promise<void>)} run - The step.
  * @param {number} timeoutMs - Its time.
+ * @param {'stop'|'reload'} reason - Why the step runs, passed on to it.
  * @returns {Promise<'done'|'timeout'>} How it ended. A step that throws rejects.
  */
-function runWithTimeout(run, timeoutMs) {
+function runWithTimeout(run, timeoutMs, reason) {
+    const controller = new AbortController();
     return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => resolve('timeout'), timeoutMs);
+        const timer = setTimeout(() => {
+            controller.abort(new DOMException('The stop step ran out of time.', 'TimeoutError'));
+            resolve('timeout');
+        }, timeoutMs);
         timer.unref?.();
         Promise.resolve()
-            .then(run)
+            .then(() => run({ signal: controller.signal, reason }))
             .then(
                 () => {
                     clearTimeout(timer);
@@ -184,22 +204,27 @@ function runWithTimeout(run, timeoutMs) {
  *
  * @param {object} run - The run.
  * @param {object} run.logger - The logger.
+ * @param {'stop'|'reload'} run.reason - Why the steps run: for the steps, and for the log.
  * @param {number} run.startedAt - When the stop began, in milliseconds.
  * @param {number} run.deadlineMs - How long, from `startedAt`, the steps may take together.
  * @param {() => number} run.now - The clock, in milliseconds.
  * @returns {Promise<boolean>} True when every step finished in time without failing.
  */
-async function runStopSteps({ logger, startedAt, deadlineMs, now }) {
+async function runStopSteps({ logger, reason, startedAt, deadlineMs, now }) {
     let clean = true;
     for (const step of stopSteps) {
         const left = Math.max(deadlineMs - (now() - startedAt), 0);
         const stepLimited = step.timeoutMs !== undefined && step.timeoutMs < left;
         logger.verbose?.(`MAIN: Stopping: ${step.name}`);
         try {
-            const ended = await runWithTimeout(step.run, stepLimited ? step.timeoutMs : left);
+            const ended = await runWithTimeout(
+                step.run,
+                stepLimited ? step.timeoutMs : left,
+                reason
+            );
             if (ended === 'timeout') {
                 clean = false;
-                logStepTimeout(logger, step, stepLimited);
+                logStepTimeout(logger, step, stepLimited, reason);
                 if (!stepLimited) {
                     break;
                 }
@@ -219,12 +244,17 @@ async function runStopSteps({ logger, startedAt, deadlineMs, now }) {
  * @param {{name: string, timeoutMs?: number, unfinished?: () => (string|undefined)}} step - The
  *     step.
  * @param {boolean} stepLimited - Whether it ran out of its own time, rather than of the deadline.
+ * @param {'stop'|'reload'} reason - Why the steps run.
  * @returns {void}
  */
-function logStepTimeout(logger, step, stepLimited) {
+function logStepTimeout(logger, step, stepLimited, reason) {
     if (stepLimited) {
         logger.warn(
             `MAIN: Stop step "${step.name}" did not finish within ${step.timeoutMs} ms. Going on with the next one.`
+        );
+    } else if (reason === 'reload') {
+        logger.warn(
+            `MAIN: Stopping the services took too long, at "${step.name}". Starting them again anyway.`
         );
     } else {
         logger.warn(`MAIN: Stopping took too long, at "${step.name}". Exiting anyway.`);
@@ -233,6 +263,30 @@ function logStepTimeout(logger, step, stepLimited) {
     if (waitingFor) {
         logger.warn(`MAIN: Stop step "${step.name}" was still waiting for ${waitingFor}.`);
     }
+}
+
+/**
+ * Waits for a promise, or until a time has passed, whichever comes first. Never rejects.
+ *
+ * @param {Promise<unknown>} promise - What to wait for.
+ * @param {number} timeoutMs - How long to wait at most.
+ * @returns {Promise<void>} Resolves when the promise settles or the time is up.
+ */
+function waitAtMost(promise, timeoutMs) {
+    return new Promise((resolve) => {
+        const timer = setTimeout(resolve, timeoutMs);
+        timer.unref?.();
+        promise.then(
+            () => {
+                clearTimeout(timer);
+                resolve();
+            },
+            () => {
+                clearTimeout(timer);
+                resolve();
+            }
+        );
+    });
 }
 
 /**
@@ -263,9 +317,14 @@ export function registerStopHandler({
     let started = false;
     let stopping = false;
     let startedAt = 0;
+    /** The restart under way, if there is one. */
+    let restartWork = null;
 
     /**
      * Stops Butler SOS.
+     *
+     * A restart under way, for a reloaded config, is waited for first, within the deadline: the
+     * stop steps then stop what it has started.
      *
      * @param {string} signal - The signal that asked for it.
      * @returns {Promise<void>} Resolves when the process has been told to exit.
@@ -284,7 +343,10 @@ export function registerStopHandler({
         startedAt = now();
         logger.info(`MAIN: Received ${signal}. Butler SOS is stopping.`);
 
-        const clean = await runStopSteps({ logger, startedAt, deadlineMs, now });
+        if (restartWork) {
+            await waitAtMost(restartWork, deadlineMs);
+        }
+        const clean = await runStopSteps({ logger, reason: 'stop', startedAt, deadlineMs, now });
 
         let exitCode = 0;
         if (!started) {
@@ -300,6 +362,46 @@ export function registerStopHandler({
         await closeFileTransports(logger, LOG_FILE_CLOSE_MS);
         await drainOutput(proc, OUTPUT_DRAIN_MS);
         proc.exit(exitCode);
+    };
+
+    /**
+     * Stops Butler SOS's services without exiting, and then starts them again, for a reloaded
+     * config.
+     *
+     * The stop steps run as they do for a stop, with the same time limits, and are told the
+     * reason is `'reload'`. Nothing is started again once a stop has begun: the stop wins.
+     *
+     * @param {() => Promise<void>} startAgain - Starts the services again. Runs once the stop
+     *     steps are done. What it throws, the returned promise rejects with.
+     * @returns {Promise<{outcome: 'restarted'|'stopping'|'refused', clean?: boolean}>} How it
+     *     went: `'refused'` when Butler SOS has not finished starting, is stopping, or is already
+     *     restarting, and nothing was done; `'stopping'` when a stop began while the services
+     *     were stopping, so they were not started again. `clean` says whether every stop step
+     *     finished in time.
+     */
+    const restart = async (startAgain) => {
+        if (!started || stopping || restartWork) {
+            return { outcome: 'refused' };
+        }
+        restartWork = (async () => {
+            const clean = await runStopSteps({
+                logger,
+                reason: 'reload',
+                startedAt: now(),
+                deadlineMs,
+                now,
+            });
+            if (stopping) {
+                return { outcome: 'stopping', clean };
+            }
+            await startAgain();
+            return { outcome: 'restarted', clean };
+        })();
+        try {
+            return await restartWork;
+        } finally {
+            restartWork = null;
+        }
     };
 
     /**
@@ -326,6 +428,7 @@ export function registerStopHandler({
             started = true;
         },
         stop,
+        restart,
         /** Removes the handler from the process. For tests. */
         remove() {
             for (const signal of STOP_SIGNALS) {
@@ -340,5 +443,7 @@ export function registerStopHandler({
  * @property {(logger: object) => void} useLogger - Logs through this logger from now on, and
  *     counts Butler SOS as started.
  * @property {(signal: string) => Promise<void>} stop - Stops Butler SOS, as a signal would.
+ * @property {(startAgain: () => Promise<void>) => Promise<{outcome: 'restarted'|'stopping'|'refused',
+ *     clean?: boolean}>} restart - Stops the services without exiting, then starts them again.
  * @property {() => void} remove - Removes the handler from the process.
  */

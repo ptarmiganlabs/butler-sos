@@ -350,6 +350,20 @@ describe('the after-start context', () => {
         expect(context.influxdb).toBeUndefined();
         expect(context.mqtt).toBeUndefined();
     });
+
+    test('has no reload at startup', () => {
+        expect(createAfterStartContext(start, {}).reload).toBeUndefined();
+    });
+
+    test('names the settings that changed after a config reload, as a frozen copy', () => {
+        const changedSettings = ['Butler-SOS.logLevel'];
+        const context = createAfterStartContext(start, {}, { changedSettings });
+        changedSettings.push('Butler-SOS.later');
+
+        expect(context.reload).toEqual({ changedSettings: ['Butler-SOS.logLevel'] });
+        expect(Object.isFrozen(context.reload)).toBe(true);
+        expect(Object.isFrozen(context.reload.changedSettings)).toBe(true);
+    });
 });
 
 describe('hasAfterStart', () => {
@@ -428,8 +442,10 @@ describe('hasBeforeStop', () => {
 });
 
 describe('runBeforeStop', () => {
+    const run = { signal: new AbortController().signal, reason: 'stop' };
+
     test.each(NOTHING)('resolves at once for %s', async (_name, description) => {
-        await expect(runBeforeStop(description)).resolves.toBeUndefined();
+        await expect(runBeforeStop(description, run)).resolves.toBeUndefined();
     });
 
     test('awaits the hook', async () => {
@@ -439,16 +455,30 @@ describe('runBeforeStop', () => {
             order.push('stopped');
         });
 
-        await runBeforeStop({ hooks: { beforeStop } });
+        await runBeforeStop({ hooks: { beforeStop } }, run);
 
         expect(order).toEqual(['stopped']);
         expect(beforeStop).toHaveBeenCalledTimes(1);
     });
 
+    test("tells the hook its step's signal and why it runs, and nothing else", async () => {
+        const beforeStop = jest.fn();
+        const controller = new AbortController();
+
+        await runBeforeStop(
+            { hooks: { beforeStop } },
+            { signal: controller.signal, reason: 'reload', extra: 'not for the hook' }
+        );
+
+        const [given] = beforeStop.mock.calls[0];
+        expect(given).toEqual({ signal: controller.signal, reason: 'reload' });
+        expect(Object.isFrozen(given)).toBe(true);
+    });
+
     test('passes on what the hook throws, so that the stop exits with 1', async () => {
         const beforeStop = () => Promise.reject(new Error('broke'));
 
-        await expect(runBeforeStop({ hooks: { beforeStop } })).rejects.toThrow('broke');
+        await expect(runBeforeStop({ hooks: { beforeStop } }, run)).rejects.toThrow('broke');
     });
 });
 

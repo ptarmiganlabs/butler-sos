@@ -6,8 +6,9 @@
  *
  * 1. Stop taking in events: close the UDP servers and the audit events API.
  * 2. Stop the pollers and timers: the Sense health check, user session and app name pollers,
- *    the heartbeat, uptime monitoring and the daily error counter reset. A poll under way gets a
- *    short while to finish, so that what it gathered is passed on, and is aborted after that.
+ *    the heartbeat, uptime monitoring, the daily error counter reset and the config file watch. A
+ *    poll under way gets a short while to finish, so that what it gathered is passed on, and is
+ *    aborted after that.
  * 3. Process the events already received: the user event, log event and audit event queues, and
  *    wait for the writes to InfluxDB, MQTT and New Relic that those events and the last polls
  *    started.
@@ -22,6 +23,9 @@
  *
  * Each step has a time limit, so that one that hangs (a destination that does not answer, say)
  * leaves time for the steps after it. The stop handler's deadline bounds them all together.
+ *
+ * The same steps stop the services when Butler SOS reloads its config, before it starts them
+ * again with the new one.
  */
 
 import globals from '../globals.js';
@@ -41,6 +45,7 @@ import { stopConfigVisServer } from './config-visualise.js';
 import { drainEventQueues, stopUdpServers } from './globals/udp-servers.js';
 import { closeInfluxDB } from './globals/influxdb.js';
 import { describePendingWrites, waitForPendingWrites } from './util/pending-writes.js';
+import { stopConfigFileWatch } from './config-reload.js';
 
 /**
  * Time limits of the stop steps, in milliseconds.
@@ -123,16 +128,22 @@ export async function closeHttpServer(server) {
  * Call it once, before Butler SOS starts its services.
  *
  * @param {object} [options] - Options.
- * @param {[string, { close: () => Promise<unknown> }][]} [options.httpServers] - HTTP servers set
- *     up outside the services' own modules (Prometheus, the Docker health check), each with its
- *     name, to close in the last step. A server that is not listening is left alone.
- * @param {() => Promise<void>} [options.extensionStop] - Stops what an extension started, before
- *     the connections close. Runs alongside the writes of buffered data, in that step.
+ * @param {() => [string, { close: () => Promise<unknown> }][]} [options.httpServers] - The HTTP
+ *     servers set up outside the services' own modules (Prometheus, the Docker health check),
+ *     each with its name, to close in the last step. A function, as each start of the services
+ *     makes new ones. A server that is not listening is left alone.
+ * @param {(run: import('./stop-handler.js').StopStepRun) => Promise<void>} [options.extensionStop]
+ *     - Stops what an extension started, before the connections close. Runs alongside the writes
+ *     of buffered data, in that step, and is given its signal and the reason for the stop.
  * @param {(name: string, run: () => Promise<void>, options: object) => void} [options.add] - Adds
  *     a step. For tests.
  * @returns {void}
  */
-export function registerShutdownSteps({ httpServers = [], extensionStop, add = addStopStep } = {}) {
+export function registerShutdownSteps({
+    httpServers = () => [],
+    extensionStop,
+    add = addStopStep,
+} = {}) {
     add(
         'stop taking in events',
         () =>
@@ -153,6 +164,7 @@ export function registerShutdownSteps({ httpServers = [], extensionStop, add = a
                 ['health check poller', () => stopHealthMetricsTimer()],
                 ['user session poller', () => stopUserSessionsTimer()],
                 ['app name poller', () => stopAppNamesExtractTimer()],
+                ['config file watch', () => stopConfigFileWatch()],
             ]),
         { timeoutMs: STOP_STEP_TIMEOUTS_MS.pollers }
     );
@@ -182,12 +194,12 @@ export function registerShutdownSteps({ httpServers = [], extensionStop, add = a
 
     add(
         'write buffered data',
-        () =>
+        (run) =>
             runAll([
                 ['audit event destinations', () => stopAuditDestinations()],
                 ['event counts', () => stopUdpEventsStorage()],
                 ['queue metrics', () => stopUdpQueueMetricsStorage()],
-                ...(extensionStop ? [['extensions', extensionStop]] : []),
+                ...(extensionStop ? [['extensions', () => extensionStop(run)]] : []),
             ]),
         { timeoutMs: STOP_STEP_TIMEOUTS_MS.buffers }
     );
@@ -200,7 +212,7 @@ export function registerShutdownSteps({ httpServers = [], extensionStop, add = a
                 ['MQTT', () => closeMqttClient(globals)],
                 ['telemetry', () => stopAnonUsageReportTimer()],
                 ['config visualisation server', () => stopConfigVisServer()],
-                ...httpServers.map(([name, server]) => [name, () => closeHttpServer(server)]),
+                ...httpServers().map(([name, server]) => [name, () => closeHttpServer(server)]),
             ]),
         { timeoutMs: STOP_STEP_TIMEOUTS_MS.connections }
     );
