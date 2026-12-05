@@ -1,5 +1,58 @@
 # Changelog
 
+## [15.6.0](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.5.1...butler-sos-v15.6.0) (2026-12-05)
+
+
+### Features
+
+* let extensions stop their services before the connections close ([a64b9fd](https://github.com/ptarmiganlabs/butler-sos/commit/a64b9fd3900abbb6d5425bd0043d5729e68f302b)), closes [#1525](https://github.com/ptarmiganlabs/butler-sos/issues/1525)
+* reload the config file without restarting Butler SOS ([f6c6879](https://github.com/ptarmiganlabs/butler-sos/commit/f6c6879551f7e011b80c8f9be8061702b03fdedc)), closes [#1658](https://github.com/ptarmiganlabs/butler-sos/issues/1658)
+* write out buffered data and close connections on shutdown ([308e731](https://github.com/ptarmiganlabs/butler-sos/commit/308e7313f695727873919c8691faf5a74389324e)), closes [#1525](https://github.com/ptarmiganlabs/butler-sos/issues/1525)
+
+
+### Bug Fixes
+
+* count the uptime from when Butler SOS started ([60f0c25](https://github.com/ptarmiganlabs/butler-sos/commit/60f0c259cb89344ffb1b164a4984992e74fd7df8))
+* exit when the console is lost and nothing else records the log ([1334e00](https://github.com/ptarmiganlabs/butler-sos/commit/1334e007fe76f985309255d0255c75daed1f77de))
+* handle a stop, a failure and an early request during a config reload ([ff88633](https://github.com/ptarmiganlabs/butler-sos/commit/ff8863333304acf06d24bc37d54ec626cbf15dbf))
+* keep anonymous telemetry running across a config reload ([3fb23a7](https://github.com/ptarmiganlabs/butler-sos/commit/3fb23a73c33175d74c325e6c1dbd714e1ad1e402))
+* keep New Relic insert API keys out of the log ([687f018](https://github.com/ptarmiganlabs/butler-sos/commit/687f0185d240c6c59c13ad7d2f5f07afa3b4fd92)), closes [#1697](https://github.com/ptarmiganlabs/butler-sos/issues/1697)
+* keep sending to the other New Relic accounts when one fails ([e8b8181](https://github.com/ptarmiganlabs/butler-sos/commit/e8b818150f7de6e07f01884ba4553fcc46c105af))
+* keep stack traces out of the extension stop step's error ([43353f7](https://github.com/ptarmiganlabs/butler-sos/commit/43353f7e46a95fb1fac4b09e86f0053d97e7b49f))
+* leave proxy session ids out of New Relic debug lines ([79c61d9](https://github.com/ptarmiganlabs/butler-sos/commit/79c61d9e23ef57b5b7d1f8a2c0ab8ef156aadd1d))
+* log audit events that reach Parquet or QVD after their stop as lost ([03f39d9](https://github.com/ptarmiganlabs/butler-sos/commit/03f39d981b98658d5825097179a1c34541eec2c1))
+* log only the config page's length, not the page ([f174033](https://github.com/ptarmiganlabs/butler-sos/commit/f174033d436d9cceb2e345e273d8bfbc563ff1f8))
+* log only the first audit event lost after a stop as an error ([1b824c8](https://github.com/ptarmiganlabs/butler-sos/commit/1b824c85178c352b940bb45840be80557d6d6916))
+* log the config checks' warnings during a reload ([ed344f5](https://github.com/ptarmiganlabs/butler-sos/commit/ed344f5b3469de663ad15aa6b2ba44a936168c6d))
+* name the writes a stop is still waiting for when its time runs out ([7b53db1](https://github.com/ptarmiganlabs/butler-sos/commit/7b53db11bf6ff59859280f5dba9af15842a288b3))
+* show whether each New Relic account has an insert key in the log ([c0355da](https://github.com/ptarmiganlabs/butler-sos/commit/c0355da560de2d58090ba81ec8c47e3a5542224d))
+* wait for in-flight writes on stop, and exit 1 when data is lost ([2f485d6](https://github.com/ptarmiganlabs/butler-sos/commit/2f485d687bf299c1a8dbd26085cd36071e4c6693)), closes [#1525](https://github.com/ptarmiganlabs/butler-sos/issues/1525)
+* wait for the uptime monitor's writes before closing connections ([7e8d05e](https://github.com/ptarmiganlabs/butler-sos/commit/7e8d05e090e959ebe63313d86acec169f717baff))
+* write one crash dump per crash ([3aac916](https://github.com/ptarmiganlabs/butler-sos/commit/3aac916b6544e9237f528e088692a7e1ae7f3cc1)), closes [#1700](https://github.com/ptarmiganlabs/butler-sos/issues/1700)
+
+
+### Miscellaneous
+
+* build the packaged-binary canary's extension for seam version 3 ([5ef9375](https://github.com/ptarmiganlabs/butler-sos/commit/5ef9375d9f7c0756f21fd520398194035b0e77af))
+* restore process.exit spies in globals and config page tests ([bab075e](https://github.com/ptarmiganlabs/butler-sos/commit/bab075e1855708fbbb46fc6bba36143281b026d6))
+
+
+### Refactoring
+
+* make the stop wait loops and timer promises explicit ([f431f89](https://github.com/ptarmiganlabs/butler-sos/commit/f431f89b71e9da2ddc0627137ce2546c9867ffd2)), closes [#1525](https://github.com/ptarmiganlabs/butler-sos/issues/1525)
+* remove the config loader's strict-mode setting ([0472e0a](https://github.com/ptarmiganlabs/butler-sos/commit/0472e0a21d5d73fa65bcbcc93e448e0a26b53b0d)), closes [#1661](https://github.com/ptarmiganlabs/butler-sos/issues/1661)
+* run the stop steps outside stop() ([359d4bf](https://github.com/ptarmiganlabs/butler-sos/commit/359d4bf0763af223029fab9b98efed4d47afb7ee))
+* send to each New Relic account through one helper ([88110e8](https://github.com/ptarmiganlabs/butler-sos/commit/88110e843e66fb4819c08fe5fcc78f8d032e8b23))
+* settle what SonarCloud found in the config reload code ([2f83b6a](https://github.com/ptarmiganlabs/butler-sos/commit/2f83b6a0a6fd5018ababd25729eb7ca96fef206d))
+
+
+### Documentation
+
+* correct affected versions and exposed credentials in two notes ([7f7f75a](https://github.com/ptarmiganlabs/butler-sos/commit/7f7f75a9e044cee4160d49651de214675a37e73f))
+* say that event counts are stored only when rejected-event counting is on ([7b8f359](https://github.com/ptarmiganlabs/butler-sos/commit/7b8f359e410b59cd4ea0a95f0235bb5f74891c0d))
+* say that writes to a lost console still happen and fail ([7f32c76](https://github.com/ptarmiganlabs/butler-sos/commit/7f32c76581838056cebead0150c2ae67ba54d6d7))
+* stage doc-site notes on secrets kept out of the log ([8c085fa](https://github.com/ptarmiganlabs/butler-sos/commit/8c085fa4d7c78a508efb012384862baff7b4a8de))
+
 ## [15.5.1](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.5.0...butler-sos-v15.5.1) (2026-12-01)
 
 
