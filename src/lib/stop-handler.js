@@ -179,6 +179,63 @@ function runWithTimeout(run, timeoutMs) {
 }
 
 /**
+ * Runs the stop steps one after the other, each within its own time limit and all of them within
+ * the deadline.
+ *
+ * @param {object} run - The run.
+ * @param {object} run.logger - The logger.
+ * @param {number} run.startedAt - When the stop began, in milliseconds.
+ * @param {number} run.deadlineMs - How long, from `startedAt`, the steps may take together.
+ * @param {() => number} run.now - The clock, in milliseconds.
+ * @returns {Promise<boolean>} True when every step finished in time without failing.
+ */
+async function runStopSteps({ logger, startedAt, deadlineMs, now }) {
+    let clean = true;
+    for (const step of stopSteps) {
+        const left = Math.max(deadlineMs - (now() - startedAt), 0);
+        const stepLimited = step.timeoutMs !== undefined && step.timeoutMs < left;
+        logger.verbose?.(`MAIN: Stopping: ${step.name}`);
+        try {
+            const ended = await runWithTimeout(step.run, stepLimited ? step.timeoutMs : left);
+            if (ended === 'timeout') {
+                clean = false;
+                logStepTimeout(logger, step, stepLimited);
+                if (!stepLimited) {
+                    break;
+                }
+            }
+        } catch (err) {
+            logger.error(`MAIN: Stop step "${step.name}" failed: ${err?.message ?? err}`);
+            clean = false;
+        }
+    }
+    return clean;
+}
+
+/**
+ * Logs that a stop step ran out of time, and what it was still waiting for.
+ *
+ * @param {object} logger - The logger.
+ * @param {{name: string, timeoutMs?: number, unfinished?: () => (string|undefined)}} step - The
+ *     step.
+ * @param {boolean} stepLimited - Whether it ran out of its own time, rather than of the deadline.
+ * @returns {void}
+ */
+function logStepTimeout(logger, step, stepLimited) {
+    if (stepLimited) {
+        logger.warn(
+            `MAIN: Stop step "${step.name}" did not finish within ${step.timeoutMs} ms. Going on with the next one.`
+        );
+    } else {
+        logger.warn(`MAIN: Stopping took too long, at "${step.name}". Exiting anyway.`);
+    }
+    const waitingFor = step.unfinished?.();
+    if (waitingFor) {
+        logger.warn(`MAIN: Stop step "${step.name}" was still waiting for ${waitingFor}.`);
+    }
+}
+
+/**
  * Sets up the stop handler for the process.
  *
  * Call it once, as early as possible, so that a stop during startup is handled too. Until
@@ -227,37 +284,7 @@ export function registerStopHandler({
         startedAt = now();
         logger.info(`MAIN: Received ${signal}. Butler SOS is stopping.`);
 
-        let clean = true;
-        for (const step of stopSteps) {
-            const left = Math.max(deadlineMs - (now() - startedAt), 0);
-            const stepLimited = step.timeoutMs !== undefined && step.timeoutMs < left;
-            logger.verbose?.(`MAIN: Stopping: ${step.name}`);
-            try {
-                if (
-                    (await runWithTimeout(step.run, stepLimited ? step.timeoutMs : left)) ===
-                    'timeout'
-                ) {
-                    clean = false;
-                    logger.warn(
-                        stepLimited
-                            ? `MAIN: Stop step "${step.name}" did not finish within ${step.timeoutMs} ms. Going on with the next one.`
-                            : `MAIN: Stopping took too long, at "${step.name}". Exiting anyway.`
-                    );
-                    const waitingFor = step.unfinished?.();
-                    if (waitingFor) {
-                        logger.warn(
-                            `MAIN: Stop step "${step.name}" was still waiting for ${waitingFor}.`
-                        );
-                    }
-                    if (!stepLimited) {
-                        break;
-                    }
-                }
-            } catch (err) {
-                logger.error(`MAIN: Stop step "${step.name}" failed: ${err?.message ?? err}`);
-                clean = false;
-            }
-        }
+        const clean = await runStopSteps({ logger, startedAt, deadlineMs, now });
 
         let exitCode = 0;
         if (!started) {
