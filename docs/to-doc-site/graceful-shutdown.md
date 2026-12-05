@@ -119,7 +119,7 @@ information: the sockets are closed on purpose.
 | `MAIN: Received <signal> again. Butler SOS is already stopping.` | info | A second Ctrl+C or SIGTERM came within a second of the first, and was ignored. |
 | `MAIN: Received <signal> again while stopping. Exiting now.` | warn | A second Ctrl+C or SIGTERM came later than that. Butler SOS exits at once, with code 1, without finishing the stop. |
 | `MAIN: Stopping took too long, at "<step>". Exiting anyway.` | warn | The 6.5 seconds for all steps ran out. Butler SOS exits with code 1. |
-| `MAIN: Butler SOS stopped, but not every stop step finished.` | warn | The last line of a stop where a step failed or ran out of time. Exit code 1. |
+| `MAIN: Butler SOS stopped, but not every stop step finished.` | warn | The last line of a stop where a step failed or ran out of time. Exit code 1. A stop that comes while a config reload stops the services counts the reload's steps too. |
 
 ---
 

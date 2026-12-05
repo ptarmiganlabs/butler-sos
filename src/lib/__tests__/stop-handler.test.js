@@ -450,6 +450,51 @@ describe('restart', () => {
         expect(proc.exit).toHaveBeenCalledWith(0);
     });
 
+    test("counts what the restart's stop steps left unfinished when a stop comes during them", async () => {
+        let release;
+        addStopStep('write buffered data', (run) => {
+            if (run.reason === 'reload') {
+                return new Promise((_resolve, reject) => {
+                    release = () => reject(new Error('5 events lost'));
+                });
+            }
+            return undefined;
+        });
+        const { proc, logger, handler } = setUp();
+
+        const restarting = handler.restart(jest.fn());
+        while (!release) {
+            await new Promise((resolve) => setImmediate(resolve));
+        }
+        proc.emit('SIGTERM', 'SIGTERM');
+        release();
+
+        await expect(restarting).resolves.toEqual({ outcome: 'stopping', clean: false });
+        await exited(proc);
+        // The stop's own run of the steps passes, as everything has stopped already.
+        expect(logger.lines).toContain(
+            'warn MAIN: Butler SOS stopped, but not every stop step finished.'
+        );
+        expect(logger.lines).not.toContain('info MAIN: Butler SOS stopped cleanly.');
+        expect(proc.exit).toHaveBeenCalledWith(1);
+    });
+
+    test('leaves it to a stop that began meanwhile when starting the services again fails', async () => {
+        const { proc, logger, handler } = setUp();
+
+        const restarting = handler.restart(async () => {
+            proc.emit('SIGTERM', 'SIGTERM');
+            throw new Error('port in use');
+        });
+
+        await expect(restarting).resolves.toEqual({ outcome: 'stopping', clean: false });
+        await exited(proc);
+        expect(logger.lines).toContain(
+            'error MAIN: Starting the services again failed: port in use'
+        );
+        expect(proc.exit).toHaveBeenCalledWith(1);
+    });
+
     test('passes on what starting the services again throws', async () => {
         const { handler } = setUp();
 

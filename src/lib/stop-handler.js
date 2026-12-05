@@ -324,7 +324,9 @@ export function registerStopHandler({
      * Stops Butler SOS.
      *
      * A restart under way, for a reloaded config, is waited for first, within the deadline: the
-     * stop steps then stop what it has started.
+     * stop steps then stop what it has started. When the stop came while the restart's stop steps
+     * ran, those steps were the ones that stopped the services, so what they left unfinished
+     * makes this stop unclean too.
      *
      * @param {string} signal - The signal that asked for it.
      * @returns {Promise<void>} Resolves when the process has been told to exit.
@@ -343,10 +345,21 @@ export function registerStopHandler({
         startedAt = now();
         logger.info(`MAIN: Received ${signal}. Butler SOS is stopping.`);
 
+        let restartClean = true;
         if (restartWork) {
-            await waitAtMost(restartWork, deadlineMs);
+            const restartEnded = restartWork.then(
+                (result) => {
+                    if (result.outcome === 'stopping' && result.clean === false) {
+                        restartClean = false;
+                    }
+                },
+                () => {}
+            );
+            await waitAtMost(restartEnded, deadlineMs);
         }
-        const clean = await runStopSteps({ logger, reason: 'stop', startedAt, deadlineMs, now });
+        const clean =
+            (await runStopSteps({ logger, reason: 'stop', startedAt, deadlineMs, now })) &&
+            restartClean;
 
         let exitCode = 0;
         if (!started) {
@@ -372,7 +385,9 @@ export function registerStopHandler({
      * reason is `'reload'`. Nothing is started again once a stop has begun: the stop wins.
      *
      * @param {() => Promise<void>} startAgain - Starts the services again. Runs once the stop
-     *     steps are done. What it throws, the returned promise rejects with.
+     *     steps are done. What it throws, the returned promise rejects with, unless a stop has
+     *     begun meanwhile: that stop ends Butler SOS anyway, so the failure is logged, and the
+     *     outcome is `'stopping'` and not clean.
      * @returns {Promise<{outcome: 'restarted'|'stopping'|'refused', clean?: boolean}>} How it
      *     went: `'refused'` when Butler SOS has not finished starting, is stopping, or is already
      *     restarting, and nothing was done; `'stopping'` when a stop began while the services
@@ -394,7 +409,15 @@ export function registerStopHandler({
             if (stopping) {
                 return { outcome: 'stopping', clean };
             }
-            await startAgain();
+            try {
+                await startAgain();
+            } catch (err) {
+                if (!stopping) {
+                    throw err;
+                }
+                logger.error(`MAIN: Starting the services again failed: ${err?.message ?? err}`);
+                return { outcome: 'stopping', clean: false };
+            }
             return { outcome: 'restarted', clean };
         })();
         try {

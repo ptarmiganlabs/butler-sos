@@ -11,9 +11,11 @@
  *    happens;
  * 3. otherwise stops every service with the stop steps, without exiting, as a stop would: what
  *    Butler SOS holds in memory is written out first. It then puts the new config in place, and
- *    starts the services again.
+ *    starts the services again. Services that fail to start again end Butler SOS with exit code
+ *    1, as they would at startup.
  *
- * One reload runs at a time. A reload asked for while one runs follows it.
+ * One reload runs at a time. A reload asked for while one runs follows it, and one asked for
+ * while Butler SOS starts is done once it has started.
  *
  * In a terminal, SIGHUP is what closing the terminal sends, so there it stops Butler SOS, as it
  * always has, now with the stop steps.
@@ -26,6 +28,7 @@ import { isDeepStrictEqual } from 'util';
 import globals from '../globals.js';
 import { loadConfigForReload } from './globals/config-loader.js';
 import { renderConfigReport } from './config-error-format.js';
+import { handleStartupFailure } from './process-safety-net.js';
 import { fileFingerprint } from './util/file-fingerprint.js';
 
 /** How often the config file is looked at for a change, when watching it is turned on. */
@@ -113,27 +116,33 @@ function keepRunningLine(count) {
  *     the services, after a reload.
  * @param {object} [deps.settings] - The globals.
  * @param {typeof loadConfigForReload} [deps.load] - Loads and checks the config file.
+ * @param {(err: unknown) => unknown} [deps.startFailed] - Ends Butler SOS when its services fail
+ *     to start again, as a failure at startup does.
  * @returns {{reload: (reason: string) => Promise<string>, servicesStarted: () => void}} `reload`
  *     reloads the config, and resolves with how it went: `'reloaded'`, `'unchanged'`,
- *     `'invalid'`, `'failed'`, `'stopping'`, `'refused'`, `'waiting'` or `'starting'`.
- *     `servicesStarted` says that startup has finished, so that reloads are taken from then on.
+ *     `'invalid'`, `'failed'`, `'stopping'`, `'refused'`, `'waiting'` or `'starting'`. It never
+ *     rejects. `servicesStarted` says that startup has finished, so that reloads are taken from
+ *     then on, and does a reload asked for during startup.
  */
 export function createConfigReloader({
     stopHandler,
     startServices,
     settings = globals,
     load = loadConfigForReload,
+    startFailed = handleStartupFailure,
 }) {
     let started = false;
     let running = null;
     let pendingReason = null;
+    /** A reload asked for while Butler SOS started, done once it has. */
+    let reasonDuringStartup = null;
 
     /**
-     * Logs that a reload is not done because Butler SOS is not running its services yet, or not
-     * at all.
+     * Logs that a reload is not done now because Butler SOS is not running its services yet, or
+     * not at all. One asked for during startup is done once startup has finished.
      *
      * @param {string} reason - What asked for the reload.
-     * @returns {'waiting'|'starting'} Why it was not done.
+     * @returns {'waiting'|'starting'} Why it was not done now.
      */
     const notRunning = (reason) => {
         const log = settings.logger ?? console;
@@ -143,8 +152,9 @@ export function createConfigReloader({
             );
             return 'waiting';
         }
-        log.warn(
-            `CONFIG RELOAD: Asked to reload the config (${reason}) while Butler SOS is still starting. Nothing is reloaded: ask again once it has started.`
+        reasonDuringStartup = reason;
+        log.info(
+            `CONFIG RELOAD: Asked to reload the config (${reason}) while Butler SOS is still starting. It is reloaded once Butler SOS has started.`
         );
         return 'starting';
     };
@@ -193,9 +203,12 @@ export function createConfigReloader({
                 await startServices({ changedSettings });
             });
         } catch (err) {
+            // Some services run and others do not. A failure at startup ends Butler SOS, so that a
+            // restart policy starts it again, and so does this one.
             log.error(
-                `CONFIG RELOAD: Starting the services again failed, and some of them may not be running: ${settings.getErrorMessage?.(err) ?? err?.message ?? err}. Restart Butler SOS.`
+                `CONFIG RELOAD: Starting the services again failed: ${settings.getErrorMessage?.(err) ?? err?.message ?? err}. Butler SOS exits, as it would at startup.`
             );
+            await startFailed(err);
             return 'failed';
         }
 
@@ -203,23 +216,24 @@ export function createConfigReloader({
             log.warn('CONFIG RELOAD: Butler SOS is stopping, so the config is not reloaded.');
             return 'refused';
         }
+        if (!result.clean) {
+            log.warn(
+                'CONFIG RELOAD: Not every stop step finished, so some of the data Butler SOS held in memory may have been lost.'
+            );
+        }
         if (result.outcome === 'stopping') {
             log.info(
                 'CONFIG RELOAD: Butler SOS began to stop while its services stopped, so they are not started again.'
             );
             return 'stopping';
         }
-        if (!result.clean) {
-            log.warn(
-                'CONFIG RELOAD: Not every stop step finished, so some of the data Butler SOS held in memory may have been lost.'
-            );
-        }
         log.info('CONFIG RELOAD: Done. Butler SOS runs on the reloaded config.');
         return 'reloaded';
     };
 
     /**
-     * Reloads the config, after the reload under way, if there is one.
+     * Reloads the config, after the reload under way, if there is one. Never rejects: an error
+     * the reload did not expect is logged, and Butler SOS keeps the config it has.
      *
      * @param {string} reason - What asked for the reload, for the log.
      * @returns {Promise<string>} How the last reload went.
@@ -234,12 +248,20 @@ export function createConfigReloader({
             let next = reason;
             try {
                 while (next) {
-                    outcome = await reloadOnce(next);
+                    try {
+                        outcome = await reloadOnce(next);
+                    } catch (err) {
+                        (settings.logger ?? console).error(
+                            `CONFIG RELOAD: Reloading the config failed: ${settings.getErrorMessage?.(err) ?? err?.message ?? err}. Butler SOS keeps running on the config it has.`
+                        );
+                        outcome = 'failed';
+                    }
                     next = pendingReason;
                     pendingReason = null;
                 }
             } finally {
                 running = null;
+                pendingReason = null;
             }
             return outcome;
         })();
@@ -249,12 +271,18 @@ export function createConfigReloader({
     return {
         reload,
         /**
-         * Says that startup has finished, so that reloads are taken from now on.
+         * Says that startup has finished, so that reloads are taken from now on, and does a
+         * reload asked for during startup.
          *
          * @returns {void}
          */
         servicesStarted() {
             started = true;
+            if (reasonDuringStartup) {
+                const reason = reasonDuringStartup;
+                reasonDuringStartup = null;
+                void reload(reason);
+            }
         },
     };
 }

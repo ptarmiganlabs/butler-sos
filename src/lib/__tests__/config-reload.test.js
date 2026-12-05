@@ -88,6 +88,15 @@ describe('createConfigReloader', () => {
     let load;
     let stopHandler;
     let startServices;
+    let startFailed;
+
+    /**
+     * A reloader with the fakes, its services not started yet.
+     *
+     * @returns {object} The reloader.
+     */
+    const reloaderWithFakes = () =>
+        createConfigReloader({ stopHandler, startServices, settings, load, startFailed });
 
     /**
      * A reloader with the fakes, its services started.
@@ -95,7 +104,7 @@ describe('createConfigReloader', () => {
      * @returns {object} The reloader.
      */
     const startedReloader = () => {
-        const reloader = createConfigReloader({ stopHandler, startServices, settings, load });
+        const reloader = reloaderWithFakes();
         reloader.servicesStarted();
         return reloader;
     };
@@ -118,16 +127,21 @@ describe('createConfigReloader', () => {
             }),
         };
         startServices = jest.fn(async () => {});
+        startFailed = jest.fn(async () => {});
     });
 
-    test('takes no reload while Butler SOS is still starting', async () => {
-        const reloader = createConfigReloader({ stopHandler, startServices, settings, load });
+    test('does a reload asked for while Butler SOS starts once it has started', async () => {
+        const reloader = reloaderWithFakes();
 
         await expect(reloader.reload('SIGHUP')).resolves.toBe('starting');
         expect(load).not.toHaveBeenCalled();
-        expect(settings.logger.warn).toHaveBeenCalledWith(
+        expect(settings.logger.info).toHaveBeenCalledWith(
             expect.stringContaining('while Butler SOS is still starting')
         );
+
+        reloader.servicesStarted();
+        await waitFor(() => startServices.mock.calls.length === 1);
+        expect(load).toHaveBeenCalledTimes(1);
     });
 
     test('takes no reload while Butler SOS waits for a valid config', async () => {
@@ -229,13 +243,42 @@ describe('createConfigReloader', () => {
 
         await expect(startedReloader().reload('SIGHUP')).resolves.toBe('stopping');
         expect(startServices).not.toHaveBeenCalled();
+        expect(settings.logger.warn).not.toHaveBeenCalled();
     });
 
-    test('reports services that failed to start again', async () => {
-        startServices.mockRejectedValue(new Error('port in use'));
+    test('warns when not every stop step finished before a stop began', async () => {
+        stopHandler.restart.mockResolvedValue({ outcome: 'stopping', clean: false });
+
+        await expect(startedReloader().reload('SIGHUP')).resolves.toBe('stopping');
+        expect(settings.logger.warn).toHaveBeenCalledWith(
+            expect.stringContaining('Not every stop step finished')
+        );
+    });
+
+    test('ends Butler SOS when its services fail to start again, as at startup', async () => {
+        const err = new Error('port in use');
+        startServices.mockRejectedValue(err);
 
         await expect(startedReloader().reload('SIGHUP')).resolves.toBe('failed');
-        expect(settings.logger.error).toHaveBeenCalledWith(expect.stringContaining('port in use'));
+        const [line] = settings.logger.error.mock.calls[0];
+        expect(line).toContain('port in use');
+        expect(line).toContain('Butler SOS exits, as it would at startup.');
+        expect(startFailed).toHaveBeenCalledWith(err);
+    });
+
+    test('logs an error it did not expect, keeps the config, and takes the next reload', async () => {
+        load.mockRejectedValueOnce(new Error('unreadable'));
+        load.mockResolvedValue({ config: clone(settings.config), problems: [] });
+        const reloader = startedReloader();
+
+        await expect(reloader.reload('SIGHUP')).resolves.toBe('failed');
+        expect(settings.logger.error).toHaveBeenCalledWith(
+            'CONFIG RELOAD: Reloading the config failed: unreadable. Butler SOS keeps running on the config it has.'
+        );
+        expect(stopHandler.restart).not.toHaveBeenCalled();
+
+        await expect(reloader.reload('SIGHUP')).resolves.toBe('unchanged');
+        expect(load).toHaveBeenCalledTimes(2);
     });
 
     test('runs one reload at a time, and follows it with one more for what came meanwhile', async () => {
@@ -285,6 +328,7 @@ describe('registerConfigReload', () => {
         startServices: jest.fn(),
         settings: { logger: fakeLogger() },
         load: jest.fn(),
+        startFailed: jest.fn(),
     });
 
     test('asks for a reload on SIGHUP, outside a terminal', async () => {
@@ -298,8 +342,8 @@ describe('registerConfigReload', () => {
         });
 
         proc.emit(RELOAD_SIGNAL);
-        await waitFor(() => settingsDeps.settings.logger.warn.mock.calls.length > 0);
-        expect(settingsDeps.settings.logger.warn).toHaveBeenCalledWith(
+        await waitFor(() => settingsDeps.settings.logger.info.mock.calls.length > 0);
+        expect(settingsDeps.settings.logger.info).toHaveBeenCalledWith(
             expect.stringContaining('(SIGHUP)')
         );
         expect(settingsDeps.stopHandler.stop).not.toHaveBeenCalled();
@@ -432,6 +476,30 @@ describe('startConfigFileWatch', () => {
         expect(settings.logger.info).toHaveBeenCalledWith(
             expect.stringContaining('(the config file changed)')
         );
+    });
+
+    test('reloads a change made while Butler SOS started once it has started', async () => {
+        settings.configFileFingerprint = 'the file as it was when startup read it';
+        // Butler SOS is still starting, as when a variant build's afterStart step is still running.
+        const reloader = registerConfigReload({
+            proc: new EventEmitter(),
+            platform: 'linux',
+            inTerminal: () => false,
+            stopHandler: { restart: jest.fn() },
+            startServices: jest.fn(),
+            settings,
+            load,
+        });
+
+        startConfigFileWatch(settings, watchOptions);
+        await waitFor(() => settings.logger.info.mock.calls.length > 0);
+        expect(settings.logger.info).toHaveBeenCalledWith(
+            expect.stringContaining('while Butler SOS is still starting')
+        );
+        expect(load).not.toHaveBeenCalled();
+
+        reloader.servicesStarted();
+        await waitFor(() => load.mock.calls.length === 1);
     });
 
     test('watches nothing when watching the file is turned off', async () => {

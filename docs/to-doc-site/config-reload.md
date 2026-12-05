@@ -132,9 +132,12 @@ setting and reload again. At startup the same problem stops Butler SOS.
   SOS leaves the same gap, and a longer one.
 - **The audit events API does not answer during the restart.** Audit events sent to it in that
   moment get no answer. Whether they are sent again is up to the sender.
-- **A setting that stops Butler SOS from starting also ends it on a reload.** For example, a
-  Prometheus or Docker health check port that is already in use makes Butler SOS exit with code 1,
-  as it would at startup. The data Butler SOS held was written before the restart began.
+- **A setting that stops Butler SOS from starting also ends it on a reload.** For example, an
+  audit events API, Docker health check or Prometheus Node.js metrics port
+  (`Butler-SOS.prometheus.nodeMetricsPort`) that is already in use makes Butler SOS exit with code
+  1, as it would at startup, so that a restart policy such as Docker's `restart: on-failure` or
+  systemd's `Restart=on-failure` starts it again. The data Butler SOS held was written before the
+  restart began.
 
 A reload checks the file before it stops anything, so a mistake in the file does no harm: it is
 reported, and Butler SOS carries on as it was. A port that another program already uses is not
@@ -159,13 +162,15 @@ otherwise ignored. Fix the config file, then restart Butler SOS.
 | `CONFIG RELOAD: No setting has changed, so nothing is restarted.` | info | The file was read, and every setting is as before. |
 | `CONFIG RELOAD: <n> setting(s) changed: <settings>. Restarting Butler SOS's services to use them.` | info | The settings named have changed. Butler SOS now stops its services and starts them again. |
 | `CONFIG RELOAD: Done. Butler SOS runs on the reloaded config.` | info | The reload finished. Every service runs with the new settings. |
-| `CONFIG RELOAD: Not every stop step finished, so some of the data Butler SOS held in memory may have been lost.` | warn | One of the stop steps failed or ran out of time while the services stopped. The lines before it say which, and why. The services were started again anyway. |
+| `CONFIG RELOAD: Not every stop step finished, so some of the data Butler SOS held in memory may have been lost.` | warn | One of the stop steps failed or ran out of time while the services stopped. The lines before it say which, and why. The services were started again anyway, unless Butler SOS was told to stop meanwhile: then it stops, and exits with code 1. |
 | `MAIN: Stopping the services took too long, at "<step>". Starting them again anyway.` | warn | Stopping the services took more than 6.5 seconds, usually because a destination did not answer. Butler SOS starts its services again with the new settings. |
-| `CONFIG RELOAD: Starting the services again failed, and some of them may not be running: <reason>. Restart Butler SOS.` | error | Something went wrong while the services started again. Restart Butler SOS to be sure everything runs. |
+| `CONFIG RELOAD: Starting the services again failed: <reason>. Butler SOS exits, as it would at startup.` | error | A service could not start with the new settings, for example because its port is already in use. Butler SOS exits with code 1, and the lines that follow are the same as for that failure at startup. A restart policy starts it again. Fix the setting before it does, or it fails again. |
+| `CONFIG RELOAD: Reloading the config failed: <reason>. Butler SOS keeps running on the config it has.` | error | Something unexpected went wrong while the file was read or checked. Nothing was stopped or changed. If it happens again, it is worth reporting. |
+| `MAIN: Starting the services again failed: <reason>` | error | A service could not start with the new settings, and Butler SOS had been told to stop meanwhile. It stops, and exits with code 1. |
 | `CONFIG RELOAD: Butler SOS is stopping, so the config is not reloaded.` | warn | A reload was asked for while Butler SOS was stopping. |
 | `CONFIG RELOAD: Received SIGHUP while running in a terminal, where it is what closing the terminal sends. Butler SOS stops rather than reloading its config. To reload the config of Butler SOS run in a terminal, turn on Butler-SOS.configReload.watchFile.` | info | Butler SOS runs in a terminal and got SIGHUP, for example because the terminal was closed. It stops, as described on the page on stopping Butler SOS. |
 | `CONFIG RELOAD: Butler SOS began to stop while its services stopped, so they are not started again.` | info | Butler SOS was told to stop (Ctrl+C, SIGTERM, `docker stop`) during a reload. It stops, and does not start its services again. |
-| `CONFIG RELOAD: Asked to reload the config (<reason>) while Butler SOS is still starting. Nothing is reloaded: ask again once it has started.` | warn | A reload was asked for before Butler SOS had started all of its services. |
+| `CONFIG RELOAD: Asked to reload the config (<reason>) while Butler SOS is still starting. It is reloaded once Butler SOS has started.` | info | A reload was asked for, or the config file changed, before Butler SOS had started all of its services. The reload follows once they run. |
 | `CONFIG RELOAD: Asked to reload the config (<reason>), but Butler SOS is waiting for a valid config and has started none of its services. Fix the config file, then restart Butler SOS.` | warn | See "Butler SOS that is waiting for a valid config" above. |
 | `CONFIG RELOAD: Watching the config file <file> for changes.` | verbose | The file watch is on. Logged at startup and after each reload. |
 | `LOGGING: Cannot write log files to "<folder>", set by Butler-SOS.logDirectory: <reason> Logging to the console only.` | error | After a reload, the log folder cannot be used. Butler SOS keeps running and logs to the console only, until the setting is fixed and the config reloaded. |
