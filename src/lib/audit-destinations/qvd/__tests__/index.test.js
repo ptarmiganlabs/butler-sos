@@ -402,4 +402,21 @@ describe('QVD Audit Destination', () => {
             dimensions: expect.any(Array),
         });
     });
+    describe('after its stop', () => {
+        const event = {
+            eventId: '123',
+            timestamp: '2023-10-27T10:00:00Z',
+            payload: { context: { user: 'user1' }, event: { objectId: 'obj1' } },
+        };
+
+        test('Logs an event that comes in after the stop as lost', async () => {
+            await qvd.stopAuditQvdDestination();
+            qvd.bufferAuditQvdEvent(event);
+
+            expect(mockLogger.error).toHaveBeenCalledWith(
+                'AUDIT QVD: An audit event came in after the buffered events were written at stop, and is lost. Any more are logged at verbose.'
+            );
+            expect(jest.getTimerCount()).toBe(0);
+        });
+    });
 });

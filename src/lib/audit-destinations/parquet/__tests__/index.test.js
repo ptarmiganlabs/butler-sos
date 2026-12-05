@@ -176,7 +176,12 @@ describe('Parquet Audit Destination', () => {
         parquet.bufferAuditParquetEvent(event);
         parquet.bufferAuditParquetEvent(event);
 
-        expect(mockLogger.error).toHaveBeenLastCalledWith(
+        // The first at error, the rest at verbose, so that a full queue does not flood the log.
+        expect(mockLogger.error).toHaveBeenCalledTimes(1);
+        expect(mockLogger.error).toHaveBeenCalledWith(
+            'AUDIT PARQUET: An audit event came in after the buffered events were written at stop, and is lost. Any more are logged at verbose.'
+        );
+        expect(mockLogger.verbose).toHaveBeenLastCalledWith(
             'AUDIT PARQUET: An audit event came in after the buffered events were written at stop, and is lost (2 so far)'
         );
         // Nothing was buffered or written, and no flush timer runs.
