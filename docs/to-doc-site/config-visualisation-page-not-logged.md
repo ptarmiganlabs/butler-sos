@@ -26,9 +26,12 @@ All three of these must be true:
 
 How much the entry exposed depends on `Butler-SOS.configVisualisation.obfuscate`:
 
-- **`obfuscate: false`**: every credential in the configuration, in full. That covers InfluxDB
+- **`obfuscate: false`**: every credential in the configuration, in full. Among them are InfluxDB
   passwords and tokens, New Relic insert API keys and header values, the header values of the
-  Qlik Sense servers being monitored, and the client certificate passphrase.
+  Qlik Sense servers being monitored, the client certificate passphrase, and the audit events
+  API's token (`Butler-SOS.auditEvents.apiToken`) and TLS key passphrase
+  (`Butler-SOS.auditEvents.tls.passphrase`). This list gives examples only. The log entry itself
+  shows every credential your configuration held.
 - **`obfuscate: true`** (the default): the masked page, so the log held what the page shows.
   Before Butler SOS 15.1.0, masking missed some credentials, among them the InfluxDB v3 token
   and New Relic keys set as HTTP headers. Those were then logged in full too.
@@ -48,7 +51,8 @@ As before, log entries go to the console, and also to the log files in
 2. **If there are hits, replace the credentials they hold.** Read one of the entries to see which
    settings it shows in full. For each, create a new password, token or key at its source
    (InfluxDB, New Relic, Qlik Sense), update the Butler SOS config file, restart Butler SOS, and
-   then revoke the old one.
+   then revoke the old one. The audit events API token is one you choose yourself: set a new one
+   in the config file and in every client that calls the API.
 3. **Remove the old log entries**, or the log files that hold them. That includes copies
    attached to support tickets or forum posts, and copies held by log collectors.
 

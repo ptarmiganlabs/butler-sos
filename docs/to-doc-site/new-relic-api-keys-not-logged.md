@@ -17,22 +17,29 @@ All three of these must be true:
 1. **New Relic accounts are configured**, in the config file under
    `Butler-SOS.thirdPartyToolsCredentials.newRelic` or on the command line with
    `--new-relic-account-name`, `--new-relic-api-key` and `--new-relic-account-id`.
-2. **The log level was `verbose` or `debug`** at some point, in `Butler-SOS.logLevel` or with
-   `--loglevel`. The default, `info`, never logged the keys.
+2. **The log level was `debug` at some point, or `verbose` on Butler SOS 10.2.0 or later**, in
+   `Butler-SOS.logLevel` or with `--loglevel`. The default, `info`, never logged the keys.
 3. **The log output was kept or shared.** With `Butler-SOS.fileLogging: true`, as in the config
    template, the keys were written to the log files in `Butler-SOS.logDirectory`. They also
    appeared in the console output, which a Windows service wrapper, Docker or a log collector
    may have captured.
 
-Affected versions: Butler SOS **9.2.0 to 15.5.1**. The fix is in the first release after 15.5.1.
+Affected versions, by log level:
+
+| Log level | Versions that logged the keys |
+| --------- | ----------------------------- |
+| `debug`   | 9.2.0 to 15.5.1               |
+| `verbose` | 10.2.0 to 15.5.1              |
+
+The fix is in the first release after 15.5.1.
 
 ### Where the keys appeared
 
-- **At startup** (`verbose`): one line listing all New Relic accounts.
-- **Every time data was sent to New Relic** (`debug`): two lines per send, for health metrics,
-  proxy sessions, Butler SOS uptime, user events and log events. At `debug` level these lines
-  repeat many times a minute, so a debug log from a busy server can hold the keys thousands of
-  times.
+- **At startup** (`verbose`, from 10.2.0): one line listing all New Relic accounts.
+- **Every time data was sent to New Relic** (`debug`, from 9.2.0): two lines per send, for health
+  metrics, proxy sessions, Butler SOS uptime, user events and log events. At `debug` level these
+  lines repeat many times a minute, so a debug log from a busy server can hold the keys thousands
+  of times.
 
 ---
 
