@@ -48,22 +48,11 @@ function fileProblem(message) {
 /**
  * Loads the config through node-config, from where the environment variables set earlier point.
  *
- * @param {object} settings - The settings object.
- * @returns {Promise<object|undefined>} The loaded config. Undefined in a packaged build where
- *     node-config could not load it, which is expected there.
- * @throws {Error} When node-config cannot load the config, outside a packaged build.
+ * @returns {Promise<object>} The loaded config.
+ * @throws {Error} When node-config cannot load the config.
  */
-async function loadNodeConfig(settings) {
-    // Set config strict mode if we're running in SEA mode
-    process.env.NODE_CONFIG_STRICT_MODE = settings.isSea ? 'true' : 'false';
-
-    try {
-        return (await import('config')).default;
-    } catch (err) {
-        // If SEA we expect this to fail, so just continue.
-        if (settings.isSea) return undefined;
-        throw err;
-    }
+async function loadNodeConfig() {
+    return (await import('config')).default;
 }
 
 /**
@@ -162,11 +151,10 @@ async function configNotValid(settings, errors, { tryLoad = false } = {}) {
     settings.configValid = false;
     settings.configErrors = errors;
 
-    // Loaded the same way as on a valid start, before the run location is set, because that
-    // sets settings.isSea, which loadNodeConfig reads.
+    // Loaded the same way as on a valid start.
     if (!settings.config && tryLoad) {
         try {
-            settings.config = await loadNodeConfig(settings);
+            settings.config = await loadNodeConfig();
         } catch {
             // Nothing more can be loaded. The problems are already reported.
         }
@@ -306,7 +294,7 @@ export async function initConfig(settings) {
 
     // Load config file
     try {
-        settings.config = await loadNodeConfig(settings);
+        settings.config = await loadNodeConfig();
     } catch (err) {
         await configNotValid(settings, [
             fileProblem(`The config could not be loaded: ${err.message}`),
