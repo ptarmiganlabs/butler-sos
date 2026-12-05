@@ -186,6 +186,24 @@ describe('process safety net - uncaughtException', () => {
         expect(everythingLogged).toContain('fatal detail must survive');
     });
 
+    test('writes one crash dump for an error that repeats while the first is handled', async () => {
+        let finishDump;
+        writeCrashDump.mockImplementationOnce(
+            () => new Promise((resolve) => (finishDump = resolve))
+        );
+
+        const first = handleUncaughtException(new Error('console gone'));
+        // The same error again, and again, while the first crash dump is still being written.
+        await handleUncaughtException(new Error('console gone'));
+        await handleUncaughtException(new Error('console gone'));
+        finishDump();
+        await first;
+
+        expect(writeCrashDump).toHaveBeenCalledTimes(1);
+        expect(exitSpy).toHaveBeenCalledTimes(1);
+        expect(exitSpy).toHaveBeenCalledWith(1);
+    });
+
     test('still exits when the crash dump throws', async () => {
         writeCrashDump.mockRejectedValue(new Error('disk full'));
 

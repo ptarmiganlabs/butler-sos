@@ -35,7 +35,6 @@ describe('SEA Configuration Loading Tests', () => {
         // Reset environment variables
         delete process.env.NODE_CONFIG;
         delete process.env.NODE_ENV;
-        delete process.env.NODE_CONFIG_STRICT_MODE;
     });
 
     afterEach(() => {
@@ -82,48 +81,6 @@ describe('SEA Configuration Loading Tests', () => {
             const version = JSON.parse(packageJsonContent).version;
             expect(version).toBe('11.1.0');
             expect(fs.readFileSync).toHaveBeenCalledWith('/mock/path/package.json');
-        }
-    });
-
-    test('should handle config file loading in SEA mode', () => {
-        // Setup SEA mode
-        sea.isSea.mockReturnValue(true);
-        const mockConfigContent = 'Butler-SOS:\\n  logLevel: info\\n  port: 9842';
-        const mockParsedConfig = { 'Butler-SOS': { logLevel: 'info', port: 9842 } };
-
-        fs.readFileSync.mockReturnValue(mockConfigContent);
-        yaml.load.mockReturnValue(mockParsedConfig);
-
-        // Simulate config file loading in SEA mode
-        if (sea.isSea()) {
-            const configFileContent = fs.readFileSync('/mock/config.yaml', 'utf8');
-            const parsedConfig = yaml.load(configFileContent);
-
-            // In SEA mode, config should be set as NODE_CONFIG environment variable
-            process.env.NODE_CONFIG = JSON.stringify(parsedConfig);
-            process.env.NODE_ENV = '';
-            process.env.NODE_CONFIG_STRICT_MODE = 'true';
-
-            expect(parsedConfig).toEqual(mockParsedConfig);
-            expect(process.env.NODE_CONFIG).toBe(JSON.stringify(mockParsedConfig));
-            expect(process.env.NODE_CONFIG_STRICT_MODE).toBe('true');
-        }
-    });
-
-    test('should handle config file loading in non-SEA mode', () => {
-        // Setup non-SEA mode
-        sea.isSea.mockReturnValue(false);
-
-        // Simulate config file loading in non-SEA mode
-        if (!sea.isSea()) {
-            // In non-SEA mode, environment variables should be set differently
-            process.env.NODE_CONFIG_DIR = '/mock/config/dir';
-            process.env.NODE_ENV = 'development';
-            process.env.NODE_CONFIG_STRICT_MODE = 'false';
-
-            expect(process.env.NODE_CONFIG_DIR).toBe('/mock/config/dir');
-            expect(process.env.NODE_ENV).toBe('development');
-            expect(process.env.NODE_CONFIG_STRICT_MODE).toBe('false');
         }
     });
 

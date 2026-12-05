@@ -127,6 +127,16 @@ export async function stopAuditParquetDestination() {
 }
 
 /**
+ * Lets the Parquet destination take events again after its stop, as when Butler SOS
+ * starts its services again for a reloaded config.
+ *
+ * @returns {void}
+ */
+export function resumeAuditParquetDestination() {
+    destination.resume();
+}
+
+/**
  * Reset the internal state of the Parquet destination.
  * ONLY FOR TESTING PURPOSES.
  *

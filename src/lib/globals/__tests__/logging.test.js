@@ -45,7 +45,7 @@ jest.unstable_mockModule('winston', () => ({
 }));
 jest.unstable_mockModule('winston-daily-rotate-file', () => ({ default: {} }));
 
-const { initFallbackLogging, initLogging } = await import('../logging.js');
+const { applyLoggingSettings, initFallbackLogging, initLogging } = await import('../logging.js');
 const winston = (await import('winston')).default;
 
 const LOG_DIRECTORY_LINE = 'Log file directory: ';
@@ -310,5 +310,125 @@ describe('initFallbackLogging', () => {
         expect(winston.transports.Console).toHaveBeenCalledWith(
             expect.objectContaining({ level: 'debug' })
         );
+    });
+});
+
+describe('applyLoggingSettings', () => {
+    const execPath = '/opt/butler-sos';
+
+    beforeEach(() => {
+        platformPath = path.posix;
+        mockDailyRotateFile.mockReset();
+    });
+
+    /**
+     * Settings as they are once a reloaded config is in place: the logger and its transports as
+     * they were set up, and the new logging settings in the config.
+     *
+     * @param {object} options - The settings.
+     * @param {string} options.logLevel - Butler-SOS.logLevel now.
+     * @param {boolean} options.fileLogging - Butler-SOS.fileLogging now.
+     * @param {string} [options.logDirectory] - Butler-SOS.logDirectory now.
+     * @param {string} [options.logFileDirectory] - The folder log files went to so far; none
+     *     when they went to no file.
+     * @returns {{settings: object, consoleTransport: object, fileTransport?: object}} The
+     *     settings, and the transports that were in place.
+     */
+    function reloadedSettings({ logLevel, fileLogging, logDirectory = 'log', logFileDirectory }) {
+        const settings = makeSettings({ execPath, logDirectory, logLevel, fileLogging });
+        const consoleTransport = { name: 'console', level: 'info' };
+        settings.logTransports = [consoleTransport];
+        let fileTransport;
+        if (logFileDirectory) {
+            fileTransport = new mockDailyRotateFile();
+            fileTransport.level = 'info';
+            settings.logTransports.push(fileTransport);
+            settings.logFileDirectory = logFileDirectory;
+        }
+        settings.logger = { add: jest.fn(), remove: jest.fn(), error: jest.fn() };
+        return { settings, consoleTransport, fileTransport };
+    }
+
+    test('sets the new log level on every transport, and keeps the log file', () => {
+        const { settings, consoleTransport, fileTransport } = reloadedSettings({
+            logLevel: 'debug',
+            fileLogging: true,
+            logFileDirectory: '/opt/butler-sos/log',
+        });
+
+        applyLoggingSettings(settings);
+
+        expect(consoleTransport.level).toBe('debug');
+        expect(fileTransport.level).toBe('debug');
+        expect(settings.logger.remove).not.toHaveBeenCalled();
+        expect(settings.logger.add).not.toHaveBeenCalled();
+    });
+
+    test('starts writing log files when file logging is turned on', () => {
+        const { settings } = reloadedSettings({ logLevel: 'info', fileLogging: true });
+
+        applyLoggingSettings(settings);
+
+        expect(mockDailyRotateFile).toHaveBeenCalledWith(
+            expect.objectContaining({ dirname: '/opt/butler-sos/log', level: 'info' })
+        );
+        expect(settings.logger.add).toHaveBeenCalledTimes(1);
+        expect(settings.logTransports).toHaveLength(2);
+        expect(settings.logFileDirectory).toBe('/opt/butler-sos/log');
+    });
+
+    test('stops writing log files when file logging is turned off', () => {
+        const { settings, fileTransport } = reloadedSettings({
+            logLevel: 'info',
+            fileLogging: false,
+            logFileDirectory: '/opt/butler-sos/log',
+        });
+
+        applyLoggingSettings(settings);
+
+        expect(settings.logger.remove).toHaveBeenCalledWith(fileTransport);
+        expect(settings.logTransports).not.toContain(fileTransport);
+        expect(settings.logFileDirectory).toBeUndefined();
+        expect(settings.logger.add).not.toHaveBeenCalled();
+    });
+
+    test('moves the log files to a new log folder', () => {
+        const { settings, fileTransport } = reloadedSettings({
+            logLevel: 'info',
+            fileLogging: true,
+            logDirectory: '/var/log/butler-sos',
+            logFileDirectory: '/opt/butler-sos/log',
+        });
+
+        applyLoggingSettings(settings);
+
+        expect(settings.logger.remove).toHaveBeenCalledWith(fileTransport);
+        expect(mockDailyRotateFile).toHaveBeenLastCalledWith(
+            expect.objectContaining({ dirname: '/var/log/butler-sos' })
+        );
+        expect(settings.logFileDirectory).toBe('/var/log/butler-sos');
+    });
+
+    test('logs to the console only, and keeps running, when the new log folder cannot be used', () => {
+        const { settings } = reloadedSettings({
+            logLevel: 'info',
+            fileLogging: true,
+            logDirectory: '/log',
+        });
+        mockDailyRotateFile.mockImplementationOnce(() => {
+            throw Object.assign(new Error("EACCES: permission denied, mkdir '/log/'"), {
+                code: 'EACCES',
+            });
+        });
+
+        expect(() => applyLoggingSettings(settings)).not.toThrow();
+
+        expect(settings.logger.error).toHaveBeenCalledWith(
+            expect.stringMatching(
+                /^LOGGING: Cannot write log files to "\/log", set by Butler-SOS\.logDirectory: .* Logging to the console only\.$/
+            )
+        );
+        expect(settings.logTransports).toHaveLength(1);
+        expect(settings.logFileDirectory).toBeUndefined();
     });
 });

@@ -3,8 +3,16 @@ import { writeAuditEventToInfluxdb } from './influxdb/index.js';
 import { stopAuditInfluxBuffer } from './influxdb/buffer.js';
 import { closeAuditInfluxClient } from './influxdb/shared/client.js';
 import { writeAuditEventToJson } from './json/index.js';
-import { stopAuditParquetDestination, writeAuditEventToParquet } from './parquet/index.js';
-import { stopAuditQvdDestination, writeAuditEventToQvd } from './qvd/index.js';
+import {
+    resumeAuditParquetDestination,
+    stopAuditParquetDestination,
+    writeAuditEventToParquet,
+} from './parquet/index.js';
+import {
+    resumeAuditQvdDestination,
+    stopAuditQvdDestination,
+    writeAuditEventToQvd,
+} from './qvd/index.js';
 
 /**
  * Write an audit event to all configured audit destinations.
@@ -84,4 +92,16 @@ export async function stopAuditDestinations() {
     if (failures.length > 0) {
         throw new Error(failures.join('; '));
     }
+}
+
+/**
+ * Lets the Parquet and QVD destinations take events again after their stop, as when Butler SOS
+ * starts its services again for a reloaded config. The InfluxDB and JSON destinations need
+ * nothing for that.
+ *
+ * @returns {void}
+ */
+export function resumeAuditDestinations() {
+    resumeAuditParquetDestination();
+    resumeAuditQvdDestination();
 }

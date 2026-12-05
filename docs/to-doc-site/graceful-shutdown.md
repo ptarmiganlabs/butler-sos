@@ -10,9 +10,21 @@ This applies to every way of stopping Butler SOS:
 - **Ctrl+C** in a console window;
 - **the Windows service** being stopped, which sends Ctrl+C;
 - **`docker stop`**, `docker compose down`, Kubernetes, and **systemd** (`systemctl stop`), which
-  send SIGTERM.
+  send SIGTERM;
+- **closing the terminal window** Butler SOS runs in, on Linux and macOS, which sends SIGHUP.
+  The console is gone by then, so what Butler SOS logs while it stops goes only to its log files,
+  when `Butler-SOS.fileLogging` is on. Outside a terminal, SIGHUP reloads the config instead (see
+  the page on reloading the config).
 
 Nothing needs to be configured. The behaviour is on by default.
+
+**When the console goes away** while Butler SOS runs, for example because its terminal was closed
+or the program reading its output ended, what Butler SOS writes to it is lost, and the errors this
+gives are ignored. With
+`Butler-SOS.fileLogging` on, it carries on, and says so once in its log files. With file logging
+off, it carries on in a terminal, where closing the terminal stops it as above. Anywhere else, such
+as in a Docker container where the console is the log, nothing would record what it logs, so it
+exits with code 1, and a restart policy starts it again.
 
 ---
 
@@ -100,7 +112,8 @@ information: the sockets are closed on purpose.
 | `AUDIT QVD: Writing <n> buffered events before stopping` | info | The same, for the QVD destination. |
 | `AUDIT INFLUX BUFFER: Writing <n> buffered point(s) before stopping` | info | The same, for the InfluxDB audit destination. |
 | `AUDIT PARQUET: <n> buffered events could not be written before stopping, and are lost` | error | The write failed, for example because the disk was full or the folder could not be written to. The reason is in an error line just before this one. Butler SOS goes on stopping, and exits with code 1. The same message exists for `AUDIT QVD` and, with `point(s)`, for `AUDIT INFLUX BUFFER`. |
-| `AUDIT PARQUET: An audit event came in after the buffered events were written at stop, and is lost (<n> so far)` | error | An audit event was still being processed when the time for processing the received events ran out, and reached the Parquet destination after it had written its buffer. That event is not written. The same message exists for `AUDIT QVD`. Butler SOS exits with code 1. |
+| `AUDIT PARQUET: An audit event came in after the buffered events were written at stop, and is lost. Any more are logged at verbose.` | error | An audit event was still being processed when the time for processing the received events ran out, and reached the Parquet destination after it had written its buffer. That event is not written. The same message exists for `AUDIT QVD`. Butler SOS exits with code 1. |
+| `AUDIT PARQUET: An audit event came in after the buffered events were written at stop, and is lost (<n> so far)` | verbose | The same, for each further event that came in too late, with how many were lost so far. Only the first one is logged as an error, so that a full queue does not fill the log with errors. |
 | `EVENT COUNTS: Storing the last event counts before stopping` | verbose | The event counts gathered since the last write are written to InfluxDB. |
 | `AUDIT API: Stopped` | info | The audit events API takes no more requests. |
 | `INFLUXDB: Error closing the connection to InfluxDB: <reason>` | warn | Closing the InfluxDB connection failed. With InfluxDB v2, the points the connection still held may not have been written. Butler SOS goes on stopping, and exits with code 1. |
@@ -114,7 +127,8 @@ information: the sockets are closed on purpose.
 | `MAIN: Received <signal> again. Butler SOS is already stopping.` | info | A second Ctrl+C or SIGTERM came within a second of the first, and was ignored. |
 | `MAIN: Received <signal> again while stopping. Exiting now.` | warn | A second Ctrl+C or SIGTERM came later than that. Butler SOS exits at once, with code 1, without finishing the stop. |
 | `MAIN: Stopping took too long, at "<step>". Exiting anyway.` | warn | The 6.5 seconds for all steps ran out. Butler SOS exits with code 1. |
-| `MAIN: Butler SOS stopped, but not every stop step finished.` | warn | The last line of a stop where a step failed or ran out of time. Exit code 1. |
+| `MAIN: Butler SOS stopped, but not every stop step finished.` | warn | The last line of a stop where a step failed or ran out of time. Exit code 1. A stop that comes while a config reload stops the services counts the reload's steps too. |
+| `MAIN: The console Butler SOS writes to has gone away (<code>). Butler SOS carries on, and logs to its log files only.` | warn | The console went away, and file logging is on. Butler SOS keeps running. `<code>` is the error the console gave, such as `EIO` or `EPIPE`. |
 
 ---
 
@@ -124,7 +138,7 @@ information: the sockets are closed on purpose.
 | --- | --- |
 | 0 | Butler SOS stopped cleanly, and everything it held was written. |
 | 1 | Butler SOS stopped, but at least one step failed or ran out of time, or a second Ctrl+C ended the stop early. A step fails when data it held could not be written. Check the log for which. Some data may not have been written. |
-| 130 / 143 | Butler SOS was stopped before it had finished starting (after Ctrl+C / SIGTERM). Unchanged from earlier versions. |
+| 129 / 130 / 143 | Butler SOS was stopped before it had finished starting (after SIGHUP / Ctrl+C / SIGTERM). 130 and 143 are unchanged from earlier versions. |
 
 A container or service that you stop yourself, with `docker stop` or `systemctl stop`, is not
 restarted by its restart policy, whatever the exit code. The exit code is there for you and your

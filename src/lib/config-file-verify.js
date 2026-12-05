@@ -238,16 +238,17 @@ export async function verifyConfigFileSchema(configFile) {
  * @param {boolean} [unresolvedIsWarning] - Warn, rather than record a problem, when the host does
  *     not resolve. `--check-config` may run where the Qlik Sense host's name cannot be looked up,
  *     such as a CI runner, so there a lookup failure says nothing about the file.
+ * @param {{warn: (message: string) => void}} [log] - Where warnings go.
  * @returns {Promise<void>}
  */
-async function checkAppNamesHost(cfg, fail, unresolvedIsWarning = false) {
+async function checkAppNamesHost(cfg, fail, unresolvedIsWarning = false, log = console) {
     if (cfg.get('Butler-SOS.appNames.enableAppNameExtract') !== true) return;
 
     const appNamesHost = cfg.get('Butler-SOS.appNames.hostIP');
     const { resolvesToIp, tcpReachable } = await verifyHost(appNamesHost, 4242);
 
     if (!resolvesToIp && unresolvedIsWarning) {
-        console.warn(
+        log.warn(
             `VERIFY CONFIG FILE WARNING: Butler-SOS.appNames.hostIP="${appNamesHost}" does not resolve to an IPv4 address from here. That is not counted as a problem in a config check, but Butler SOS will not start if it does not resolve on the server it runs on.`
         );
     } else if (!resolvesToIp) {
@@ -256,7 +257,7 @@ async function checkAppNamesHost(cfg, fail, unresolvedIsWarning = false) {
             `is "${appNamesHost}", which is not an IPv4 address and does not resolve to one. Use an IPv4 address, or a host name that resolves to one.`
         );
     } else if (tcpReachable === false) {
-        console.warn(
+        log.warn(
             `VERIFY CONFIG FILE WARNING: Butler-SOS.appNames.hostIP="${appNamesHost}" resolves to an IPv4 address, but Butler SOS could not reach ${appNamesHost}:4242 during startup. Continuing startup anyway.`
         );
     }
@@ -314,8 +315,10 @@ function checkTelemetry(cfg, fail) {
  * for information.
  *
  * @param {object} cfg - The configuration object.
+ * @param {{warn: (message: string) => void, info: (message: string) => void}} log - Where the
+ *     lines go.
  */
-function reportEmptyServers(cfg) {
+function reportEmptyServers(cfg, log) {
     // Warn about settings that leave a feature switched on but with nothing to act on.
     //
     // These used to announce themselves by crashing: iterating a null list threw, the caller
@@ -340,11 +343,11 @@ function reportEmptyServers(cfg) {
         cfg.get('Butler-SOS.userSessions.enableSessionExtract') === true;
 
     if (sessionExtractEnabled) {
-        console.warn(
+        log.warn(
             'VERIFY CONFIG FILE WARNING: Butler-SOS.userSessions.enableSessionExtract is true, but Butler-SOS.serversToMonitor.servers is empty. No user sessions will be collected and no Qlik Sense servers will be monitored.'
         );
     } else {
-        console.info(
+        log.info(
             'VERIFY CONFIG FILE INFO: Butler-SOS.serversToMonitor.servers is empty. No Qlik Sense servers will be monitored.'
         );
     }
@@ -354,8 +357,9 @@ function reportEmptyServers(cfg) {
  * Warns when data is set to be sent to New Relic but the list of destination accounts is empty.
  *
  * @param {object} cfg - The configuration object.
+ * @param {{warn: (message: string) => void}} log - Where warnings go.
  */
-function warnEmptyNewRelicAccounts(cfg) {
+function warnEmptyNewRelicAccounts(cfg, log) {
     // Each destination-account list is keyed to the enable flags that actually cause it to be
     // READ, not to the flag that shares its name. Those are not the same thing:
     // `userEvents.sendToNewRelic.destinationAccount` is read by three functions, and only one of
@@ -395,7 +399,7 @@ function warnEmptyNewRelicAccounts(cfg) {
         );
 
         if (anyEnabled && getConfigArray(cfg, accountPath).length === 0) {
-            console.warn(
+            log.warn(
                 `VERIFY CONFIG FILE WARNING: ${label} are set to be sent to New Relic, but ${accountPath} is empty. No data will be sent to New Relic.`
             );
         }
@@ -541,7 +545,7 @@ async function locatorFor(configFile) {
  *
  * Every problem found is collected, rather than stopping at the first, so the administrator sees all
  * of them at once. Like {@link verifyConfigFileSchema}, it never prints the problems and never exits
- * the process. Warnings that are not problems, such as an unreachable host, are still printed here.
+ * the process. Warnings that are not problems, such as an unreachable host, still go to `log` here.
  *
  * @param {object} cfg - The configuration object to verify
  * @param {object} [options] - Options.
@@ -549,9 +553,14 @@ async function locatorFor(configFile) {
  *     its line and column.
  * @param {boolean} [options.unresolvedHostIsWarning] - Report an app names host that does not
  *     resolve as a warning rather than a problem, for `--check-config`.
+ * @param {{warn: (message: string) => void, info: (message: string) => void}} [options.log] -
+ *     Where warnings and information go: the console at startup, the log on a config reload.
  * @returns {Promise<ConfigCheckResult>} Whether every check passed, and the problems found.
  */
-export async function verifyAppConfig(cfg, { configFile, unresolvedHostIsWarning = false } = {}) {
+export async function verifyAppConfig(
+    cfg,
+    { configFile, unresolvedHostIsWarning = false, log = console } = {}
+) {
     const problems = [];
     const locate = await locatorFor(configFile);
     /**
@@ -563,11 +572,11 @@ export async function verifyAppConfig(cfg, { configFile, unresolvedHostIsWarning
         problems.push(settingProblem(segments, message, locate));
     };
 
-    await checkAppNamesHost(cfg, fail, unresolvedHostIsWarning);
+    await checkAppNamesHost(cfg, fail, unresolvedHostIsWarning, log);
     checkInfluxdbVersion(cfg, fail);
     checkTelemetry(cfg, fail);
-    reportEmptyServers(cfg);
-    warnEmptyNewRelicAccounts(cfg);
+    reportEmptyServers(cfg, log);
+    warnEmptyNewRelicAccounts(cfg, log);
     checkServerTags(cfg, fail);
 
     return { valid: problems.length === 0, errors: sortConfigProblems(problems) };

@@ -33,6 +33,7 @@ import { getAuditDestinationEnabled } from './helpers.js';
  * @returns {{
  *   bufferEvent: (envelope: unknown, extras?: object) => void,
  *   stop: () => Promise<void>,
+ *   resume: () => void,
  *   _resetState: () => void,
  * }} Destination API.
  */
@@ -224,9 +225,17 @@ export function createAuditDestination({
     function bufferEvent(envelope, extras = {}) {
         if (stopped) {
             lostAfterStop += 1;
-            globals.logger.error(
-                `AUDIT ${label}: An audit event came in after the buffered events were written at stop, and is lost (${lostAfterStop} so far)`
-            );
+            // The first one at error, the rest at verbose: a full queue would otherwise give a line
+            // at error for every event in it.
+            if (lostAfterStop === 1) {
+                globals.logger.error(
+                    `AUDIT ${label}: An audit event came in after the buffered events were written at stop, and is lost. Any more are logged at verbose.`
+                );
+            } else {
+                globals.logger.verbose(
+                    `AUDIT ${label}: An audit event came in after the buffered events were written at stop, and is lost (${lostAfterStop} so far)`
+                );
+            }
             return;
         }
 
@@ -257,6 +266,17 @@ export function createAuditDestination({
     }
 
     /**
+     * Lets the destination take events again after its stop, as when Butler SOS starts its
+     * services again for a reloaded config.
+     *
+     * @returns {void}
+     */
+    function resume() {
+        stopped = false;
+        lostAfterStop = 0;
+    }
+
+    /**
      * Reset the destination's internal state.
      * ONLY FOR TESTING PURPOSES.
      *
@@ -271,5 +291,5 @@ export function createAuditDestination({
         lostAfterStop = 0;
     }
 
-    return { bufferEvent, stop, _resetState };
+    return { bufferEvent, stop, resume, _resetState };
 }

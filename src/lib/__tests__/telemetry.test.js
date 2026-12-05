@@ -44,8 +44,12 @@ jest.unstable_mockModule('../../globals.js', () => ({
 const globals = (await import('../../globals.js')).default;
 
 // Import the module under test
-const { setupAnonUsageReportTimer, callRemoteURL, stopAnonUsageReportTimer } =
-    await import('../telemetry.js');
+const {
+    setupAnonUsageReportTimer,
+    callRemoteURL,
+    stopAnonUsageReportTimer,
+    anonUsageReportRunning,
+} = await import('../telemetry.js');
 
 describe('telemetry', () => {
     beforeEach(() => {
@@ -565,6 +569,19 @@ describe('telemetry', () => {
     });
 
     describe('stopAnonUsageReportTimer', () => {
+        test('says the reports run from their setup until they are stopped', async () => {
+            PostHog.mockImplementationOnce(() => ({
+                capture: jest.fn(),
+                shutdown: jest.fn().mockResolvedValue(undefined),
+            }));
+            setupAnonUsageReportTimer(globals.logger, globals.hostInfo);
+            expect(anonUsageReportRunning()).toBe(true);
+
+            await stopAnonUsageReportTimer();
+
+            expect(anonUsageReportRunning()).toBe(false);
+        });
+
         test('gives the telemetry client less time than the stop step has', async () => {
             const mockPostHogInstance = {
                 capture: jest.fn(),

@@ -7,8 +7,11 @@ import { ErrorTracker, setupErrorCounterReset } from '../error-tracker.js';
  * Initializes UDP servers, queue managers, and error tracking.
  *
  * @param {object} settings - The settings object to populate
+ * @param {object} [options] - Options.
+ * @param {boolean} [options.keepErrorTracker] - Keeps the error tracker there is, with the day's
+ *     counts, as a config reload does. Its daily reset is started again either way.
  */
-export function initUdp(settings) {
+export function initUdp(settings, { keepErrorTracker = false } = {}) {
     // ------------------------------------
     // User activity UDP server
     settings.udpServerUserActivity = {};
@@ -146,8 +149,10 @@ export function initUdp(settings) {
 
     // ------------------------------------
     // Track API error counts
-    settings.errorTracker = new ErrorTracker(settings.logger);
-    settings.logger.info('ERROR TRACKER: Initialized error tracking with daily UTC reset');
+    if (!keepErrorTracker || !settings.errorTracker) {
+        settings.errorTracker = new ErrorTracker(settings.logger);
+        settings.logger.info('ERROR TRACKER: Initialized error tracking with daily UTC reset');
+    }
 
     // Setup midnight UTC reset timer for error counters
     setupErrorCounterReset();

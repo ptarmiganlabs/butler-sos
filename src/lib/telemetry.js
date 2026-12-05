@@ -435,6 +435,15 @@ export function setupAnonUsageReportTimer(logger, hostInfo) {
 }
 
 /**
+ * Whether the anonymous telemetry reports are running.
+ *
+ * @returns {boolean} True once they have been set up, until they are stopped.
+ */
+export function anonUsageReportRunning() {
+    return telemetryTimer !== null;
+}
+
+/**
  * Stops the anonymous telemetry reports, and sends what the telemetry client still holds.
  * Does nothing when telemetry is not running.
  *

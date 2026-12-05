@@ -68,7 +68,10 @@ const later = (await import('@breejs/later')).default;
 const { trackWrite } = await import('../util/pending-writes.js');
 
 // Import the module under test
+// When the module, and so Butler SOS, started.
+const importedFrom = Date.now();
 const { serviceUptimeStart } = await import('../service_uptime.js');
+const importedBy = Date.now();
 
 describe('service_uptime', () => {
     beforeEach(() => {
@@ -190,6 +193,30 @@ describe('service_uptime', () => {
                 uptimeString: expect.any(String),
             })
         );
+    });
+
+    test('keeps counting the uptime and the iterations when started again, as a config reload does', () => {
+        serviceUptimeStart();
+        const first = postButlerSOSUptimeToNewRelic.mock.calls.at(-1)[0];
+
+        // Started again ten minutes later, as a config reload starts every service again.
+        Date.now.mockReturnValue(1640995200000 + 10 * 60 * 1000);
+        serviceUptimeStart();
+        const second = postButlerSOSUptimeToNewRelic.mock.calls.at(-1)[0];
+
+        expect(second.uptimeMilliSec).toBe(first.uptimeMilliSec + 10 * 60 * 1000);
+        expect(second.startIterations).toBe(first.startIterations + 1);
+    });
+
+    test('counts the uptime from when Butler SOS started, also when a reload turns monitoring on', () => {
+        // Monitoring is first started three days in, as when a reload turns it on.
+        const threeDays = 3 * 24 * 60 * 60 * 1000;
+        Date.now.mockReturnValue(importedBy + threeDays);
+        serviceUptimeStart();
+
+        const { uptimeMilliSec } = postButlerSOSUptimeToNewRelic.mock.calls.at(-1)[0];
+        expect(uptimeMilliSec).toBeGreaterThanOrEqual(threeDays);
+        expect(uptimeMilliSec).toBeLessThanOrEqual(threeDays + (importedBy - importedFrom));
     });
 
     test('should not post to New Relic when disabled', () => {
