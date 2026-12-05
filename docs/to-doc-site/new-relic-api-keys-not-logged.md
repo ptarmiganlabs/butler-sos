@@ -2,7 +2,8 @@
 
 Butler SOS used to write the insert API key of every configured New Relic account into its log
 when the log level was `verbose` or `debug`. It no longer does. Log lines about New Relic
-accounts now show each account's **name and account ID only**.
+accounts now show each account's **name and account ID**, and whether a key is set, never the
+key itself.
 
 If you have used New Relic with Butler SOS and have ever run it at `verbose` or `debug` level,
 read the section on [what to do](#what-to-do-if-your-keys-were-logged) below.
@@ -47,8 +48,8 @@ debug: UPTIME NEW RELIC: New Relic config=[{"accountName":"Production","accountI
 After:
 
 ```text
-debug: UPTIME NEW RELIC: Complete New Relic config=[{"accountName":"Production","accountId":"1234567"}]
-debug: UPTIME NEW RELIC: New Relic config=[{"accountName":"Production","accountId":"1234567"}]
+debug: UPTIME NEW RELIC: Complete New Relic config=[{"accountName":"Production","accountId":"1234567","hasInsertKey":true}]
+debug: UPTIME NEW RELIC: New Relic config=[{"accountName":"Production","accountId":"1234567","hasInsertKey":true}]
 ```
 
 The startup line has new wording:
@@ -57,10 +58,14 @@ The startup line has new wording:
 verbose: New Relic accounts (via command line or config file; API keys are not logged): [
   {
     "accountName": "Production",
-    "accountId": "1234567"
+    "accountId": "1234567",
+    "hasInsertKey": true
   }
 ]
 ```
+
+`hasInsertKey` is `false` when an account has no key, or an empty one. That is worth checking
+first when New Relic rejects data with HTTP status 403.
 
 The `Complete New Relic config=` and `New Relic config=` texts are unchanged, so searches and
 alerts that look for them keep working.

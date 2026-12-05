@@ -350,6 +350,8 @@ describe('globals', () => {
             // The line is still written, and still says which account is configured.
             expect(verboseText).toContain('"accountName": "nr-account"');
             expect(verboseText).toContain('"accountId": "4242"');
+            // The key is set, and the line says so without showing it.
+            expect(verboseText).toContain('"hasInsertKey": true');
         } finally {
             credentials.newRelic = originalAccounts;
         }
