@@ -8607,10 +8607,10 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## minimatch 11.0.5
+## minimatch 11.0.9
 
 - License: BlueOak-1.0.0
-- Source: git@github.com:isaacs/minimatch
+- Source: ssh://git@github.com/isaacs/minimatch
 
 LICENSE.md:
 
