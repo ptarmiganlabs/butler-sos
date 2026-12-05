@@ -1265,5 +1265,77 @@ describe('post-to-new-relic', () => {
                 expect(debugText).toContain('"accountName":"account2","accountId":"67890"');
             }
         );
+
+        /**
+         * An error shaped like the one axios rejects with: the request config, and so the
+         * Api-Key header, travels with it.
+         *
+         * @param {string} key - The Api-Key header of the failed request.
+         * @returns {Error} The error a failed post rejects with.
+         */
+        const postError = (key) =>
+            Object.assign(new Error('Request failed with status code 403'), {
+                isAxiosError: true,
+                config: { headers: { 'Api-Key': key } },
+                response: {
+                    status: 403,
+                    statusText: 'Forbidden',
+                    config: { headers: { 'Api-Key': key } },
+                },
+            });
+
+        test.each(cases)('$name logs no key when a post fails', async ({ config, run }) => {
+            const settings = {
+                ...config,
+                'Butler-SOS.thirdPartyToolsCredentials.newRelic': credentials,
+            };
+            globals.config.get.mockImplementation((path) => settings[path]);
+            axios.post.mockRejectedValue(postError(DESTINATION_KEY));
+
+            await run();
+
+            // The post failed and the failure was logged, so the error path ran.
+            expect(axios.post).toHaveBeenCalled();
+            expect(globals.logger.error).toHaveBeenCalled();
+
+            expect(allLoggedText()).not.toContain(KEY_MARKER);
+        });
+
+        test.each(cases)(
+            '$name still posts to the next account when one fails',
+            async ({ config, run }) => {
+                // Both accounts are destinations, in whichever list this function reads.
+                const settings = {
+                    ...Object.fromEntries(
+                        Object.entries(config).map(([path, value]) => [
+                            path,
+                            path.endsWith('.destinationAccount') ? ['account1', 'account2'] : value,
+                        ])
+                    ),
+                    'Butler-SOS.thirdPartyToolsCredentials.newRelic': credentials,
+                };
+                globals.config.get.mockImplementation((path) => settings[path]);
+
+                // The headers object is reused for each account, so record each key as it is sent.
+                const sentKeys = [];
+                axios.post.mockImplementation(async (_url, _payload, { headers }) => {
+                    sentKeys.push(headers['Api-Key']);
+                    if (sentKeys.length === 1) throw postError(headers['Api-Key']);
+                    return { status: 200, statusText: 'OK' };
+                });
+
+                await run();
+
+                expect(sentKeys).toEqual([DESTINATION_KEY, `${KEY_MARKER}-OTHER`]);
+                // The failure is logged against the account that failed.
+                expect(globals.logger.error).toHaveBeenCalledWith(
+                    expect.stringContaining('12345 ("account1")')
+                );
+                expect(globals.logger.verbose).toHaveBeenCalledWith(
+                    expect.stringContaining('67890 ("account2")')
+                );
+                expect(allLoggedText()).not.toContain(KEY_MARKER);
+            }
+        );
     });
 });
