@@ -39,12 +39,15 @@ import {
     createAfterStartContext,
     createStartContext,
     hasAfterStart,
+    hasBeforeStop,
     runAfterStart,
+    runBeforeStop,
 } from './lib/extensions/apply.js';
 import { createExtensionWriters } from './lib/extension-writers.js';
 import { waitWithInvalidConfig } from './lib/invalid-config-wait.js';
 import { redactSensitivePatterns } from './lib/secret-patterns.js';
 import { registerStopHandler } from './lib/stop-handler.js';
+import { registerShutdownSteps } from './lib/graceful-shutdown.js';
 
 // Suppress experimental warnings
 // https://stackoverflow.com/questions/55778283/how-to-disable-warnings-when-node-is-launched-via-a-global-shell-script
@@ -388,11 +391,11 @@ async function mainScript() {
     // Set up rejected user/log events storage, if enabled
     if (globals.config.get('Butler-SOS.qlikSenseEvents.rejectedEventCount.enable') === true) {
         globals.logger.info('MAIN: Rejected events storage enabled');
-        const udpEventsStorageIntervalId = setupUdpEventsStorage();
+        setupUdpEventsStorage();
     }
 
     // Set up UDP queue metrics storage, if enabled
-    const udpQueueMetricsIntervalIds = setupUdpQueueMetricsStorage();
+    setupUdpQueueMetricsStorage();
 
     // A variant build's step after startup, if it has one. It runs last, once every service above
     // is up, and gets core's InfluxDB and MQTT outputs to write through. Butler SOS is running by
@@ -422,6 +425,28 @@ registerProcessSafetyNet();
 // exits 0. The Windows service wrapper stops it with Ctrl+C, and docker stop and systemd with
 // SIGTERM. Registered before mainScript() so that a stop during startup is handled too.
 const stopHandler = registerStopHandler();
+
+// What a stop does: stop taking in events, stop the pollers, process the events already received,
+// write out buffered data, and close the connections, within the stop handler's deadline. Each
+// step stops only what has started, so a stop during startup is safe too. A variant build's stop
+// step, if it has one, runs before the connections close; the stock build has none.
+registerShutdownSteps({
+    httpServers: [
+        ['Prometheus server', promServer],
+        ['Prometheus Node.js metrics server', promFastifyMetricsServer],
+        ['Docker health check server', dockerHealthCheckServer],
+    ],
+    extensionStop: hasBeforeStop(extensions)
+        ? async () => {
+              try {
+                  await runBeforeStop(extensions);
+              } catch (err) {
+                  // The message only, not a stack: it goes into the stop step's one-line error.
+                  throw new Error(redactSensitivePatterns(err?.message ?? String(err)));
+              }
+          }
+        : undefined,
+});
 
 // A startup failure must exit non-zero. Without this catch the rejection falls through to
 // the unhandledRejection handler, which by design logs and keeps running — so nothing is

@@ -138,6 +138,6 @@ export async function udpInitLogEventServer() {
 
     // Handler for UDP server close event
     globals.udpServerLogEvents.socket.on('close', () => {
-        globals.logger.warn('[UDP] Log events server socket closed');
+        globals.logger.info('[UDP] Log events server socket closed');
     });
 }

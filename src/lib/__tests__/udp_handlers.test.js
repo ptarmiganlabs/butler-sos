@@ -210,7 +210,7 @@ describe('UDP Handlers', () => {
 
                 // Trigger close
                 handlers['close']();
-                expect(globals.logger.warn).toHaveBeenCalledWith(
+                expect(globals.logger.info).toHaveBeenCalledWith(
                     '[UDP] Log events server socket closed'
                 );
             });
@@ -431,7 +431,7 @@ describe('UDP Handlers', () => {
 
                 // Trigger close
                 handlers['close']();
-                expect(globals.logger.warn).toHaveBeenCalledWith(
+                expect(globals.logger.info).toHaveBeenCalledWith(
                     '[UDP] User activity server socket closed'
                 );
             });

@@ -118,6 +118,15 @@ export async function writeAuditEventToParquet(envelope, extras = {}) {
 }
 
 /**
+ * Stops the Parquet destination's flush timer and writes the events it has buffered.
+ *
+ * @returns {Promise<void>} Resolves when the buffered events have been written.
+ */
+export async function stopAuditParquetDestination() {
+    await destination.stop();
+}
+
+/**
  * Reset the internal state of the Parquet destination.
  * ONLY FOR TESTING PURPOSES.
  *

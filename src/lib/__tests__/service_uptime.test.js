@@ -26,6 +26,10 @@ jest.unstable_mockModule('../post-to-new-relic.js', () => ({
     postButlerSOSUptimeToNewRelic: jest.fn(),
 }));
 
+jest.unstable_mockModule('../util/pending-writes.js', () => ({
+    trackWrite: jest.fn(),
+}));
+
 jest.unstable_mockModule('@breejs/later', () => ({
     default: {
         parse: {
@@ -61,6 +65,7 @@ const globals = (await import('../../globals.js')).default;
 const { postButlerSOSMemoryUsageToInfluxdb } = await import('../influxdb/index.js');
 const { postButlerSOSUptimeToNewRelic } = await import('../post-to-new-relic.js');
 const later = (await import('@breejs/later')).default;
+const { trackWrite } = await import('../util/pending-writes.js');
 
 // Import the module under test
 const { serviceUptimeStart } = await import('../service_uptime.js');
@@ -138,6 +143,18 @@ describe('service_uptime', () => {
                 processMemoryMByte: expect.any(Number),
             })
         );
+    });
+
+    test('tracks the InfluxDB and New Relic writes, so that a stop waits for them', () => {
+        const influxWrite = Promise.resolve();
+        const newRelicWrite = Promise.resolve();
+        postButlerSOSMemoryUsageToInfluxdb.mockReturnValueOnce(influxWrite);
+        postButlerSOSUptimeToNewRelic.mockReturnValueOnce(newRelicWrite);
+
+        serviceUptimeStart();
+
+        expect(trackWrite).toHaveBeenCalledWith(influxWrite, 'InfluxDB');
+        expect(trackWrite).toHaveBeenCalledWith(newRelicWrite, 'New Relic');
     });
 
     test('should not post to InfluxDB when disabled', () => {

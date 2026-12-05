@@ -162,6 +162,44 @@ describe('UdpQueueManager', () => {
         });
     });
 
+    describe('drain', () => {
+        it('resolves once every queued message has been processed', async () => {
+            const processed = [];
+            for (let i = 0; i < 8; i++) {
+                await queueManager.addToQueue(async () => {
+                    await new Promise((resolve) => setImmediate(resolve));
+                    processed.push(i);
+                });
+            }
+
+            const inQueue = await queueManager.drain();
+
+            expect(inQueue).toBe(8);
+            expect(processed).toHaveLength(8);
+            expect(mockLogger.info).toHaveBeenCalledWith(
+                expect.stringContaining('Processing the 8 message(s) still in the')
+            );
+        });
+
+        it('waits for a message that was on its way into the queue when the drain started', async () => {
+            const processFunction = jest.fn().mockResolvedValue();
+
+            // Not awaited: the message is still on its way in when the drain starts.
+            const adding = queueManager.addToQueue(processFunction);
+            await queueManager.drain();
+
+            expect(await adding).toBe(true);
+            expect(processFunction).toHaveBeenCalled();
+        });
+
+        it('resolves at once, and logs nothing, when the queue is empty', async () => {
+            expect(await queueManager.drain()).toBe(0);
+            expect(mockLogger.info).not.toHaveBeenCalledWith(
+                expect.stringContaining('Processing the')
+            );
+        });
+    });
+
     describe('addToQueue', () => {
         it('should queue and process messages', async () => {
             const processFunction = jest.fn().mockResolvedValue();

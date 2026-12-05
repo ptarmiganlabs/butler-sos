@@ -201,11 +201,102 @@ describe('registerStopHandler', () => {
         expect(proc.exit).toHaveBeenCalledWith(1);
     });
 
-    test('exits at once on a second signal while stopping', async () => {
+    test('gives up on a step that goes over its own time limit, and runs the next one', async () => {
+        const { proc, logger } = setUp({ deadlineMs: 5_000 });
+        addStopStep('hang', () => new Promise(() => {}), { timeoutMs: 20 });
+        addStopStep('flush', () => logger.info('flushed'));
+
+        proc.emit('SIGTERM', 'SIGTERM');
+        await exited(proc);
+
+        expect(logger.lines).toContain(
+            'warn MAIN: Stop step "hang" did not finish within 20 ms. Going on with the next one.'
+        );
+        expect(logger.lines).toContain('info flushed');
+        expect(logger.lines.at(-1)).toBe(
+            'warn MAIN: Butler SOS stopped, but not every stop step finished.'
+        );
+        expect(proc.exit).toHaveBeenCalledWith(1);
+    });
+
+    test('names what a step that ran out of time was still waiting for', async () => {
+        const { proc, logger } = setUp({ deadlineMs: 5_000 });
+        addStopStep('hang', () => new Promise(() => {}), {
+            timeoutMs: 20,
+            unfinished: () => 'writes to MQTT (1)',
+        });
+        addStopStep('quiet', () => new Promise(() => {}), {
+            timeoutMs: 20,
+            unfinished: () => undefined,
+        });
+
+        proc.emit('SIGTERM', 'SIGTERM');
+        await exited(proc);
+
+        expect(logger.lines).toContain(
+            'warn MAIN: Stop step "hang" was still waiting for writes to MQTT (1).'
+        );
+        expect(logger.lines.filter((line) => line.includes('was still waiting for'))).toHaveLength(
+            1
+        );
+        expect(proc.exit).toHaveBeenCalledWith(1);
+    });
+
+    test('lets the deadline win over a longer time limit of a step', async () => {
+        const { proc, logger } = setUp({ deadlineMs: 20 });
+        addStopStep('hang', () => new Promise(() => {}), { timeoutMs: 5_000 });
+        addStopStep('flush', () => logger.info('flushed'));
+
+        proc.emit('SIGTERM', 'SIGTERM');
+        await exited(proc);
+
+        expect(logger.lines).toContain(
+            'warn MAIN: Stopping took too long, at "hang". Exiting anyway.'
+        );
+        expect(logger.lines).not.toContain('info flushed');
+        expect(proc.exit).toHaveBeenCalledWith(1);
+    });
+
+    test('logs each step it runs at verbose level, when the logger has one', async () => {
         const { proc, logger } = setUp();
+        logger.verbose = (line) => logger.lines.push(`verbose ${line}`);
+        addStopStep('close connections', () => {});
+
+        proc.emit('SIGTERM', 'SIGTERM');
+        await exited(proc);
+
+        expect(logger.lines).toContain('verbose MAIN: Stopping: close connections');
+    });
+
+    test('ignores a second signal that comes right after the first, as the same stop', async () => {
+        let clock = 0;
+        const { proc, logger } = setUp({ now: () => clock });
+        let finish;
+        addStopStep('flush', () => new Promise((resolve) => (finish = resolve)));
+
+        proc.emit('SIGINT', 'SIGINT');
+        clock = 400;
+        proc.emit('SIGINT', 'SIGINT');
+
+        expect(logger.lines).toContain(
+            'info MAIN: Received SIGINT again. Butler SOS is already stopping.'
+        );
+        expect(proc.exit).not.toHaveBeenCalled();
+
+        // The step starts on a later tick.
+        while (!finish) await new Promise((resolve) => setImmediate(resolve));
+        finish();
+        await exited(proc);
+        expect(proc.exit).toHaveBeenCalledWith(0);
+    });
+
+    test('exits at once on a second signal while stopping', async () => {
+        let clock = 0;
+        const { proc, logger } = setUp({ now: () => clock });
         addStopStep('slow', () => new Promise(() => {}));
 
         proc.emit('SIGINT', 'SIGINT');
+        clock = 1_500;
         proc.emit('SIGINT', 'SIGINT');
 
         expect(logger.lines).toContain(

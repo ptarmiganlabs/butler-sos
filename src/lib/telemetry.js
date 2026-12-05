@@ -5,6 +5,9 @@ import globals from '../globals.js';
 // Define variable to hold the PostHog client
 let posthogClient;
 
+/** The timer for the twice-daily telemetry report, if it is running. */
+let telemetryTimer = null;
+
 /**
  * Safely gets a configuration value with a default fallback
  *
@@ -410,7 +413,8 @@ export function setupAnonUsageReportTimer(logger, hostInfo) {
             disableGeoip: false, // Enable geoip lookups
         });
 
-        setInterval(
+        clearInterval(telemetryTimer);
+        telemetryTimer = setInterval(
             () => {
                 callRemoteURL();
             },
@@ -426,6 +430,34 @@ export function setupAnonUsageReportTimer(logger, hostInfo) {
         } else {
             // Fallback if logger is not available
             console.error(`TELEMETRY: ${err?.message || err}`);
+        }
+    }
+}
+
+/**
+ * Stops the anonymous telemetry reports, and sends what the telemetry client still holds.
+ * Does nothing when telemetry is not running.
+ *
+ * Telemetry is optional, so a report that cannot be sent in time, for instance because the
+ * telemetry host cannot be reached, is logged at verbose level and does not make the stop
+ * unclean. The default time is well under the limit of the stop step that calls this.
+ *
+ * @param {number} [timeoutMs] - How long the telemetry client may take to send what it holds.
+ * @returns {Promise<void>} Resolves when telemetry has stopped.
+ */
+export async function stopAnonUsageReportTimer(timeoutMs = 300) {
+    clearInterval(telemetryTimer);
+    telemetryTimer = null;
+
+    const client = posthogClient;
+    posthogClient = undefined;
+    if (typeof client?.shutdown === 'function') {
+        try {
+            await client.shutdown(timeoutMs);
+        } catch (err) {
+            globals.logger?.verbose(
+                `TELEMETRY: Could not send the last telemetry before stopping: ${err?.message ?? err}`
+            );
         }
     }
 }
