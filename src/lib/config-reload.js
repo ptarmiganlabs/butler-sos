@@ -79,7 +79,7 @@ function isSection(value) {
 export function diffConfig(current, next, prefix = '') {
     const keys = new Set([...Object.keys(current ?? {}), ...Object.keys(next ?? {})]);
     const changed = [];
-    for (const key of [...keys].sort()) {
+    for (const key of [...keys].sort((a, b) => a.localeCompare(b, 'en'))) {
         const path = prefix ? `${prefix}.${key}` : key;
         const before = current?.[key];
         const after = next?.[key];

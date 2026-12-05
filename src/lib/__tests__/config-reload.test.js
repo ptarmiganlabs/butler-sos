@@ -429,6 +429,9 @@ describe('startConfigFileWatch', () => {
 
         startConfigFileWatch(settings, watchOptions);
         await waitFor(() => load.mock.calls.length === 1);
+        expect(settings.logger.info).toHaveBeenCalledWith(
+            expect.stringContaining('(the config file changed)')
+        );
     });
 
     test('watches nothing when watching the file is turned off', async () => {

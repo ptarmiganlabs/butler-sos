@@ -279,7 +279,7 @@ async function startPrometheus(globals) {
         globals.logger.info(
             `MAIN: Starting Prometheus Butler SOS endpoint on ${promHost}:${promPort}.`
         );
-        setupPromClient(httpServers.promServer, promPort, promHost);
+        await setupPromClient(httpServers.promServer, promPort, promHost);
     } catch (err) {
         globals.logger.error(
             `MAIN: Error while starting Prometheus Butler SOS endpoint on ${promHost}:${promPort}. ${err.message}`

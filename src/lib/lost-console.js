@@ -30,4 +30,6 @@ export function dropWritesToLostConsole({ streams = [process.stdout, process.std
  *
  * @returns {void}
  */
-function ignoreConsoleError() {}
+function ignoreConsoleError() {
+    // Nothing to do: the console is gone, and the error is the only sign of it.
+}
