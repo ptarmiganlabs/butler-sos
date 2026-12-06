@@ -82,6 +82,17 @@ one machine were all named `butler-sos`.) `scripts/gitnexus.sh` derives the work
 `.gitnexusrc` and git's name for the worktree, and passes it every time; `npm run gitnexus:index`
 prints it, and so does the SessionStart hook.
 
+**Removing a worktree leaves its entry behind.** Deleting the worktree deletes its `.gitnexus/`,
+but not its line in `~/.gitnexus/registry.json`, so `gitnexus list` keeps showing the dead path.
+Git reuses a removed worktree's name, and GitNexus will not register that name at a new path while
+the old entry is there: a later worktree of the same name at another place then fails every
+re-index, and the hook reports only `index refresh failed twice`. Remove the entry when you remove
+the worktree, giving its name or its old path:
+
+```bash
+gitnexus remove --force butler-sos--<worktree>
+```
+
 **Which to use.** The shared index describes the main checkout, which usually sits on `master`,
 often some commits behind. It answers "what calls this" and "how does this work" well enough for
 most reading. It cannot see what a branch added or moved, and `detect_changes` in a worktree goes
@@ -195,7 +206,9 @@ stake; the house rule keeps the refusal in every repository because it costs not
 314 files on 2026-12-06: the source under `src/`, `scripts/` and `tools/`, the configuration files,
 and the Markdown under `docs/`. GitNexus leaves out what it takes for tests and build output by
 default: every `__tests__` and `fixtures` directory, `dist/`, `build/`, `coverage/`, and whatever
-`.gitignore` names.
+`.gitignore` names. It leaves out every dot-folder and dot-file too, so `.github/`, `.claude/` and
+`.pre-commit-config.yaml` are not in the graph. The graph-check hook knows these rules, and does not
+count a changed file it leaves out as missing from the index.
 
 So `impact` does not list the tests that cover a symbol. Run the whole suite, `npm test`, not the
 tests the graph points at.
