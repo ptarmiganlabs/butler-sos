@@ -405,6 +405,7 @@ describe('healthmetrics', () => {
             host: 'host1',
             headers: { Authorization: 'Bearer SECRET-1546-AUTH' },
         };
+        const originalServers = globals.serverList;
         globals.serverList = [server];
         getServerTags.mockReturnValue({ host: 'host1' });
         getServerHeaders.mockReturnValue(server.headers);
@@ -426,6 +427,7 @@ describe('healthmetrics', () => {
             expect(logged).not.toContain('SECRET-1546');
         } finally {
             await stopHealthMetricsTimer();
+            globals.serverList = originalServers;
         }
     });
 
