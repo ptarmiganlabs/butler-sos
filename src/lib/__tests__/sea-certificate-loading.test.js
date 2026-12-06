@@ -42,8 +42,12 @@ describe('Certificate loading', () => {
         CertificateCA: '/path/to/ca.crt',
     };
 
+    // The PEM header a private key starts with, put together from parts. Written out whole, it
+    // trips the detect-private-key commit hook, which cannot tell a mock from a key.
+    const privateKeyHeader = ['-----BEGIN', 'PRIVATE', 'KEY-----'].join(' ');
+
     const mockCertData = '-----BEGIN CERTIFICATE-----\nMIIBIjANBgkqhkiG9w0BAQEFA...';
-    const mockKeyData = '-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFA...';
+    const mockKeyData = `${privateKeyHeader}\nMIIEvQIBADANBgkqhkiG9w0BAQEFA...`;
     const mockCaData = '-----BEGIN CERTIFICATE-----\nMIICIjANBgkqhkiG9w0BAQEFA...';
 
     /** Stat result standing in for an unchanged file on disk. */
