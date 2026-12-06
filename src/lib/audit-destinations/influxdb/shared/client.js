@@ -127,3 +127,21 @@ export function getAuditInfluxClient() {
     cachedClient = { version: cfg.version, client: null };
     return cachedClient;
 }
+
+/**
+ * Closes the audit InfluxDB client, if it holds a connection that needs closing, and forgets it.
+ * The next write creates a new client. Only the InfluxDB v3 client holds a connection; the v1
+ * and v2 clients send each write on its own.
+ *
+ * @returns {Promise<void>} Resolves when the client has closed.
+ */
+export async function closeAuditInfluxClient() {
+    const client = cachedClient?.client;
+    cachedClient = null;
+    cachedKey = null;
+    cachedVersion = null;
+
+    if (typeof client?.close === 'function') {
+        await client.close();
+    }
+}

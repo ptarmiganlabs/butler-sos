@@ -1,43 +1,67 @@
+# The repository's git hooks, all of them. pre-commit is the one hook manager here: `npm install`
+# installs these hooks (scripts/install-git-hooks.mjs), and .github/workflows/pre-commit.yaml runs
+# the commit-stage ones again over every file on every pull request.
+#
+# Never add a second hook manager beside it. husky did come in, on 2026-08-04 (11512dd), for the
+# GitNexus re-index: it set core.hooksPath, git stopped looking in .git/hooks where pre-commit's
+# hooks are, and every guard below ran at no commit until this file took the re-index over.
+# Nothing said so. The extension-point hook was even added in that time, and never fired.
+
+# The `pre-commit` stage name (renamed from `commit`) requires pre-commit 3.2.0 or later.
+minimum_pre_commit_version: '3.2.0'
+
+default_stages: [pre-commit]
+
+# The git hooks `pre-commit install` writes. Left out, it writes pre-commit alone, and the GitNexus
+# re-index below, which runs after git has changed the working tree, would never fire.
+# scripts/install-git-hooks.mjs checks that each of them is in place, and a test keeps its list and
+# this one equal.
+default_install_hook_types: [pre-commit, post-commit, post-merge, post-checkout, post-rewrite]
+
 repos:
+    # Needs a GitGuardian API key (`ggshield auth login`, or GITGUARDIAN_API_KEY), so it runs here
+    # and not in the workflow. The GitGuardian app checks every pull request as well, but only once
+    # the commit has been pushed; this is the check that runs before anything leaves the machine.
     - repo: https://github.com/gitguardian/ggshield
-      rev: v1.12.0
+      rev: v1.53.0
       hooks:
           - id: ggshield
             language_version: python3
-            stages: [commit]
-
-    # -   repo: https://github.com/pre-commit/mirrors-jshint
-    #     rev: ''  # Use the sha / tag you want to point at
-    #     hooks:
-    #     -   id: jshint
-
-    - repo: https://github.com/pre-commit/mirrors-prettier
-      rev: "v2.7.1" # Use the sha / tag you want to point at
-      hooks:
-          - id: prettier
-            exclude: |
-                (?x)^(
-                    .github/.*|
-                    src/config/.*|
-                    src/CHANGELOG.md|
-                    src/config/.*|
-                    CHANGELOG.md|
-                    changelog.md|
-                    docs/windows install walkthrough/*.pdf|
-                    docs/api_doc/butler-api.html
-                )$
+            stages: [pre-commit]
 
     - repo: https://github.com/pre-commit/pre-commit-hooks
-      rev: v4.3.0 # Use the ref you want to point at
+      rev: v6.0.0
       hooks:
           - id: check-case-conflict
           - id: check-json
           - id: check-xml
           - id: check-yaml
+          # Its blocklist covers the PEM headers private keys are written with. The header is
+          # deliberately not quoted in this file, which the hook also scans.
           - id: detect-private-key
 
     - repo: local
       hooks:
+          # The project's own prettier and .prettierrc.yaml, so the hook and `npm run format` agree.
+          # `--no-install`: a hook never fetches a package; without node_modules it fails and says
+          # so. Code and configuration only. Markdown is left out because most of it is prose
+          # wrapped by hand, and the excluded paths are generated, vendored or hand-laid-out files.
+          - id: prettier
+            name: prettier (npx)
+            entry: npx --no-install prettier --write
+            language: system
+            files: '\.(js|mjs|cjs|json|ya?ml|css)$'
+            exclude: |
+                (?x)^(
+                    \.github/.*|
+                    butler-sos\ openwiki/.*|
+                    docs/.*|
+                    src/config/.*|
+                    static/configvis/(prism|jsontree)\.js|
+                    \.release-please-manifest\.json|
+                    package-lock\.json
+                )$
+
           # src/lib/extensions/ is a build seam: EXTENSIONS_MODULE makes `#extensions`
           # resolve elsewhere at bundle time, and the committed default is what every
           # build here uses instead. A file added beside it is either contract surface
@@ -56,3 +80,17 @@ repos:
             # directory with a symlink stages the single path `src/lib/extensions`, and a
             # trailing-slash pattern would let exactly that through.
             files: '^src/lib/extensions(/|$)'
+
+          # Brings the GitNexus index of this checkout up to date after git has changed the working
+          # tree (docs/README.gitnexus.md). Never at the pre-commit stage, so never in the workflow,
+          # which runs that stage alone. The script exits 0 on every path, so it cannot fail a git
+          # operation; `verbose` is what shows its one-line notices, which pre-commit hides from a
+          # hook that passes.
+          - id: gitnexus-reindex
+            name: refresh the GitNexus index
+            entry: scripts/gitnexus-reindex.sh
+            language: script
+            stages: [post-commit, post-merge, post-checkout, post-rewrite]
+            always_run: true
+            pass_filenames: false
+            verbose: true

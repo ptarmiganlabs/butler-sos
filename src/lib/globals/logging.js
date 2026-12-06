@@ -80,6 +80,76 @@ function logDirectoryHints(configured, err) {
 }
 
 /**
+ * Creates the transport that writes the log to a file a day, in a folder.
+ *
+ * @param {object} settings - The settings object, with the config.
+ * @param {string} dirname - The folder, resolved.
+ * @returns {object} The transport.
+ * @throws {Error} When Butler SOS cannot write log files to the folder.
+ */
+function createFileTransport(settings, dirname) {
+    try {
+        return new winston.transports.DailyRotateFile({
+            dirname,
+            filename: 'butler-sos.%DATE%.log',
+            level: settings.config.get('Butler-SOS.logLevel'),
+            datePattern: 'YYYY-MM-DD',
+            maxFiles: '30d',
+        });
+    } catch (err) {
+        throw new Error(
+            `Cannot write log files to "${dirname}", set by Butler-SOS.logDirectory: ` +
+                `${err.message.replace(/\.?$/, '.')}` +
+                logDirectoryHints(settings.config.get('Butler-SOS.logDirectory'), err),
+            { cause: err }
+        );
+    }
+}
+
+/**
+ * Brings the running logger in line with the config, after it has been reloaded: the log level,
+ * and whether, and to which folder, the log is written to files.
+ *
+ * The logger stays the same object, so every part holding it logs the new way. A log folder
+ * Butler SOS cannot write to is logged as an error, and the log goes to the console only until
+ * the config is fixed: unlike at startup, Butler SOS keeps running.
+ *
+ * @param {object} settings - The settings object, with the logger `initLogging` set up.
+ * @returns {void}
+ */
+export function applyLoggingSettings(settings) {
+    const level = settings.config.get('Butler-SOS.logLevel');
+    const directory = settings.config.get('Butler-SOS.fileLogging')
+        ? resolveConfiguredDir(settings.config.get('Butler-SOS.logDirectory'), settings.execPath)
+        : undefined;
+
+    const fileTransport = settings.logTransports.find(
+        (transport) => transport instanceof winston.transports.DailyRotateFile
+    );
+    if (fileTransport && settings.logFileDirectory !== directory) {
+        // Removing it makes winston close the file.
+        settings.logger.remove(fileTransport);
+        settings.logTransports.splice(settings.logTransports.indexOf(fileTransport), 1);
+        settings.logFileDirectory = undefined;
+    }
+
+    for (const transport of settings.logTransports) {
+        transport.level = level;
+    }
+
+    if (directory && settings.logFileDirectory !== directory) {
+        try {
+            const transport = createFileTransport(settings, directory);
+            settings.logTransports.push(transport);
+            settings.logger.add(transport);
+            settings.logFileDirectory = directory;
+        } catch (err) {
+            settings.logger.error(`LOGGING: ${err.message} Logging to the console only.`);
+        }
+    }
+}
+
+/**
  * Initializes the logger and its transports.
  *
  * @param {object} settings - The settings object to populate
@@ -143,25 +213,8 @@ export function initLogging(settings, { stdout = process.stdout } = {}) {
 
     if (settings.config.get('Butler-SOS.fileLogging')) {
         const dirname = getLogDirectory();
-
-        try {
-            settings.logTransports.push(
-                new winston.transports.DailyRotateFile({
-                    dirname,
-                    filename: 'butler-sos.%DATE%.log',
-                    level: settings.config.get('Butler-SOS.logLevel'),
-                    datePattern: 'YYYY-MM-DD',
-                    maxFiles: '30d',
-                })
-            );
-        } catch (err) {
-            throw new Error(
-                `Cannot write log files to "${dirname}", set by Butler-SOS.logDirectory: ` +
-                    `${err.message.replace(/\.?$/, '.')}` +
-                    logDirectoryHints(settings.config.get('Butler-SOS.logDirectory'), err),
-                { cause: err }
-            );
-        }
+        settings.logTransports.push(createFileTransport(settings, dirname));
+        settings.logFileDirectory = dirname;
     }
 
     settings.logger = winston.createLogger({

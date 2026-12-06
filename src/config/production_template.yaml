@@ -10,6 +10,17 @@ Butler-SOS:
                       # or to the working directory when Butler SOS runs from source (e.g. in Docker).
                       # Absolute paths are also supported, e.g. /var/log/butler-sos or D:/logs/butler-sos
 
+    # Reloading this config file while Butler SOS runs. Optional.
+    # A changed config is checked first. If it is valid, Butler SOS stops its services, writing out
+    # what it holds in memory, and starts them again with the new settings. An invalid file is
+    # reported, and Butler SOS keeps running on the config it has.
+    # On Linux and macOS a reload can also be asked for by sending Butler SOS the SIGHUP signal,
+    # e.g. "kill -HUP <pid>" or "docker kill --signal=HUP <container>". This works when Butler SOS
+    # does not run in a terminal (systemd, pm2, Docker without -t). In a terminal, SIGHUP is what
+    # closing the terminal sends, so there it stops Butler SOS: use watchFile instead.
+    configReload:
+        watchFile: false # true reloads the config when this file is saved. Works on every platform, Windows included.
+
     # Crash dump configuration
     # When Butler SOS encounters an unrecoverable error (uncaught exception, unhandled promise rejection,
     # or explicit fatal error), it can write a crash dump file to help with debugging.

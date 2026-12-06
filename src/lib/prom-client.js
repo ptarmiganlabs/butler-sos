@@ -4,6 +4,7 @@ import client from 'prom-client';
 // Load global variables and functions
 import globals from '../globals.js';
 import { getServerTags } from './servertags.js';
+import { serverForLog } from './serverheaders.js';
 
 let promLabels = [];
 
@@ -39,6 +40,17 @@ let promMetricUserSessionsTotal = null;
 // client.collectDefaultMetrics();
 
 /**
+ * Removes every Prometheus metric, Butler SOS's own and the Node.js ones, so that they can be
+ * set up again: after a config reload, on new servers, perhaps with other labels. Setting a metric
+ * up a second time would otherwise fail, as one of that name already exists.
+ *
+ * @returns {void}
+ */
+export function clearPromMetrics() {
+    client.register.clear();
+}
+
+/**
  * Sets up the Prometheus client and metrics endpoints.
  *
  * This function initializes all Prometheus metrics gauges for Butler SOS
@@ -64,7 +76,7 @@ export async function setupPromClient(promServer, promPort, promHost) {
             globals.logger.verbose(
                 `PROM: Setting up Prometheus client for server: ${server.serverName}`
             );
-            globals.logger.debug(`PROM: Server details: ${JSON.stringify(server)}`);
+            globals.logger.debug(`PROM: Server details: ${JSON.stringify(serverForLog(server))}`);
 
             const serverTags = getServerTags(globals.logger, server);
             const serverLabelNames =

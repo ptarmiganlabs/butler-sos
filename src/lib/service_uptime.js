@@ -4,6 +4,18 @@ import { Duration } from 'luxon';
 import globals from '../globals.js';
 import { postButlerSOSMemoryUsageToInfluxdb } from './influxdb/index.js';
 import { postButlerSOSUptimeToNewRelic } from './post-to-new-relic.js';
+import { trackWrite } from './util/pending-writes.js';
+
+/** The running uptime schedule, if there is one: `later.setInterval`'s handle. */
+let uptimeSchedule = null;
+
+/**
+ * When Butler SOS started, in milliseconds, and how many uptime events there have been since. A
+ * config reload starts the monitoring again, and may be what turns it on, and must not make Butler
+ * SOS look restarted, so these are kept for the life of the process.
+ */
+const startTime = Date.now();
+let startIterations = 0;
 
 const fullUnits = ['years', 'months', 'days', 'hours', 'minutes', 'seconds'];
 
@@ -69,9 +81,6 @@ export function serviceUptimeStart() {
         return fmt;
     };
 
-    const startTime = Date.now();
-    let startIterations = 0;
-
     const sched = later.parse.text(uptimeInterval);
     const nextOccurence = later.schedule(sched).next(4);
     const intervalMillisec = nextOccurence[3].getTime() - nextOccurence[2].getTime();
@@ -79,7 +88,10 @@ export function serviceUptimeStart() {
         `UPTIME: Interval between uptime events: ${intervalMillisec} milliseconds`
     );
 
-    later.setInterval(() => {
+    // Uptime monitoring started twice must not leave the first schedule running unseen.
+    serviceUptimeStop();
+
+    uptimeSchedule = later.setInterval(() => {
         startIterations += 1;
         const uptimeMilliSec = Date.now() - startTime;
 
@@ -124,27 +136,44 @@ export function serviceUptimeStart() {
                 true &&
             enableInfluxDB === true
         ) {
-            postButlerSOSMemoryUsageToInfluxdb({
-                instanceTag: butlerSosMemoryInfluxTag,
-                heapUsedMByte,
-                heapTotalMByte,
-                externalMemoryMByte,
-                processMemoryMByte,
-            });
+            trackWrite(
+                postButlerSOSMemoryUsageToInfluxdb({
+                    instanceTag: butlerSosMemoryInfluxTag,
+                    heapUsedMByte,
+                    heapTotalMByte,
+                    externalMemoryMByte,
+                    processMemoryMByte,
+                }),
+                'InfluxDB'
+            );
         }
 
         // Send to New Relic
         if (globals.config.get('Butler-SOS.uptimeMonitor.storeNewRelic.enable') === true) {
-            postButlerSOSUptimeToNewRelic({
-                intervalMillisec,
-                heapUsed,
-                heapTotal,
-                externalMemory,
-                processMemory,
-                startIterations,
-                uptimeMilliSec,
-                uptimeString,
-            });
+            trackWrite(
+                postButlerSOSUptimeToNewRelic({
+                    intervalMillisec,
+                    heapUsed,
+                    heapTotal,
+                    externalMemory,
+                    processMemory,
+                    startIterations,
+                    uptimeMilliSec,
+                    uptimeString,
+                }),
+                'New Relic'
+            );
         }
     }, later.parse.text(uptimeInterval));
+}
+
+/**
+ * Stops logging and storing Butler SOS's uptime and memory use. Does nothing when uptime
+ * monitoring is not running.
+ *
+ * @returns {void}
+ */
+export function serviceUptimeStop() {
+    uptimeSchedule?.clear();
+    uptimeSchedule = null;
 }

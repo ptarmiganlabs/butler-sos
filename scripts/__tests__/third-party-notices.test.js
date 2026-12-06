@@ -158,6 +158,9 @@ describe('third-party notices generator', () => {
     test.each([
         ['git+https://github.com/a/b.git', 'https://github.com/a/b'],
         ['git://github.com/a/b.git', 'https://github.com/a/b'],
+        ['git@github.com:a/b.git', 'https://github.com/a/b'],
+        ['ssh://git@github.com/a/b.git', 'https://github.com/a/b'],
+        ['git+ssh://git@github.com/a/b.git', 'https://github.com/a/b'],
         ['github:a/b', 'https://github.com/a/b'],
         ['a/b', 'https://github.com/a/b'],
     ])('turns the repository %s into %s', (repository, expected) => {
