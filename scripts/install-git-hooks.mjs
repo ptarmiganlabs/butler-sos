@@ -143,12 +143,19 @@ const hooksAreLive = () => HOOK_TYPES.every(hookIsLive);
  *     its value, or null when there is no such leftover.
  */
 const huskyLeftover = () => {
+    let scope = 'local';
+    let value;
     const found = output('git', ['config', '--show-scope', '--get', 'core.hooksPath']);
-    if (found === null) return null;
-
-    const tab = found.indexOf('\t');
-    const scope = found.slice(0, tab);
-    const value = found.slice(tab + 1);
+    if (found === null) {
+        // Unset, or a git before 2.26, which has no --show-scope. Read the clone's own config,
+        // as this did before it knew about worktrees.
+        value = output('git', ['config', '--local', '--get', 'core.hooksPath']);
+        if (value === null) return null;
+    } else {
+        const tab = found.indexOf('\t');
+        scope = found.slice(0, tab);
+        value = found.slice(tab + 1);
+    }
     if (scope !== 'local' && scope !== 'worktree') return null;
 
     const top = output('git', ['rev-parse', '--show-toplevel']);
