@@ -6,7 +6,12 @@ import configFileSchema from './config-file-schema.js';
 import { extensions } from '#extensions';
 import { applyConfigSchema } from './extensions/apply.js';
 import { verifyHost } from './host-utils.js';
-import { getConfigArray } from './util/config-utils.js';
+import {
+    applySchemaDefaults,
+    getConfigArray,
+    normalizeNullableArrays,
+} from './util/config-utils.js';
+import { redactSensitivePatterns } from './secret-patterns.js';
 import {
     createPositionLocator,
     formatAjvErrors,
@@ -114,6 +119,24 @@ async function findConfigFileProblems(configFile) {
         ];
     }
 
+    // Log the schema modification for debugging (in development)
+    if (process.env.NODE_ENV === 'development' || process.env.DEBUG_CONFIG_VALIDATION) {
+        console.debug('VERIFY CONFIG FILE: Created conditional schema based on enabled features');
+    }
+
+    return (await findConfigTextProblems(fileContent)).problems;
+}
+
+/**
+ * Finds every problem in a config's text: YAML syntax, and violations of the schema.
+ *
+ * Reads nothing, writes nothing and prints nothing.
+ *
+ * @param {string} fileContent - The config, as YAML text.
+ * @returns {Promise<{problems: import('./config-error-format.js').ConfigProblem[], parsed?: object}>}
+ *     The problems, empty when the text is valid, and the parsed config when it is.
+ */
+async function findConfigTextProblems(fileContent) {
     // The values are checked as js-yaml reads them, because that is how node-config reads the
     // same file for Butler SOS to run on. The second parse, in createPositionLocator, is only
     // for line numbers.
@@ -121,18 +144,20 @@ async function findConfigFileProblems(configFile) {
     try {
         parsedFileContent = load(fileContent);
     } catch (err) {
-        return [yamlSyntaxProblem(err, fileContent)];
+        return { problems: [yamlSyntaxProblem(err, fileContent)] };
     }
 
     if (parsedFileContent === undefined || parsedFileContent === null) {
-        return [
-            {
-                path: null,
-                line: null,
-                column: null,
-                message: 'The file is empty. It must contain the Butler-SOS section.',
-            },
-        ];
+        return {
+            problems: [
+                {
+                    path: null,
+                    line: null,
+                    column: null,
+                    message: 'The file is empty. It must contain the Butler-SOS section.',
+                },
+            ],
+        };
     }
 
     try {
@@ -165,35 +190,32 @@ async function findConfigFileProblems(configFile) {
             applyConfigSchema(configFileSchema, extensions)
         );
 
-        // Log the schema modification for debugging (in development)
-        if (process.env.NODE_ENV === 'development' || process.env.DEBUG_CONFIG_VALIDATION) {
-            console.debug(
-                'VERIFY CONFIG FILE: Created conditional schema based on enabled features'
-            );
-        }
-
         // Validate the parsed YAML file against the conditional schema
         const validate = ajv.compile(conditionalSchema);
         const valid = await validate(parsedFileContent);
 
         if (valid) {
-            return [];
+            return { problems: [], parsed: parsedFileContent };
         }
 
-        return formatAjvErrors(validate.errors, {
-            data: parsedFileContent,
-            schema: conditionalSchema,
-            locate: createPositionLocator(fileContent),
-        });
+        return {
+            problems: formatAjvErrors(validate.errors, {
+                data: parsedFileContent,
+                schema: conditionalSchema,
+                locate: createPositionLocator(fileContent),
+            }),
+        };
     } catch (err) {
-        return [
-            {
-                path: null,
-                line: null,
-                column: null,
-                message: `Butler SOS could not check the file: ${err.message}`,
-            },
-        ];
+        return {
+            problems: [
+                {
+                    path: null,
+                    line: null,
+                    column: null,
+                    message: `Butler SOS could not check the file: ${err.message}`,
+                },
+            ],
+        };
     }
 }
 
@@ -240,15 +262,32 @@ export async function verifyConfigFileSchema(configFile) {
  *     not resolve. `--check-config` may run where the Qlik Sense host's name cannot be looked up,
  *     such as a CI runner, so there a lookup failure says nothing about the file.
  * @param {{warn: (message: string) => void}} [log] - Where warnings go.
+ * @param {{quiet?: boolean, lookupTimeoutMs?: number}} [hostLookup] - How the host is looked up:
+ *     see `verifyHost`.
  * @returns {Promise<void>}
  */
-async function checkAppNamesHost(cfg, fail, unresolvedIsWarning = false, log = console) {
+async function checkAppNamesHost(
+    cfg,
+    fail,
+    unresolvedIsWarning = false,
+    log = console,
+    hostLookup = {}
+) {
     if (cfg.get('Butler-SOS.appNames.enableAppNameExtract') !== true) return;
 
     const appNamesHost = cfg.get('Butler-SOS.appNames.hostIP');
-    const { resolvesToIp, tcpReachable } = await verifyHost(appNamesHost, 4242);
+    const { resolvesToIp, tcpReachable, lookupTimedOut } = await verifyHost(
+        appNamesHost,
+        4242,
+        undefined,
+        hostLookup
+    );
 
-    if (!resolvesToIp && unresolvedIsWarning) {
+    if (lookupTimedOut && unresolvedIsWarning) {
+        log.warn(
+            `VERIFY CONFIG FILE WARNING: Butler-SOS.appNames.hostIP="${appNamesHost}" could not be looked up within ${hostLookup.lookupTimeoutMs / 1000} seconds. That is not counted as a problem in a config check, but Butler SOS will not start if it does not resolve on the server it runs on.`
+        );
+    } else if (!resolvesToIp && unresolvedIsWarning) {
         log.warn(
             `VERIFY CONFIG FILE WARNING: Butler-SOS.appNames.hostIP="${appNamesHost}" does not resolve to an IPv4 address from here. That is not counted as a problem in a config check, but Butler SOS will not start if it does not resolve on the server it runs on.`
         );
@@ -521,10 +560,12 @@ function checkServerTags(cfg, fail) {
  * Reads the config file to give problems their line and column.
  *
  * @param {string} [configFile] - Path to the config file.
+ * @param {string} [configText] - The config's text, used in place of reading the file.
  * @returns {Promise<import('./config-error-format.js').Locator>} The position lookup. Without a
  *     file to read, every position is unknown and problems are reported without line numbers.
  */
-async function locatorFor(configFile) {
+async function locatorFor(configFile, configText) {
+    if (typeof configText === 'string') return createPositionLocator(configText);
     if (!configFile) return createPositionLocator(undefined);
     try {
         return createPositionLocator(await fs.readFile(configFile, 'utf8'));
@@ -552,18 +593,22 @@ async function locatorFor(configFile) {
  * @param {object} [options] - Options.
  * @param {string} [options.configFile] - Path to the config file, used only to give each problem
  *     its line and column.
+ * @param {string} [options.configText] - The config's text, used in place of `configFile` to give
+ *     each problem its line and column, when the config is not in a file.
  * @param {boolean} [options.unresolvedHostIsWarning] - Report an app names host that does not
  *     resolve as a warning rather than a problem, for `--check-config`.
  * @param {{warn: (message: string) => void, info: (message: string) => void}} [options.log] -
  *     Where warnings and information go: the console at startup, the log on a config reload.
+ * @param {{quiet?: boolean, lookupTimeoutMs?: number}} [options.hostLookup] - How the app names
+ *     host is looked up: see `verifyHost`.
  * @returns {Promise<ConfigCheckResult>} Whether every check passed, and the problems found.
  */
 export async function verifyAppConfig(
     cfg,
-    { configFile, unresolvedHostIsWarning = false, log = console } = {}
+    { configFile, configText, unresolvedHostIsWarning = false, log = console, hostLookup = {} } = {}
 ) {
     const problems = [];
-    const locate = await locatorFor(configFile);
+    const locate = await locatorFor(configFile, configText);
     /**
      * Records a problem with one setting.
      *
@@ -573,7 +618,7 @@ export async function verifyAppConfig(
         problems.push(settingProblem(segments, message, locate));
     };
 
-    await checkAppNamesHost(cfg, fail, unresolvedHostIsWarning, log);
+    await checkAppNamesHost(cfg, fail, unresolvedHostIsWarning, log, hostLookup);
     checkInfluxdbVersion(cfg, fail);
     checkTelemetry(cfg, fail);
     reportEmptyServers(cfg, log);
@@ -581,4 +626,159 @@ export async function verifyAppConfig(
     checkServerTags(cfg, fail);
 
     return { valid: problems.length === 0, errors: sortConfigProblems(problems) };
+}
+
+/**
+ * How long {@link checkConfigText} waits for the app names host to be looked up. The connection
+ * to it that follows has 5 seconds of its own, as in every config check.
+ */
+export const CHECK_CONFIG_HOST_LOOKUP_TIMEOUT_MS = 5000;
+
+/**
+ * The outcome of a check of a config's text.
+ *
+ * @typedef {object} ConfigTextCheckResult
+ * @property {boolean} valid - True when no problem was found.
+ * @property {import('./config-error-format.js').ConfigProblem[]} errors - Every problem found, as
+ *     `--check-config` reports them: the setting, line, column and message, and for text that is
+ *     not valid YAML an excerpt with the values left out. Empty when `valid` is true.
+ * @property {string[]} warnings - What `--check-config` would print as warnings, such as an app
+ *     names host that cannot be looked up from here. A warning does not make the config invalid.
+ */
+
+/**
+ * A config object's `get` and `has`, over a parsed config, answering as node-config does: `has`
+ * is true for a setting set to null, and `get` throws for a setting that is not set.
+ *
+ * @param {object} data - The parsed config.
+ * @returns {{get: (path: string) => unknown, has: (path: string) => boolean}} The view.
+ */
+function configView(data) {
+    /**
+     * The value at a dotted path.
+     *
+     * @param {string} path - A dotted path.
+     * @returns {unknown} The value, undefined when it is not set.
+     */
+    const lookup = (path) =>
+        path
+            .split('.')
+            .reduce(
+                (node, key) =>
+                    node !== null && typeof node === 'object' && Object.hasOwn(node, key)
+                        ? node[key]
+                        : undefined,
+                data
+            );
+
+    return {
+        /**
+         * The value at a dotted path.
+         *
+         * @param {string} path - A dotted path.
+         * @returns {unknown} The value.
+         * @throws {Error} When the setting is not set.
+         */
+        get(path) {
+            const value = lookup(path);
+            if (value === undefined) {
+                throw new Error(`Configuration property "${path}" is not defined`);
+            }
+            return value;
+        },
+        /**
+         * Whether a dotted path is set, null included.
+         *
+         * @param {string} path - A dotted path.
+         * @returns {boolean} True when it is set.
+         */
+        has: (path) => lookup(path) !== undefined,
+    };
+}
+
+/**
+ * Runs every check `--check-config` runs, on a config given as YAML text rather than as a file.
+ *
+ * The checks are the same, in the same order: the text against the schema, including settings a
+ * build contributes through `#extensions`, then, on a config that passes, the schema's defaults
+ * filled in and the application checks. An app names host that cannot be looked up is a warning,
+ * as under `--check-config`, and the lookup is given up on after
+ * {@link CHECK_CONFIG_HOST_LOOKUP_TIMEOUT_MS}.
+ *
+ * Writes nothing to disk, prints and logs nothing, and never exits the process or throws: text
+ * that is not valid YAML, or a check that fails unexpectedly, comes back as a problem. No
+ * secret's value appears in a problem.
+ *
+ * This is what an extension gets as `checkConfig` in its hooks' context, so that a setup page
+ * can check settings before it saves them.
+ *
+ * @param {string} text - The config, as YAML text.
+ * @returns {Promise<ConfigTextCheckResult>} Whether the config is valid, its problems and the
+ *     warnings.
+ */
+export async function checkConfigText(text) {
+    const warnings = [];
+    // Warnings are handed back; information lines are left out, as nothing is printed.
+    const log = {
+        /**
+         * Keeps a warning for the result.
+         *
+         * @param {string} message - The warning.
+         */
+        warn: (message) => {
+            warnings.push(message);
+        },
+        /** Drops a line of information. */
+        info: () => {},
+    };
+
+    try {
+        if (typeof text !== 'string') {
+            return {
+                valid: false,
+                errors: [
+                    {
+                        path: null,
+                        line: null,
+                        column: null,
+                        message: `The config must be given as YAML text, not as ${text === null ? 'null' : typeof text}.`,
+                    },
+                ],
+                warnings,
+            };
+        }
+
+        const { problems, parsed } = await findConfigTextProblems(text);
+        if (problems.length > 0) {
+            return { valid: false, errors: problems, warnings };
+        }
+
+        // As the config loader does with a loaded config, before the application checks.
+        const schema = applyConfigSchema(configFileSchema, extensions);
+        normalizeNullableArrays(parsed, schema);
+        for (const { level, message } of applySchemaDefaults(parsed, schema)) {
+            if (level === 'warn') log.warn(`MAIN: ${message}`);
+        }
+
+        const { valid, errors } = await verifyAppConfig(configView(parsed), {
+            configText: text,
+            unresolvedHostIsWarning: true,
+            log,
+            hostLookup: { quiet: true, lookupTimeoutMs: CHECK_CONFIG_HOST_LOOKUP_TIMEOUT_MS },
+        });
+        return { valid, errors, warnings };
+    } catch (err) {
+        return {
+            valid: false,
+            errors: [
+                {
+                    path: null,
+                    line: null,
+                    column: null,
+                    message: `Butler SOS could not check the config: ${redactSensitivePatterns(err?.message ?? String(err))}`,
+                },
+            ],
+            warnings,
+        };
+    }
 }

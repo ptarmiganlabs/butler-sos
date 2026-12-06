@@ -168,9 +168,22 @@ jest.unstable_mockModule('../lib/sea-wrapper.js', () => ({
     },
 }));
 
+const mockCheckConfigText = jest.fn().mockResolvedValue({ valid: true, errors: [], warnings: [] });
 jest.unstable_mockModule('../lib/config-file-verify.js', () => ({
     verifyConfigFileSchema: jest.fn().mockResolvedValue({ valid: true, errors: [] }),
     verifyAppConfig: jest.fn().mockResolvedValue({ valid: true, errors: [] }),
+    checkConfigText: mockCheckConfigText,
+}));
+
+// A build with a startup step that does nothing, so that what core hands it can be checked.
+const mockBeforeStart = jest.fn();
+jest.unstable_mockModule('#extensions', () => ({
+    extensions: {
+        seamVersion: 3,
+        options: [],
+        configSchema: {},
+        hooks: { beforeStart: mockBeforeStart },
+    },
 }));
 
 jest.unstable_mockModule('../lib/error-tracker.js', () => ({
@@ -325,6 +338,25 @@ describe('globals', () => {
 
             expect(settings.initialised).toBe(true);
             expect(settings.logger).toBeDefined();
+        } finally {
+            exitSpy.mockRestore();
+        }
+    });
+
+    test("init gives the build's startup step core's config check", async () => {
+        mockFsAccessSync.mockReturnValue(undefined);
+
+        const exitSpy = jest.spyOn(process, 'exit').mockImplementation(() => {});
+
+        try {
+            const settings = new Settings();
+            settings.config = config;
+
+            await settings.init();
+
+            expect(mockBeforeStart).toHaveBeenCalledTimes(1);
+            const [context] = mockBeforeStart.mock.calls[0];
+            expect(context.checkConfig).toBe(mockCheckConfigText);
         } finally {
             exitSpy.mockRestore();
         }
