@@ -1,5 +1,22 @@
 # Changelog
 
+## [15.6.1](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.6.0...butler-sos-v15.6.1) (2026-12-06)
+
+
+### Miscellaneous
+
+* add the GitNexus Claude Code hooks ([d02fdcb](https://github.com/ptarmiganlabs/butler-sos/commit/d02fdcbd1f5e843d48f07f2b39d1b1a253aad119))
+* refuse arguments after the GitNexus runner's mode ([f12984e](https://github.com/ptarmiganlabs/butler-sos/commit/f12984e18e9cd64fa5eb88492b377710f2f8137a))
+* run GitNexus through a shell runner, with a name per worktree ([7a9c2aa](https://github.com/ptarmiganlabs/butler-sos/commit/7a9c2aae66e35f53e370f87606ce7cd12b1e8e66))
+* stop committing the files GitNexus generates ([43c49ac](https://github.com/ptarmiganlabs/butler-sos/commit/43c49ace2b0fe71b17b84ce0e5dca40762f26d98))
+* stop the graph check flagging files GitNexus never indexes ([5e564db](https://github.com/ptarmiganlabs/butler-sos/commit/5e564db0ed1c7abb81371c63d6b55c7c26f53a97))
+
+
+### Documentation
+
+* say what GitNexus leaves out and how to drop a worktree's entry ([ce87961](https://github.com/ptarmiganlabs/butler-sos/commit/ce87961d9c7c86e7327f93e1bb3279bf3b8ac1cd))
+* write the GitNexus guidance for agents by hand ([6a89279](https://github.com/ptarmiganlabs/butler-sos/commit/6a89279a6e81ed9ecbe5c48b31b5a14a97d43dd0))
+
 ## [15.6.0](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.5.1...butler-sos-v15.6.0) (2026-12-06)
 
 
