@@ -6,6 +6,33 @@ import globals from '../globals.js';
 let heartbeatSchedule = null;
 
 /**
+ * Shows the heartbeat URL in a log line without the parts that can hold a secret (#1546).
+ *
+ * Heartbeat services identify the check by a secret in the URL: in the path (a healthchecks.io
+ * ping id, an Uptime Kuma push token), in the query string, or as a user name and password.
+ * Only the scheme, host and port are kept. A URL that cannot be parsed is not shown at all.
+ *
+ * @param {string} remoteURL - The heartbeat URL from the config file
+ * @returns {string} Text that is safe to log
+ */
+function heartbeatURLForLog(remoteURL) {
+    let url;
+    try {
+        url = new URL(remoteURL);
+    } catch {
+        return '(not a valid URL)';
+    }
+
+    const hasMore =
+        url.username !== '' ||
+        url.password !== '' ||
+        url.pathname !== '/' ||
+        url.search !== '' ||
+        url.hash !== '';
+    return hasMore ? `${url.origin} (rest of the URL is not logged)` : url.origin;
+}
+
+/**
  * Sends a heartbeat GET request to a remote URL.
  *
  * @param {string} remoteURL - The URL to send the heartbeat request to
@@ -17,7 +44,7 @@ const callRemoteURL = function callRemoteURL(remoteURL, logger) {
         .get(remoteURL)
         .then((response) => {
             // handle success
-            logger.debug(`HEARTBEAT: Sent heartbeat to ${remoteURL}`);
+            logger.debug(`HEARTBEAT: Sent heartbeat to ${heartbeatURLForLog(remoteURL)}`);
         })
         .catch((error) => {
             // Heartbeat failed
@@ -38,8 +65,8 @@ const callRemoteURL = function callRemoteURL(remoteURL, logger) {
 export function setupHeartbeatTimer(config, logger) {
     try {
         logger.debug(
-            `HEARTBEAT: Setting up heartbeat to remote: ${config.get(
-                'Butler-SOS.heartbeat.remoteURL'
+            `HEARTBEAT: Setting up heartbeat to remote: ${heartbeatURLForLog(
+                config.get('Butler-SOS.heartbeat.remoteURL')
             )}`
         );
 

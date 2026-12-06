@@ -99,6 +99,69 @@ describe('heartbeat', () => {
         );
     });
 
+    // #1546: heartbeat services put the check's secret in the URL: in the path (a healthchecks.io
+    // ping id, an Uptime Kuma push token), in the query string, or as a user name and password.
+    // The log shows only the scheme, host and port.
+    describe('never logs the secret parts of the heartbeat URL (#1546)', () => {
+        const useRemoteURL = (url) => {
+            mockConfig.get.mockImplementation((path) => {
+                if (path === 'Butler-SOS.heartbeat.remoteURL') return url;
+                if (path === 'Butler-SOS.heartbeat.frequency') return 'every 5 minutes';
+                return undefined;
+            });
+        };
+        const loggedText = () =>
+            JSON.stringify([...mockLogger.debug.mock.calls, ...mockLogger.error.mock.calls]);
+
+        test.each([
+            ['a secret in the path', 'https://hc-ping.example/SECRET-1546-PATH'],
+            ['a secret in the query string', 'https://hc-ping.example/ping?key=SECRET-1546-QUERY'],
+            ['a user name and password', 'https://user:SECRET-1546-PASS@hc-ping.example/'],
+        ])('a URL with %s is logged as its host only', async (_name, url) => {
+            useRemoteURL(url);
+
+            setupHeartbeatTimer(mockConfig, mockLogger);
+            await new Promise(process.nextTick);
+
+            // The heartbeat still goes to the whole URL.
+            expect(axios.get).toHaveBeenCalledWith(url);
+
+            expect(loggedText()).not.toContain('SECRET-1546');
+            expect(mockLogger.debug).toHaveBeenCalledWith(
+                expect.stringContaining(
+                    'HEARTBEAT: Setting up heartbeat to remote: https://hc-ping.example'
+                )
+            );
+            expect(mockLogger.debug).toHaveBeenCalledWith(
+                expect.stringContaining('HEARTBEAT: Sent heartbeat to https://hc-ping.example')
+            );
+        });
+
+        test('a URL with only a host is logged in full', async () => {
+            useRemoteURL('https://hc-ping.example:8443');
+
+            setupHeartbeatTimer(mockConfig, mockLogger);
+            await new Promise(process.nextTick);
+
+            expect(mockLogger.debug).toHaveBeenCalledWith(
+                'HEARTBEAT: Sent heartbeat to https://hc-ping.example:8443'
+            );
+        });
+
+        test('a URL that cannot be parsed is not logged at all', async () => {
+            useRemoteURL('SECRET-1546-not-a-url');
+            axios.get.mockRejectedValueOnce(new Error('Invalid URL'));
+
+            setupHeartbeatTimer(mockConfig, mockLogger);
+            await new Promise(process.nextTick);
+
+            expect(loggedText()).not.toContain('SECRET-1546');
+            expect(mockLogger.debug).toHaveBeenCalledWith(
+                expect.stringContaining('HEARTBEAT: Setting up heartbeat to remote: ')
+            );
+        });
+    });
+
     test('should log error when setup fails', () => {
         // Force a setup error
         const mockError = new Error('Configuration error');
