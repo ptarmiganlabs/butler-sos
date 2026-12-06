@@ -111,6 +111,16 @@ refuse_remote_embeddings() {
 
 MODE="${1:-}"
 
+# One mode and nothing after it. The modes set GitNexus's arguments themselves, so anything more,
+# such as `npm run gitnexus:index -- --force`, would be dropped without a word, and the run that
+# follows would not be the one asked for. Refusing says so.
+if [ "$#" -gt 1 ]; then
+    shift
+    echo "gitnexus.sh: takes a mode and nothing else; not passed on: $*" >&2
+    usage
+    exit 2
+fi
+
 case "$MODE" in
     install)
         exec npx --yes --allow-scripts="$ALLOW_SCRIPTS" "gitnexus@${GITNEXUS_VERSION}" --version

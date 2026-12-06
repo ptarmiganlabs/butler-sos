@@ -140,10 +140,15 @@ describe('analyze writes the index and nothing else', () => {
     test('the runner checks for a remote embeddings endpoint before it indexes', () => {
         const runner = shellCode(RUNNER);
 
+        // The call, on a line of its own; the definition, `refuse_remote_embeddings() {`, is not it.
+        // Without the call, indexOf is -1, which is less than anything, so its presence is asserted
+        // first: the behavioural test in gitnexus-hooks.test.js does not run on Windows.
+        const call = runner.search(/^\s+refuse_remote_embeddings$/m);
+
         expect(runner).toMatch(/GITNEXUS_EMBEDDING_URL/);
-        expect(runner.indexOf('refuse_remote_embeddings\n')).toBeLessThan(
-            runner.indexOf('exec gitnexus "$@"')
-        );
+        expect(call).toBeGreaterThan(-1);
+        expect(call).toBeLessThan(runner.indexOf('exec gitnexus "$@"'));
+        expect(call).toBeLessThan(runner.lastIndexOf('exec npx --no-install'));
     });
 });
 

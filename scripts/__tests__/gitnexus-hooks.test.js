@@ -153,6 +153,13 @@ describePosix('against a main checkout and a linked worktree', () => {
         test('rejects a mode it does not know', () => {
             expect(run(RUNNER, ['wiki'], main)).toMatchObject({ status: 2, calls: [] });
         });
+
+        test('refuses arguments after the mode instead of dropping them', () => {
+            const refused = run(RUNNER, ['index', '--force'], main);
+
+            expect(refused).toMatchObject({ status: 2, calls: [] });
+            expect(refused.stderr).toMatch(/not passed on: --force/);
+        });
     });
 
     describe('the re-index hook', () => {
