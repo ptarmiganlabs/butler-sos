@@ -350,6 +350,13 @@ export async function initInfluxDBClient(settings) {
                 ? settings.config.get('Butler-SOS.influxdbConfig.v3Config.queryTimeout')
                 : 60000;
 
+            // Say only whether the token is set and how long it is. Even its first characters
+            // must not reach the log (#1546). The length helps spot a token cut short in copying.
+            const tokenForLog =
+                typeof token === 'string' && token.length > 0
+                    ? `set, ${token.length} characters`
+                    : 'not set';
+
             try {
                 settings.influx = new InfluxDBClient3({
                     host,
@@ -370,12 +377,11 @@ export async function initInfluxDBClient(settings) {
                     const iterator = queryResult[Symbol.asyncIterator]();
                     await iterator.next();
 
-                    const tokenPreview = token.substring(0, 4) + '***';
                     settings.logger.info(`INFLUXDB3 METRICS INIT: Connection successful!`);
                     settings.logger.info(`INFLUXDB3 METRICS INIT:   Host: ${hostName}`);
                     settings.logger.info(`INFLUXDB3 METRICS INIT:   Port: ${port}`);
                     settings.logger.info(`INFLUXDB3 METRICS INIT:   Database: ${database}`);
-                    settings.logger.info(`INFLUXDB3 METRICS INIT:   Token: ${tokenPreview}`);
+                    settings.logger.info(`INFLUXDB3 METRICS INIT:   Token: ${tokenForLog}`);
                     settings.logger.info(
                         `INFLUXDB3 METRICS INIT:   Socket timeout: ${writeTimeout}ms`
                     );
@@ -386,12 +392,11 @@ export async function initInfluxDBClient(settings) {
                     settings.logger.warn(
                         `INFLUXDB3 METRICS INIT: Could not test connection (this may be normal): ${settings.getErrorMessage(testErr)}`
                     );
-                    const tokenPreview = token.substring(0, 4) + '***';
                     settings.logger.info(`INFLUXDB3 METRICS INIT: Client created with:`);
                     settings.logger.info(`INFLUXDB3 METRICS INIT:   Host: ${hostName}`);
                     settings.logger.info(`INFLUXDB3 METRICS INIT:   Port: ${port}`);
                     settings.logger.info(`INFLUXDB3 METRICS INIT:   Database: ${database}`);
-                    settings.logger.info(`INFLUXDB3 METRICS INIT:   Token: ${tokenPreview}`);
+                    settings.logger.info(`INFLUXDB3 METRICS INIT:   Token: ${tokenForLog}`);
                     settings.logger.info(
                         `INFLUXDB3 METRICS INIT:   Socket timeout: ${writeTimeout}ms`
                     );
