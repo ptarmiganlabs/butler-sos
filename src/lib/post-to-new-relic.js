@@ -4,6 +4,7 @@ import axios from 'axios';
 import globals from '../globals.js';
 import { logError } from './log-error.js';
 import { getConfigArray } from './util/config-utils.js';
+import { newRelicAccountsForLog } from './util/new-relic-accounts.js';
 
 // const sessionAppPrefix = 'SessionApp';
 
@@ -49,6 +50,113 @@ function getFormattedTime(serverStarted) {
 
     // Will display time in 10:30:23 format
     return `${days} days, ${hours}h ${minutes.substr(-2)}m ${seconds.substr(-2)}s`;
+}
+
+/**
+ * How each kind of data is sent to New Relic, and how a failed post is reported.
+ *
+ * - `logPrefix` starts each log message.
+ * - `what` names the data in the log messages.
+ * - `timeout` is the request timeout, in milliseconds.
+ * - `errorMessage` is the error logged when the post to an account fails. `{id}` and `{name}`
+ *   stand for the account's id and name.
+ * - `errorTracking` is what the error tracker records for a failed post: its module, and whether
+ *   to add the destination URL. Left out where failed posts are not counted.
+ */
+const NEW_RELIC_HEALTH_METRICS = {
+    logPrefix: 'HEALTH METRICS NEW RELIC',
+    what: 'Qlik Sense health metrics',
+    timeout: 10000,
+    errorMessage:
+        'HEALTH METRICS NEW RELIC: Error sending health metrics to New Relic account {id} ("{name}")',
+    errorTracking: { module: 'HEALTH_METRICS_NEW_RELIC', withDestinationHost: true },
+};
+
+const NEW_RELIC_PROXY_SESSIONS = {
+    logPrefix: 'PROXY SESSIONS NEW RELIC',
+    what: 'Qlik Sense proxy sessions',
+    timeout: 5000,
+    errorMessage:
+        'PROXY SESSIONS NEW RELIC: Error sending proxy sessions to New Relic account {id} ("{name}")',
+    errorTracking: { module: 'PROXY_SESSIONS_NEW_RELIC', withDestinationHost: true },
+};
+
+const NEW_RELIC_UPTIME = {
+    logPrefix: 'UPTIME NEW RELIC',
+    what: 'Butler SOS memory usage data',
+    timeout: 5000,
+    errorMessage: 'UPTIME NEW RELIC: Error sending uptime to New Relic account {id} ("{name}")',
+    errorTracking: { module: 'UPTIME_NEW_RELIC' },
+};
+
+const NEW_RELIC_USER_EVENTS = {
+    logPrefix: 'USER EVENT NEW RELIC',
+    what: 'user event',
+    timeout: 10000,
+    errorMessage:
+        'USER EVENT NEW RELIC: Error saving user event to New Relic! Account {id} ("{name}")',
+    errorTracking: { module: 'USER_EVENTS_NEW_RELIC' },
+};
+
+const NEW_RELIC_LOG_EVENTS = {
+    logPrefix: 'LOG EVENT NEW RELIC',
+    what: 'log event',
+    timeout: 10000,
+    errorMessage: 'LOG EVENT NEW RELIC: Error saving event to New Relic! Account {id} ("{name}")',
+};
+
+/**
+ * Sends a payload to one New Relic account, and logs the result.
+ *
+ * A failed post is logged here, and counted when the kind of data asks for that. It never reaches
+ * the caller, so the caller's loop goes on to its next account.
+ *
+ * @param {object} kind - How this kind of data is sent and reported, e.g. NEW_RELIC_UPTIME.
+ * @param {{accountName: string, accountId: string, insertApiKey: string}} account - The New
+ *     Relic account to send to.
+ * @param {string} url - Where to send the payload.
+ * @param {object|Array} payload - What to send.
+ * @param {object} headers - HTTP headers, without the account's API key.
+ * @returns {Promise<void>} Resolves when the post is done or has failed.
+ */
+async function postToNewRelicAccount(kind, account, url, payload, headers) {
+    const accountText = `New Relic account ${account.accountId} ("${account.accountName}")`;
+
+    try {
+        const res = await axios.post(url, payload, {
+            headers: { ...headers, 'Api-Key': account.insertApiKey },
+            timeout: kind.timeout,
+        });
+
+        globals.logger.debug(
+            `${kind.logPrefix}: Result code from posting ${kind.what} to ${accountText}: ${res.status}, ${res.statusText}`
+        );
+        if (res.status === 200 || res.status === 202) {
+            // Posting done without error
+            globals.logger.verbose(`${kind.logPrefix}: Sent ${kind.what} to ${accountText}`);
+        } else {
+            globals.logger.error(
+                `${kind.logPrefix}: Error code from posting ${kind.what} to ${accountText}: ${res.status}, ${res.statusText}`
+            );
+        }
+    } catch (err) {
+        if (kind.errorTracking) {
+            const { module: errorModule, withDestinationHost } = kind.errorTracking;
+            await globals.errorTracker.incrementError(
+                'NEW_RELIC_POST',
+                '',
+                withDestinationHost
+                    ? { destinationHost: url, module: errorModule }
+                    : { module: errorModule },
+                err
+            );
+        }
+        // Replacer functions, so that "$" in an account name is taken literally.
+        const message = kind.errorMessage
+            .replace('{id}', () => String(account.accountId))
+            .replace('{name}', () => String(account.accountName));
+        logError(message, err);
+    }
 }
 
 /**
@@ -299,7 +407,7 @@ export async function postHealthMetricsToNewRelic(_host, body, tags) {
         }
 
         globals.logger.debug(
-            `HEALTH METRICS NEW RELIC: Complete New Relic config=${JSON.stringify(nrAccounts)}`
+            `HEALTH METRICS NEW RELIC: Complete New Relic config=${JSON.stringify(newRelicAccountsForLog(nrAccounts))}`
         );
 
         for (const accountName of getConfigArray(
@@ -315,7 +423,7 @@ export async function postHealthMetricsToNewRelic(_host, body, tags) {
             // Is there any config available for the current account?
             const newRelicConfig = nrAccounts.filter((item) => item.accountName === accountName);
             globals.logger.debug(
-                `HEALTH METRICS NEW RELIC: New Relic config=${JSON.stringify(newRelicConfig)}`
+                `HEALTH METRICS NEW RELIC: New Relic config=${JSON.stringify(newRelicAccountsForLog(newRelicConfig))}`
             );
 
             if (newRelicConfig.length === 0) {
@@ -323,23 +431,13 @@ export async function postHealthMetricsToNewRelic(_host, body, tags) {
                     `HEALTH METRICS NEW RELIC: New Relic config "${accountName}" does not exist in the Butler SOS config file.`
                 );
             } else {
-                headers['Api-Key'] = newRelicConfig[0].insertApiKey;
-
-                const res = await axios.post(remoteUrl, payload, { headers, timeout: 10000 });
-
-                globals.logger.debug(
-                    `HEALTH METRICS NEW RELIC: Result code from posting Qlik Sense health metrics to New Relic account ${newRelicConfig[0].accountId} ("${accountName}"): ${res.status}, ${res.statusText}`
+                await postToNewRelicAccount(
+                    NEW_RELIC_HEALTH_METRICS,
+                    newRelicConfig[0],
+                    remoteUrl,
+                    payload,
+                    headers
                 );
-                if (res.status === 200 || res.status === 202) {
-                    // Posting done without error
-                    globals.logger.verbose(
-                        `HEALTH METRICS NEW RELIC: Sent Qlik Sense health metrics to New Relic account ${newRelicConfig[0].accountId} ("${accountName}")`
-                    );
-                } else {
-                    globals.logger.error(
-                        `HEALTH METRICS NEW RELIC: Error code from posting Qlik Sense health metrics to New Relic account ${newRelicConfig[0].accountId} ("${accountName}"): ${res.status}, ${res.statusText}`
-                    );
-                }
             }
         }
     } catch (error) {
@@ -375,8 +473,12 @@ export async function postHealthMetricsToNewRelic(_host, body, tags) {
  * @returns {Promise<void>} Promise that resolves when data has been posted to New Relic
  */
 export async function postProxySessionsToNewRelic(userSessions) {
+    // Leave out datapointInfluxdb: it holds each session's id, which works as the user's session
+    // cookie (#1696).
     globals.logger.debug(
-        `PROXY SESSIONS NEW RELIC: User sessions: ${JSON.stringify(userSessions)}`
+        `PROXY SESSIONS NEW RELIC: User sessions: ${JSON.stringify(userSessions, (key, value) =>
+            key === 'datapointInfluxdb' ? undefined : value
+        )}`
     );
 
     try {
@@ -458,7 +560,7 @@ export async function postProxySessionsToNewRelic(userSessions) {
             nrAccounts = [];
         }
         globals.logger.debug(
-            `PROXY SESSIONS NEW RELIC: Complete New Relic config=${JSON.stringify(nrAccounts)}`
+            `PROXY SESSIONS NEW RELIC: Complete New Relic config=${JSON.stringify(newRelicAccountsForLog(nrAccounts))}`
         );
 
         for (const accountName of getConfigArray(
@@ -474,7 +576,7 @@ export async function postProxySessionsToNewRelic(userSessions) {
             // Is there any config available for the current account?
             const newRelicConfig = nrAccounts.filter((item) => item.accountName === accountName);
             globals.logger.debug(
-                `PROXY SESSIONS NEW RELIC: New Relic config=${JSON.stringify(newRelicConfig)}`
+                `PROXY SESSIONS NEW RELIC: New Relic config=${JSON.stringify(newRelicAccountsForLog(newRelicConfig))}`
             );
 
             if (newRelicConfig.length === 0) {
@@ -482,27 +584,17 @@ export async function postProxySessionsToNewRelic(userSessions) {
                     `PROXY SESSIONS NEW RELIC: New Relic config "${accountName}" does not exist in the Butler SOS config file.`
                 );
             } else {
-                headers['Api-Key'] = newRelicConfig[0].insertApiKey;
-
                 globals.logger.debug(
                     `PROXY SESSIONS NEW RELIC: Proxy session count for server "${userSessions.host}", virtual proxy "${userSessions.virtualProxy}": ${userSessions.sessionCount}`
                 );
 
-                const res = await axios.post(remoteUrl, payload, { headers, timeout: 5000 });
-
-                globals.logger.debug(
-                    `PROXY SESSIONS NEW RELIC: Result code from posting Qlik Sense proxy sessions to New Relic account ${newRelicConfig[0].accountId} ("${accountName}"): ${res.status}, ${res.statusText}`
+                await postToNewRelicAccount(
+                    NEW_RELIC_PROXY_SESSIONS,
+                    newRelicConfig[0],
+                    remoteUrl,
+                    payload,
+                    headers
                 );
-                if (res.status === 200 || res.status === 202) {
-                    // Posting done without error
-                    globals.logger.verbose(
-                        `PROXY SESSIONS NEW RELIC: Sent Qlik Sense proxy sessions to New Relic account ${newRelicConfig[0].accountId} ("${accountName}")`
-                    );
-                } else {
-                    globals.logger.error(
-                        `PROXY SESSIONS NEW RELIC: Error code from posting Qlik Sense proxy sessions to New Relic account ${newRelicConfig[0].accountId} ("${accountName}"): ${res.status}, ${res.statusText}`
-                    );
-                }
             }
         }
     } catch (error) {
@@ -646,7 +738,7 @@ export async function postButlerSOSUptimeToNewRelic(fields) {
             nrAccounts = [];
         }
         globals.logger.debug(
-            `UPTIME NEW RELIC: Complete New Relic config=${JSON.stringify(nrAccounts)}`
+            `UPTIME NEW RELIC: Complete New Relic config=${JSON.stringify(newRelicAccountsForLog(nrAccounts))}`
         );
 
         for (const accountName of getConfigArray(
@@ -660,7 +752,7 @@ export async function postButlerSOSUptimeToNewRelic(fields) {
             // Is there any config available for the current account?
             const newRelicConfig = nrAccounts.filter((item) => item.accountName === accountName);
             globals.logger.debug(
-                `UPTIME NEW RELIC: New Relic config=${JSON.stringify(newRelicConfig)}`
+                `UPTIME NEW RELIC: New Relic config=${JSON.stringify(newRelicAccountsForLog(newRelicConfig))}`
             );
 
             if (newRelicConfig.length === 0) {
@@ -668,23 +760,13 @@ export async function postButlerSOSUptimeToNewRelic(fields) {
                     `UPTIME NEW RELIC: Unknown New Relic config "${accountName}". Make sure it is defined in config file or via command line options.`
                 );
             } else {
-                headers['Api-Key'] = newRelicConfig[0].insertApiKey;
-
-                const res = await axios.post(remoteUrl, payload, { headers, timeout: 5000 });
-
-                globals.logger.debug(
-                    `UPTIME NEW RELIC: Result code from posting to New Relic account ${newRelicConfig[0].accountId} ("${accountName}"): ${res.status}, ${res.statusText}`
+                await postToNewRelicAccount(
+                    NEW_RELIC_UPTIME,
+                    newRelicConfig[0],
+                    remoteUrl,
+                    payload,
+                    headers
                 );
-                if (res.status === 200 || res.status === 202) {
-                    // Posting done without error
-                    globals.logger.verbose(
-                        `UPTIME NEW RELIC: Sent Butler SOS memory usage data to New Relic account ${newRelicConfig[0].accountId} ("${accountName}")`
-                    );
-                } else {
-                    globals.logger.error(
-                        `UPTIME NEW RELIC: Error code from posting memory usage data to New Relic account ${newRelicConfig[0].accountId} ("${accountName}"): ${res.status}, ${res.statusText}`
-                    );
-                }
             }
         }
     } catch (error) {
@@ -792,7 +874,7 @@ export async function postUserEventToNewRelic(msg) {
             nrAccounts = [];
         }
         globals.logger.debug(
-            `USER EVENT NEW RELIC: Complete New Relic config=${JSON.stringify(nrAccounts)}`
+            `USER EVENT NEW RELIC: Complete New Relic config=${JSON.stringify(newRelicAccountsForLog(nrAccounts))}`
         );
 
         for (const accountName of getConfigArray(
@@ -806,7 +888,7 @@ export async function postUserEventToNewRelic(msg) {
             // Is there any config available for the current account?
             const newRelicConfig = nrAccounts.filter((item) => item.accountName === accountName);
             globals.logger.debug(
-                `USER EVENT NEW RELIC: New Relic config=${JSON.stringify(newRelicConfig)}`
+                `USER EVENT NEW RELIC: New Relic config=${JSON.stringify(newRelicAccountsForLog(newRelicConfig))}`
             );
 
             if (newRelicConfig.length === 0) {
@@ -818,24 +900,13 @@ export async function postUserEventToNewRelic(msg) {
                 const eventUrl = `${tmpUrl}v1/accounts/${newRelicConfig[0].accountId}/events`;
                 globals.logger.debug(`USER EVENT NEW RELIC: Event API url=${eventUrl}`);
 
-                // Add API key for this NR account as http header
-                headers['Api-Key'] = newRelicConfig[0].insertApiKey;
-
-                const res = await axios.post(eventUrl, payload, { headers, timeout: 10000 });
-
-                globals.logger.debug(
-                    `USER EVENT NEW RELIC: Result code from posting user event to New Relic account ${newRelicConfig[0].accountId} ("${accountName}"): ${res.status}, ${res.statusText}`
+                await postToNewRelicAccount(
+                    NEW_RELIC_USER_EVENTS,
+                    newRelicConfig[0],
+                    eventUrl,
+                    payload,
+                    headers
                 );
-                if (res.status === 200 || res.status === 202) {
-                    // Posting done without error
-                    globals.logger.verbose(
-                        `USER EVENT NEW RELIC: Sent user event to New Relic account ${newRelicConfig[0].accountId} ("${accountName}")`
-                    );
-                } else {
-                    globals.logger.error(
-                        `USER EVENT NEW RELIC: Error code from posting user event to New Relic account ${newRelicConfig[0].accountId} ("${accountName}"): ${res.status}, ${res.statusText}`
-                    );
-                }
             }
         }
     } catch (err) {
@@ -1044,8 +1115,13 @@ export async function postLogEventToNewRelic(msg) {
             const payload = { ...attributes };
             payload.eventType = 'qs_logEvent';
 
+            // Leave out the proxy session id: it works as the user's session cookie (#1696).
             globals.logger.debug(
-                `LOG EVENT NEW RELIC: Payload: ${JSON.stringify(payload, null, 2)}`
+                `LOG EVENT NEW RELIC: Payload: ${JSON.stringify(
+                    { ...payload, qs_proxy_session_id: undefined },
+                    null,
+                    2
+                )}`
             );
 
             // Preapare call to remote host
@@ -1075,7 +1151,7 @@ export async function postLogEventToNewRelic(msg) {
                 nrAccounts = [];
             }
             globals.logger.debug(
-                `LOG EVENT NEW RELIC: Complete New Relic config=${JSON.stringify(nrAccounts)}`
+                `LOG EVENT NEW RELIC: Complete New Relic config=${JSON.stringify(newRelicAccountsForLog(nrAccounts))}`
             );
 
             for (const accountName of getConfigArray(
@@ -1093,7 +1169,7 @@ export async function postLogEventToNewRelic(msg) {
                     (item) => item.accountName === accountName
                 );
                 globals.logger.debug(
-                    `LOG EVENT NEW RELIC: New Relic config=${JSON.stringify(newRelicConfig)}`
+                    `LOG EVENT NEW RELIC: New Relic config=${JSON.stringify(newRelicAccountsForLog(newRelicConfig))}`
                 );
 
                 if (newRelicConfig.length === 0) {
@@ -1103,26 +1179,15 @@ export async function postLogEventToNewRelic(msg) {
                 } else {
                     // Build final URL
                     const eventUrl = `${tmpUrl}v1/accounts/${newRelicConfig[0].accountId}/events`;
-                    globals.logger.debug(`USER EVENT NEW RELIC: Event API url=${eventUrl}`);
+                    globals.logger.debug(`LOG EVENT NEW RELIC: Event API url=${eventUrl}`);
 
-                    // Add API key for this NR account as http header
-                    headers['Api-Key'] = newRelicConfig[0].insertApiKey;
-
-                    const res = await axios.post(eventUrl, payload, { headers, timeout: 10000 });
-
-                    globals.logger.debug(
-                        `LOG EVENT NEW RELIC: Result code from posting log event to New Relic account ${newRelicConfig[0].accountId} ("${accountName}"): ${res.status}, ${res.statusText}`
+                    await postToNewRelicAccount(
+                        NEW_RELIC_LOG_EVENTS,
+                        newRelicConfig[0],
+                        eventUrl,
+                        payload,
+                        headers
                     );
-                    if (res.status === 200 || res.status === 202) {
-                        // Posting done without error
-                        globals.logger.verbose(
-                            `LOG EVENT NEW RELIC: Sent log event to New Relic account ${newRelicConfig[0].accountId} ("${accountName}")`
-                        );
-                    } else {
-                        globals.logger.error(
-                            `LOG EVENT NEW RELIC: Error code from posting log event to New Relic account ${newRelicConfig[0].accountId} ("${accountName}"): ${res.status}, ${res.statusText}`
-                        );
-                    }
                 }
             }
         }

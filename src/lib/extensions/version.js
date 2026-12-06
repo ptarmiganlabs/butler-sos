@@ -10,8 +10,12 @@
  * - 2: `beforeStart` is also called on a config that is not valid, under
  *   `--on-invalid-config wait`, and its context gains `configValid` and `configErrors`. A hook
  *   written for 1 would read such a config as usable.
+ * - 3: Butler SOS can reload its config while it runs. `beforeStop` and then `afterStart` are
+ *   called again for each reload, `afterStart`'s context gains `reload`, and `beforeStop` is given
+ *   its step's AbortSignal and the reason it runs. A hook written for 2 would assume each runs
+ *   once.
  */
-export const SEAM_VERSION = 2;
+export const SEAM_VERSION = 3;
 
 /**
  * Fail a build whose extensions module targets a different contract version.

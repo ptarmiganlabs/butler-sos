@@ -18,6 +18,11 @@ import { getServerTags } from './servertags.js';
 import { saveUserSessionMetricsToPrometheus } from './prom-client.js';
 import { getCertificates, createCertificateOptions } from './cert-utils.js';
 import { logError } from './log-error.js';
+import { startIntervalTask } from './util/interval-task.js';
+import { trackWrite } from './util/pending-writes.js';
+
+/** The running user session poller, if there is one. */
+let userSessionsTask = null;
 
 /**
  * Puts tags on an InfluxDB v2 point: each tag that has a value, as text.
@@ -268,10 +273,18 @@ function prepUserSessionMetrics(serverName, host, virtualProxy, body, tags) {
  * @param {string} host - Host name or IP of the Qlik Sense server
  * @param {string} virtualProxy - Virtual proxy prefix
  * @param {object} influxTags - Tags to associate with metrics in InfluxDB
+ * @param {AbortSignal} [signal] - Aborts the request, when Butler SOS stops. An aborted request
+ *     is not counted or logged as an error.
  *
  * @returns {Promise<void>} Promise that resolves when the operation is complete
  */
-export async function getProxySessionStatsFromSense(serverName, host, virtualProxy, influxTags) {
+export async function getProxySessionStatsFromSense(
+    serverName,
+    host,
+    virtualProxy,
+    influxTags,
+    signal
+) {
     // Current user sessions are retrieved using this API:
     // https://help.qlik.com/en-US/sense-developer/February2021/Subsystems/ProxyServiceAPI/Content/Sense_ProxyServiceAPI/ProxyServiceAPI-Proxy-API.htm
 
@@ -306,6 +319,7 @@ export async function getProxySessionStatsFromSense(serverName, host, virtualPro
         },
         httpsAgent,
         timeout: 5000,
+        ...(signal ? { signal } : {}),
         maxRedirects: 5,
     };
 
@@ -329,11 +343,14 @@ export async function getProxySessionStatsFromSense(serverName, host, virtualPro
             if (globals.config.get('Butler-SOS.mqttConfig.enable') === true) {
                 globals.logger.debug('PROXY SESSIONS: Calling user sessions MQTT posting method');
 
-                postUserSessionsToMQTT(
-                    host.split(':')[0],
-                    // response.request._headers.xvirtualproxy,
-                    virtualProxy,
-                    JSON.stringify(response.data, null, 2)
+                trackWrite(
+                    postUserSessionsToMQTT(
+                        host.split(':')[0],
+                        // response.request._headers.xvirtualproxy,
+                        virtualProxy,
+                        JSON.stringify(response.data, null, 2)
+                    ),
+                    'MQTT'
                 );
             }
 
@@ -351,7 +368,7 @@ export async function getProxySessionStatsFromSense(serverName, host, virtualPro
                     'PROXY SESSIONS: Calling user sessions Influxdb posting method'
                 );
 
-                postProxySessionsToInfluxdb(userProxySessionsData);
+                trackWrite(postProxySessionsToInfluxdb(userProxySessionsData), 'InfluxDB');
             }
 
             // Post to New Relic
@@ -364,7 +381,7 @@ export async function getProxySessionStatsFromSense(serverName, host, virtualPro
                     'PROXY SESSIONS: Calling user sessions New Relic posting method'
                 );
 
-                postProxySessionsToNewRelic(userProxySessionsData);
+                trackWrite(postProxySessionsToNewRelic(userProxySessionsData), 'New Relic');
             }
 
             // Save latest available data for Prometheus
@@ -374,6 +391,14 @@ export async function getProxySessionStatsFromSense(serverName, host, virtualPro
             }
         }
     } catch (err) {
+        // Only the request that stopping cancelled; any other error is counted and logged.
+        if (signal?.aborted && err?.code === 'ERR_CANCELED') {
+            globals.logger.verbose(
+                `PROXY SESSIONS: Gave up on the session poll of server '${serverName}' (${host}), virtual proxy '${virtualProxy}': Butler SOS is stopping`
+            );
+            return;
+        }
+
         // Track error count - single call handles both in-memory counter and InfluxDB write
         await globals.errorTracker.incrementError(
             'PROXY_API',
@@ -410,8 +435,11 @@ export function setupUserSessionsTimer() {
         )}`
     );
 
+    // A poller started twice must not leave the first one running unseen.
+    void userSessionsTask?.stop();
+
     // Configure timer for getting user session data from Sense proxy API
-    setInterval(async () => {
+    userSessionsTask = startIntervalTask(async (signal) => {
         // Prevent overlapping executions
         if (isCollecting) {
             globals.logger.warn(
@@ -426,11 +454,16 @@ export function setupUserSessionsTimer() {
 
             // Process servers sequentially to avoid overwhelming the Sense servers
             for (const server of globals.serverList) {
+                if (signal.aborted) break;
+
                 if (server.userSessions.enable) {
                     const tags = getServerTags(globals.logger, server);
 
                     // Process virtual proxies sequentially
                     for (const virtualProxy of server.userSessions.virtualProxies) {
+                        // Butler SOS is stopping: what is not polled yet is left for the next run.
+                        if (signal.aborted) break;
+
                         globals.logger.debug(
                             `PROXY SESSIONS: Getting user sessions for host=${
                                 server.userSessions.host
@@ -442,7 +475,8 @@ export function setupUserSessionsTimer() {
                                 server.serverName,
                                 server.userSessions.host,
                                 virtualProxy.virtualProxy,
-                                tags
+                                tags,
+                                signal
                             );
                         } catch (err) {
                             globals.logger.error(
@@ -456,4 +490,20 @@ export function setupUserSessionsTimer() {
             isCollecting = false;
         }
     }, globals.config.get('Butler-SOS.userSessions.pollingInterval'));
+}
+
+/**
+ * Stops polling the Sense proxy API for user sessions.
+ *
+ * No new poll starts. A poll that is under way gets a short while to finish and pass on what it
+ * fetched; after that its request is aborted and the virtual proxies it has not reached are
+ * skipped. The returned promise resolves once the poll has ended. Does nothing when the poller
+ * is not running.
+ *
+ * @returns {Promise<void>} Resolves when the poller has stopped.
+ */
+export async function stopUserSessionsTimer() {
+    const task = userSessionsTask;
+    userSessionsTask = null;
+    await task?.stop();
 }

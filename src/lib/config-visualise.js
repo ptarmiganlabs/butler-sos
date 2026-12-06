@@ -65,6 +65,9 @@ export function hostAndPort(host, port) {
     return text.includes(':') ? `[${text}]:${port}` : `${text}:${port}`;
 }
 
+/** The config visualisation server, once it has been set up. */
+let configVisServerInstance = null;
+
 /**
  * Sets up and starts a web server for visualizing Butler SOS configuration.
  *
@@ -263,7 +266,11 @@ export async function setupConfigVisServer(logger, config) {
                     butlerConfigYaml,
                 });
 
-                globals.logger.debug(`CONFIG VIS: Rendered text: ${renderedText}`);
+                // Log only the page's length. With obfuscate off, the page holds every secret in
+                // the config (#1546).
+                globals.logger.debug(
+                    `CONFIG VIS: Rendered config page, ${renderedText.length} characters`
+                );
 
                 // Send reply as HTML
                 reply
@@ -303,11 +310,25 @@ export async function setupConfigVisServer(logger, config) {
             }
         );
 
+        configVisServerInstance = configVisServer;
         return configVisServer;
     } catch (err) {
         globals.logger.error(
             `CONFIG VIS: Error setting up config visualisation server: ${globals.getErrorMessage(err)}`
         );
         throw err;
+    }
+}
+
+/**
+ * Stops the config visualisation server. Does nothing when it is not running.
+ *
+ * @returns {Promise<void>} Resolves when the server has closed.
+ */
+export async function stopConfigVisServer() {
+    const server = configVisServerInstance;
+    configVisServerInstance = null;
+    if (server) {
+        await server.close();
     }
 }

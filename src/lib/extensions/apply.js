@@ -6,7 +6,9 @@
  * can be inspected in a test without a running service, and the committed default can be a literal -
  * which is what lets the ordinary test suite cover the every-run path.
  *
- * A description reaches core at four points, in this order, each once per process:
+ * A description reaches core at five points, in this order. The first three come once per
+ * process. The last two come once more for each config reload, `beforeStop` and then
+ * `afterStart`, as Butler SOS stops its services and starts them again with the new config:
  *
  * 1. **Command line.** {@link applyOptions} adds its options to the root command before it is parsed.
  * 2. **Config file.** {@link applyConfigSchema} merges its settings into the schema the config file
@@ -20,6 +22,13 @@
  * 4. **After startup.** {@link runAfterStart} awaits its `afterStart` hook once core's own services
  *    have started, with core's InfluxDB and MQTT outputs to write through
  *    ({@link createAfterStartContext}). A failure there is reported, and Butler SOS keeps running.
+ *    After a config reload it runs again, with new writers, and its context's `reload` names the
+ *    settings that changed.
+ * 5. **Stopping.** {@link runBeforeStop} awaits its `beforeStop` hook when Butler SOS stops, once
+ *    core has processed the events it had received and before it closes its InfluxDB and MQTT
+ *    connections, so that what `afterStart` started can write what it holds through the writers it
+ *    was given. A failure there is reported, and the stop exits with 1. It also runs before a
+ *    config reload starts the services again, told so by its `reason`.
  *
  * This module imports nothing from the rest of Butler SOS, so it can be used while the globals
  * singleton is still being built.
@@ -52,7 +61,11 @@
  *     before any service starts, including on a config that is not valid when Butler SOS waits
  *     instead of exiting. It must be idempotent, and it must read `configValid` before trusting
  *     the config.
- * @property {AfterStart} [afterStart] - Runs once, after core's own services have started.
+ * @property {AfterStart} [afterStart] - Runs once core's own services have started, and again
+ *     each time they start again after a config reload.
+ * @property {BeforeStop} [beforeStop] - Runs when Butler SOS stops, before core closes its
+ *     InfluxDB and MQTT connections, and the same way before each config reload starts the
+ *     services again.
  */
 
 /**
@@ -71,12 +84,40 @@
  */
 
 /**
- * A hook core awaits once, after its own services have started: the InfluxDB client, MQTT, the UDP
+ * A hook core awaits once its own services have started: the InfluxDB client, MQTT, the UDP
  * servers and the timers. Butler SOS is running by then, so a throw does not stop it: core reports
  * the error once and carries on.
  *
+ * After a config reload core awaits it again, once its services have started with the new config:
+ * `beforeStop` has run before that. Its context then has new writers, and `reload` names the
+ * settings that changed.
+ *
  * @callback AfterStart
  * @param {AfterStartContext} context - What `beforeStart` gets, and core's outputs.
+ * @returns {void|Promise<void>}
+ */
+
+/**
+ * A hook core awaits when Butler SOS stops: after core has stopped taking in events and has
+ * processed the ones it had received, alongside core writing its own buffered data, and before
+ * core closes its InfluxDB and MQTT connections. The writers `afterStart` got still work then, so
+ * this is where a service it started stops, and writes what it holds.
+ *
+ * It shares the time limit of core's step that writes buffered data: what it has not finished by
+ * then is given up on, and the stop goes on to close the connections. A throw is reported, and
+ * the stop exits with 1.
+ *
+ * A stop can come before `afterStart` has run, during startup or while Butler SOS waits for a
+ * valid config. The hook runs then too, and must do nothing for what was never started. It can
+ * also come while `afterStart` is still running.
+ *
+ * Before a config reload starts the services again, the hook runs the same way, with `reason`
+ * `'reload'`, and `afterStart` runs again afterwards. What it stops then is started again there.
+ *
+ * @callback BeforeStop
+ * @param {{signal: AbortSignal, reason: 'stop'|'reload'}} run - `signal` aborts when the step's
+ *     time is up, so that work the hook started can give up rather than run on unseen. `reason`
+ *     says whether Butler SOS is stopping, or restarting its services for a reloaded config.
  * @returns {void|Promise<void>}
  */
 
@@ -103,6 +144,9 @@
  * @property {{publish: (topic: string, payload: unknown, options?: {retain?: boolean}) =>
  *     Promise<void>}|undefined} mqtt - Publishes under `Butler-SOS.mqttConfig.baseTopic`, a payload
  *     that is not a string or Buffer as JSON.
+ * @property {{changedSettings: string[]}|undefined} reload - Undefined at startup. After a config
+ *     reload, the settings that changed, as dotted paths such as `Butler-SOS.logLevel`, frozen.
+ *     Their names only: read the values from `config`.
  */
 
 /**
@@ -111,7 +155,8 @@
  *
  * @typedef {object} StartContext
  * @property {ReadOnlyConfig} config - The whole loaded config: the file as verified, with defaults
- *     applied and command-line overrides folded in, including any contributed settings. When
+ *     applied and command-line overrides folded in, including any contributed settings. It reads
+ *     the settings Butler SOS runs on at the time, so after a config reload, the new ones. When
  *     `configValid` is false, it is what could be loaded of a config that failed its checks,
  *     without defaults or overrides, or nothing at all: every `has` is then false.
  * @property {{clientCert: string, clientCertKey: string, clientCertCA: string}} certificates - The
@@ -171,7 +216,12 @@ export const START_CONTEXT_KEYS = Object.freeze([
  * The keys of {@link AfterStartContext}, in the order {@link createAfterStartContext} builds them:
  * the start context's, then the writers. Pinned like {@link START_CONTEXT_KEYS}.
  */
-export const AFTER_START_CONTEXT_KEYS = Object.freeze([...START_CONTEXT_KEYS, 'influxdb', 'mqtt']);
+export const AFTER_START_CONTEXT_KEYS = Object.freeze([
+    ...START_CONTEXT_KEYS,
+    'influxdb',
+    'mqtt',
+    'reload',
+]);
 
 /**
  * Check the two mistakes in a description that would otherwise be silent.
@@ -361,14 +411,19 @@ export const hasAfterStart = (extensions) => typeof extensions?.hooks?.afterStar
  *     have started.
  * @param {{influxdb?: object, mqtt?: object}} writers - Core's writers, from
  *     `src/lib/extension-writers.js`, each undefined when its output is off.
+ * @param {{changedSettings: string[]}} [reload] - After a config reload, the settings that
+ *     changed. Undefined at startup.
  *
  * @returns {AfterStartContext} The context, frozen.
  */
-export const createAfterStartContext = (startContext, writers = {}) =>
+export const createAfterStartContext = (startContext, writers = {}, reload = undefined) =>
     Object.freeze({
         ...startContext,
         influxdb: writers.influxdb,
         mqtt: writers.mqtt,
+        reload: reload
+            ? Object.freeze({ changedSettings: Object.freeze([...reload.changedSettings]) })
+            : undefined,
     });
 
 /**
@@ -387,6 +442,34 @@ export const runAfterStart = async (extensions, context, report) => {
     } catch (err) {
         report(err);
     }
+};
+
+/**
+ * Whether a description has a `beforeStop` hook, so core adds a stop for it only when there is
+ * one. The stock build has none.
+ *
+ * @param {SeamDescription|undefined|null} extensions - The description.
+ *
+ * @returns {boolean} True when there is a hook to run.
+ */
+export const hasBeforeStop = (extensions) => typeof extensions?.hooks?.beforeStop === 'function';
+
+/**
+ * Run a description's `beforeStop` hook, if it has one.
+ *
+ * @param {SeamDescription|undefined|null} extensions - The description.
+ * @param {{signal: AbortSignal, reason: 'stop'|'reload'}} run - The stop step's signal, and why
+ *     it runs, handed to the hook.
+ *
+ * @returns {Promise<void>} Resolves when the hook has finished, at once when there is none.
+ *
+ * @throws {unknown} What the hook throws, so that the stop step reports it and the stop exits
+ *     with 1.
+ */
+export const runBeforeStop = async (extensions, run) => {
+    await extensions?.hooks?.beforeStop?.(
+        Object.freeze({ signal: run.signal, reason: run.reason })
+    );
 };
 
 /**

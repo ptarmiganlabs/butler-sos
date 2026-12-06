@@ -385,5 +385,34 @@ describe('InfluxDB Index (Facade)', () => {
                 expect.stringContaining('Audit event queue metrics storage to InfluxDB is disabled')
             );
         });
+
+        test('stopUdpQueueMetricsStorage starts the last writes side by side', async () => {
+            globals.config.get.mockImplementation((path) => {
+                if (path.includes('influxdbConfig.enable')) return true;
+                if (path.includes('userEvents.udpServerConfig.queueMetrics.influxdb.enable'))
+                    return true;
+                if (path.includes('logEvents.udpServerConfig.queueMetrics.influxdb.enable'))
+                    return true;
+                if (path.includes('writeFrequency')) return 60000;
+                if (path.includes('auditEvents.queue.queueMetrics.influxdb.enable')) return false;
+                return undefined;
+            });
+            indexModule.setupUdpQueueMetricsStorage();
+
+            // The user event metrics write hangs, as it would with InfluxDB retrying.
+            let finishUserWrite;
+            mockFactory.postUserEventQueueMetricsToInfluxdb.mockImplementationOnce(
+                () => new Promise((resolve) => (finishUserWrite = resolve))
+            );
+
+            const stopping = indexModule.stopUdpQueueMetricsStorage();
+            for (let i = 0; i < 5; i++) await Promise.resolve();
+
+            expect(mockFactory.postUserEventQueueMetricsToInfluxdb).toHaveBeenCalledTimes(1);
+            expect(mockFactory.postLogEventQueueMetricsToInfluxdb).toHaveBeenCalledTimes(1);
+
+            finishUserWrite();
+            await stopping;
+        });
     });
 });

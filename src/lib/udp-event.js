@@ -3,6 +3,12 @@ import { Mutex } from 'async-mutex';
 import globals from '../globals.js';
 import { storeRejectedEventCountInfluxDB, storeEventCountInfluxDB } from './influxdb/index.js';
 
+/** The timer that stores event counts, if it is running. */
+let eventCountTimer = null;
+
+/** The write of event counts under way, if there is one. */
+let eventCountWrite = null;
+
 /**
  * Class for tracking counts of UDP events received from Qlik Sense.
  *
@@ -372,23 +378,16 @@ export function setupUdpEventsStorage(callbackForTest) {
         );
         return;
     } else {
+        // A timer set up twice must not leave the first one running unseen.
+        clearInterval(eventCountTimer);
+
         // Configure timer for storing event counts to InfluxDB
         const intervalId = setInterval(async () => {
             globals.logger.verbose(
                 'EVENT COUNTS: Timer for storing event counts to InfluxDB triggered'
             );
 
-            // Store log and user event counts
-            await storeEventCountInfluxDB();
-
-            // Store rejected event counts
-            await storeRejectedEventCountInfluxDB();
-
-            // Clear event counts
-            globals.logger.debug('clearing event counters');
-            await globals.rejectedEvents.clearRejectedEvents();
-            await globals.udpEvents.clearLogEvents();
-            await globals.udpEvents.clearUserEvents();
+            await writeEventCounts();
 
             // For testing purposes - allows tests to know when the timer callback has completed
             if (callbackForTest) {
@@ -396,6 +395,60 @@ export function setupUdpEventsStorage(callbackForTest) {
             }
         }, globals.config.get('Butler-SOS.qlikSenseEvents.influxdb.writeFrequency'));
 
+        eventCountTimer = intervalId;
         return intervalId;
     }
+}
+
+/**
+ * Stores the event counts and the rejected event counts in InfluxDB, then clears them, so that
+ * the next write counts from zero.
+ *
+ * Writes one at a time: a write that starts while another is under way waits for it, so that
+ * no count is stored twice or cleared before it was stored.
+ *
+ * @returns {Promise<void>} Resolves when the counts have been stored and cleared.
+ */
+async function writeEventCounts() {
+    while (eventCountWrite) {
+        // A write under way that fails is its own caller's error, and must not stop this one.
+        await eventCountWrite.catch(() => {});
+    }
+
+    eventCountWrite = (async () => {
+        // Store log and user event counts
+        await storeEventCountInfluxDB();
+
+        // Store rejected event counts
+        await storeRejectedEventCountInfluxDB();
+
+        // Clear event counts
+        globals.logger.debug('clearing event counters');
+        await globals.rejectedEvents?.clearRejectedEvents();
+        await globals.udpEvents?.clearLogEvents();
+        await globals.udpEvents?.clearUserEvents();
+    })();
+
+    try {
+        await eventCountWrite;
+    } finally {
+        eventCountWrite = null;
+    }
+}
+
+/**
+ * Stops storing event counts in InfluxDB, after one last write of the counts gathered since the
+ * previous one. Without that write, the events counted since then would be lost. Does nothing
+ * when the timer is not running.
+ *
+ * @returns {Promise<void>} Resolves when the last counts have been stored.
+ */
+export async function stopUdpEventsStorage() {
+    if (!eventCountTimer) return;
+
+    clearInterval(eventCountTimer);
+    eventCountTimer = null;
+
+    globals.logger.verbose('EVENT COUNTS: Storing the last event counts before stopping');
+    await writeEventCounts();
 }

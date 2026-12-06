@@ -19,7 +19,8 @@
  *      file logging on, the line must reach the log file.
  *   2. With a setting that lets it start, the same binary runs the module's `afterStart` hook once
  *      core's services are up, hands it a writer for each output that is on and none for one that
- *      is off, and keeps running when the hook throws, reporting that once.
+ *      is off, tells it this is no reload, and keeps running when the hook throws, reporting that
+ *      once.
  *   3. On a config that is not valid, `--check-config` exits 1 without running the hook, and exits 0
  *      on one that is. `--on-invalid-config wait` stays up without starting any service, and runs
  *      `beforeStart` with `configValid` false and the problems.
@@ -95,7 +96,7 @@ const AFTER_FAILURE_LINE = 'EXTENSIONS: The step after startup failed';
 const EXTENSIONS_MODULE_SOURCE = `import { Option } from 'commander';
 
 export const extensions = {
-    seamVersion: 2,
+    seamVersion: 3,
     variant: 'canary',
     options: [{ option: new Option('--canary-note <text>', 'Canary: a contributed option.') }],
     configSchema: {
@@ -147,6 +148,7 @@ export const extensions = {
                         keys: Object.keys(context),
                         influxdb: typeof context.influxdb?.writePoints,
                         mqtt: typeof context.mqtt?.publish,
+                        reload: typeof context.reload,
                     })
             );
 
@@ -474,7 +476,12 @@ try {
         'with a writer for the output that is on and none for the one that is off',
         after.mqtt === 'function' &&
             after.influxdb === 'undefined' &&
-            JSON.stringify(after.keys?.slice(-2)) === JSON.stringify(['influxdb', 'mqtt']),
+            JSON.stringify(after.keys?.slice(-3, -1)) === JSON.stringify(['influxdb', 'mqtt']),
+        JSON.stringify(after)
+    );
+    check(
+        'and with no reload at startup',
+        after.keys?.at(-1) === 'reload' && after.reload === 'undefined',
         JSON.stringify(after)
     );
     check(

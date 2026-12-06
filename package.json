@@ -1,6 +1,6 @@
 {
     "name": "butler-sos",
-    "version": "15.5.1",
+    "version": "15.6.1",
     "description": "Butler SenseOps Stats (\"Butler SOS\") is a tool that publishes operational Qlik Sense metrics to InfluxDB (v1, v2, v3), Prometheus, New Relic and MQTT.",
     "main": "butler-sos.js",
     "engines": {
@@ -34,11 +34,11 @@
         "license:json": "license-checker-rseidelsohn --json --out licenses.json",
         "license:full": "npm run license:summary && npm run license:check && npm run license:report",
         "knip": "knip",
-        "prepare": "husky || echo 'husky not installed - git hooks inactive (expected for --omit=dev installs)'",
-        "gitnexus:install": "node scripts/gitnexus.js install",
-        "gitnexus:status": "node scripts/gitnexus.js status",
-        "gitnexus:index": "node scripts/gitnexus.js index",
-        "gitnexus:refresh": "node scripts/gitnexus.js refresh",
+        "prepare": "node scripts/install-git-hooks.mjs",
+        "gitnexus:install": "sh scripts/gitnexus.sh install",
+        "gitnexus:status": "sh scripts/gitnexus.sh status",
+        "gitnexus:index": "sh scripts/gitnexus.sh index",
+        "gitnexus:refresh": "sh scripts/gitnexus.sh refresh",
         "notices:generate": "node scripts/generate-third-party-notices.mjs",
         "notices:check": "node scripts/generate-third-party-notices.mjs --check"
     },
@@ -120,7 +120,6 @@
         "eslint-plugin-jsdoc": "^65.4.7",
         "eslint-plugin-prettier": "^5.5.6",
         "globals": "^17.14.0",
-        "husky": "^9.1.7",
         "jest": "^30.4.2",
         "jsdoc-to-markdown": "^8.0.3",
         "knip": "^6.31.0",
@@ -133,6 +132,9 @@
     },
     "overrides": {
         "glob@>=9.0.0 <14.0.2": "^14.0.4",
-        "minimatch@>=7.0.0 <11.0.1": "^11.0.5"
+        "minimatch@>=7.0.0 <11.0.9": "^11.0.9",
+        "license-checker-rseidelsohn": {
+            "tar@<8.0.2": "^8.0.2"
+        }
     }
 }

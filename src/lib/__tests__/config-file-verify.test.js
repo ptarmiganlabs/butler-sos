@@ -516,5 +516,27 @@ describe('config-file-verify', () => {
                 expect.stringContaining('could not reach 127.0.0.1:4242 during startup')
             );
         });
+
+        test('sends its warnings and information to the log it is given, as a config reload does', async () => {
+            mockVerifyHost.mockResolvedValueOnce({ resolvesToIp: true, tcpReachable: false });
+            mockCfg.get.mockImplementation((key) => {
+                if (key === 'Butler-SOS.appNames.enableAppNameExtract') return true;
+                if (key === 'Butler-SOS.appNames.hostIP') return '127.0.0.1';
+                if (key === 'Butler-SOS.serversToMonitor.serverTagsDefinition') return [];
+                if (key === 'Butler-SOS.serversToMonitor.servers') return [];
+                return null;
+            });
+            const log = { warn: jest.fn(), info: jest.fn() };
+
+            await verifyAppConfig(mockCfg, { log });
+
+            expect(log.warn).toHaveBeenCalledWith(
+                expect.stringContaining('could not reach 127.0.0.1:4242')
+            );
+            expect(log.info).toHaveBeenCalledWith(
+                expect.stringContaining('Butler-SOS.serversToMonitor.servers is empty')
+            );
+            expect(mockConsoleWarn).not.toHaveBeenCalled();
+        });
     });
 });

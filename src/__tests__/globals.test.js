@@ -315,15 +315,51 @@ describe('globals', () => {
     test('init should initialize the application', async () => {
         mockFsAccessSync.mockReturnValue(undefined);
 
-        jest.spyOn(process, 'exit').mockImplementation(() => {});
+        const exitSpy = jest.spyOn(process, 'exit').mockImplementation(() => {});
 
-        const settings = new Settings();
-        settings.config = config;
+        try {
+            const settings = new Settings();
+            settings.config = config;
 
-        await settings.init();
+            await settings.init();
 
-        expect(settings.initialised).toBe(true);
-        expect(settings.logger).toBeDefined();
+            expect(settings.initialised).toBe(true);
+            expect(settings.logger).toBeDefined();
+        } finally {
+            exitSpy.mockRestore();
+        }
+    });
+
+    test('init should log New Relic accounts without their insert API keys (#1697)', async () => {
+        mockFsAccessSync.mockReturnValue(undefined);
+        const exitSpy = jest.spyOn(process, 'exit').mockImplementation(() => {});
+
+        // The config mock is shared by every test in this file: put the original list back.
+        const credentials = config['Butler-SOS'].thirdPartyToolsCredentials;
+        const originalAccounts = credentials.newRelic;
+        credentials.newRelic = [
+            { accountName: 'nr-account', accountId: '4242', insertApiKey: 'NRAK-SENTINEL-1697' },
+        ];
+
+        try {
+            const settings = new Settings();
+            settings.config = config;
+
+            await settings.init();
+
+            const verboseText = settings.logger.verbose.mock.calls
+                .map(([msg]) => String(msg))
+                .join('\n');
+            expect(verboseText).not.toContain('NRAK-SENTINEL-1697');
+            // The line is still written, and still says which account is configured.
+            expect(verboseText).toContain('"accountName": "nr-account"');
+            expect(verboseText).toContain('"accountId": "4242"');
+            // The key is set, and the line says so without showing it.
+            expect(verboseText).toContain('"hasInsertKey": true');
+        } finally {
+            credentials.newRelic = originalAccounts;
+            exitSpy.mockRestore();
+        }
     });
 
     test('init should initialize InfluxDB v1', async () => {
@@ -484,4 +520,71 @@ describe('globals', () => {
         await settings.init();
         expect(settings.influx).toBeDefined();
     });
+
+    // #1546: the InfluxDB v3 setup lines used to show the token's first four characters at info
+    // level. They now say only how long the token is, whether the test query works or not.
+    test.each([
+        ['succeeds', { done: true }],
+        ['fails', new Error('connection refused')],
+    ])(
+        'init logs no part of the InfluxDB v3 token when the test query %s (#1546)',
+        async (_outcome, nextResult) => {
+            const token = 'Q1546-SECRET-TOKEN';
+            const exitSpy = jest.spyOn(process, 'exit').mockImplementation(() => {});
+
+            try {
+                const settings = new Settings();
+                settings.config = config;
+
+                jest.mocked(config.get).mockImplementation((path) => {
+                    if (path === 'Butler-SOS.influxdbConfig.enable') return true;
+                    if (path === 'Butler-SOS.influxdbConfig.version') return 3;
+                    if (path === 'Butler-SOS.influxdbConfig.host') return 'localhost';
+                    if (path === 'Butler-SOS.influxdbConfig.port') return 8181;
+                    if (path === 'Butler-SOS.influxdbConfig.v3Config.token') return token;
+                    if (path === 'Butler-SOS.influxdbConfig.v3Config.database') return 'testdb';
+                    if (path === 'Butler-SOS.logLevel') return 'info';
+                    if (path === 'Butler-SOS.logDirectory') return 'log';
+                    if (path === 'Butler-SOS.fileLogging') return false;
+                    if (path === 'Butler-SOS.mqttConfig.enable') return false;
+                    if (path === 'Butler-SOS.anonTelemetry') return false;
+                    if (path === 'Butler-SOS.cert.clientCert') return 'cert.pem';
+                    if (path === 'Butler-SOS.cert.clientCertKey') return 'key.pem';
+                    if (path === 'Butler-SOS.cert.clientCertCA') return 'ca.pem';
+                    return null;
+                });
+
+                const next =
+                    nextResult instanceof Error
+                        ? jest.fn().mockRejectedValue(nextResult)
+                        : jest.fn().mockResolvedValue(nextResult);
+                const { InfluxDBClient } = await import('@influxdata/influxdb3-client');
+                jest.mocked(InfluxDBClient).mockReturnValue({
+                    query: jest.fn().mockReturnValue({
+                        [Symbol.asyncIterator]: jest.fn().mockReturnValue({ next }),
+                    }),
+                });
+
+                await settings.init();
+
+                // The token is still given to the client.
+                expect(InfluxDBClient).toHaveBeenCalledWith(expect.objectContaining({ token }));
+                // The query ran, so the token lines were reached.
+                expect(next).toHaveBeenCalled();
+
+                const logged = JSON.stringify(
+                    Object.values(settings.logger)
+                        .filter((method) => jest.isMockFunction(method))
+                        .flatMap((method) => method.mock.calls)
+                );
+                // The old lines showed "Q154***".
+                expect(logged).not.toContain('Q154');
+                expect(settings.logger.info).toHaveBeenCalledWith(
+                    `INFLUXDB3 METRICS INIT:   Token: set, ${token.length} characters`
+                );
+            } finally {
+                exitSpy.mockRestore();
+            }
+        }
+    );
 });
