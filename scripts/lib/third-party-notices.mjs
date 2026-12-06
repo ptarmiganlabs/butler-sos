@@ -114,6 +114,8 @@ export function repositoryOf(pkg) {
     return raw
         .replace(/^git\+/, '')
         .replace(/^git:\/\//, 'https://')
+        .replace(/^ssh:\/\/git@/, 'https://')
+        .replace(/^git@([^:/]+):/, 'https://$1/')
         .replace(/\.git$/, '');
 }
 
