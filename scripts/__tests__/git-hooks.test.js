@@ -287,6 +287,8 @@ describePosix('the installer, in a scratch repository', () => {
             'user.name=test',
             '-c',
             'user.email=test@example.invalid',
+            '-c',
+            'commit.gpgsign=false',
             'commit',
             '-q',
             '--allow-empty',
