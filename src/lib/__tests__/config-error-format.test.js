@@ -618,6 +618,71 @@ describe('config-error-format', () => {
             expect(problem.message).not.toContain('73519246');
         });
 
+        test('a section used under two settings is checked under each', () => {
+            // A contributed schema may reuse one section. Headers are credentials only under a
+            // server, so the copy under the other setting must not hide the one under a server.
+            const server = { type: 'object', properties: { headers: { type: 'object' } } };
+            const reused = {
+                type: 'object',
+                properties: {
+                    'Butler-SOS': {
+                        type: 'object',
+                        properties: {
+                            mirror: { type: 'object', properties: { entry: server } },
+                            serversToMonitor: {
+                                type: 'object',
+                                properties: { servers: { type: 'array', items: server } },
+                            },
+                        },
+                    },
+                },
+            };
+
+            const [problem] = check('Butler-SOS: Bearer 73519246\n', reused);
+            expect(problem.path).toBe('Butler-SOS');
+            expect(problem.message).toMatch(/^is a secret value \(not shown\), but must be /);
+        });
+
+        test('a setting named with digits is found where a conditional defines it', () => {
+            const byYear = {
+                type: 'object',
+                properties: {
+                    'Butler-SOS': {
+                        type: 'object',
+                        properties: {
+                            archive: {
+                                type: 'object',
+                                properties: {
+                                    version: { type: 'number' },
+                                    2024: {
+                                        type: 'object',
+                                        properties: { token: { type: 'string' } },
+                                    },
+                                },
+                                allOf: [
+                                    {
+                                        if: { properties: { version: { const: 2 } } },
+                                        then: {
+                                            properties: { 2024: { type: 'object' } },
+                                            required: ['2024'],
+                                        },
+                                    },
+                                ],
+                            },
+                        },
+                    },
+                },
+            };
+
+            const [problem] = check(
+                yaml('  archive:', '    version: 2', "    '2024': token 73519246"),
+                byYear
+            );
+            expect(problem.path).toBe('Butler-SOS.archive.2024');
+            expect(problem.message).toMatch(/^is a secret value \(not shown\), but must be /);
+            expect(problem.message).not.toContain('73519246');
+        });
+
         test('an ordinary setting still shows its value', () => {
             expect(check(yaml('  code: ab'))[0].message).toContain('"ab"');
         });

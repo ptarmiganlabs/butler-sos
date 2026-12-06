@@ -119,12 +119,80 @@ async function findConfigFileProblems(configFile) {
         ];
     }
 
-    // Log the schema modification for debugging (in development)
+    // Log what is checked, for debugging (in development)
     if (process.env.NODE_ENV === 'development' || process.env.DEBUG_CONFIG_VALIDATION) {
-        console.debug('VERIFY CONFIG FILE: Created conditional schema based on enabled features');
+        console.debug(
+            'VERIFY CONFIG FILE: Checking the file against a schema conditional on the enabled features'
+        );
     }
 
     return (await findConfigTextProblems(fileContent)).problems;
+}
+
+/** How many compiled validators {@link compiledValidator} keeps. */
+const VALIDATOR_CACHE_SIZE = 4;
+
+/**
+ * Compiled validators, by their schema's JSON text, so that checking config after config does not
+ * compile the same schema each time. The schema depends only on whether the config has a
+ * Butler-SOS section and on what the build contributes, so it rarely changes.
+ *
+ * @type {Map<string, Promise<import('ajv').ValidateFunction>>}
+ */
+const compiledValidators = new Map();
+
+/**
+ * Compiles a validator for a config schema.
+ *
+ * @param {object} schema - The schema.
+ * @returns {Promise<import('ajv').ValidateFunction>} The validator.
+ */
+async function compileValidator(schema) {
+    const ajv = new Ajv({
+        strict: true,
+        async: true,
+        allErrors: true,
+        // verbose adds the value, schema and parent schema to each error, which is what the
+        // plain-language messages are written from.
+        verbose: true,
+    });
+
+    // Dynamically import ajv-keywords
+    const ajvKeywords = await import('ajv-keywords');
+
+    // Add keywords to ajv instance
+    ajvKeywords.default(ajv);
+
+    // Dynamically import ajv-formats
+    const ajvFormats = await import('ajv-formats');
+
+    // Add formats to ajv instance
+    ajvFormats.default(ajv);
+
+    return ajv.compile(schema);
+}
+
+/**
+ * A validator for a config schema, compiled once and reused while it is among the latest few.
+ *
+ * @param {object} schema - The schema.
+ * @returns {Promise<import('ajv').ValidateFunction>} The validator.
+ */
+function compiledValidator(schema) {
+    const key = JSON.stringify(schema);
+    let validator = compiledValidators.get(key);
+    if (!validator) {
+        validator = compileValidator(schema);
+        compiledValidators.set(key, validator);
+        if (compiledValidators.size > VALIDATOR_CACHE_SIZE) {
+            compiledValidators.delete(compiledValidators.keys().next().value);
+        }
+        // A schema that does not compile is tried again next time, and reported each time.
+        validator.catch(() => {
+            if (compiledValidators.get(key) === validator) compiledValidators.delete(key);
+        });
+    }
+    return validator;
 }
 
 /**
@@ -133,10 +201,13 @@ async function findConfigFileProblems(configFile) {
  * Reads nothing, writes nothing and prints nothing.
  *
  * @param {string} fileContent - The config, as YAML text.
+ * @param {object} [options] - Options.
+ * @param {string} [options.subject] - What the config is called in a problem: `file` for a
+ *     config file, `config` for text that is not in a file.
  * @returns {Promise<{problems: import('./config-error-format.js').ConfigProblem[], parsed?: object}>}
  *     The problems, empty when the text is valid, and the parsed config when it is.
  */
-async function findConfigTextProblems(fileContent) {
+async function findConfigTextProblems(fileContent, { subject = 'file' } = {}) {
     // The values are checked as js-yaml reads them, because that is how node-config reads the
     // same file for Butler SOS to run on. The second parse, in createPositionLocator, is only
     // for line numbers.
@@ -144,7 +215,7 @@ async function findConfigTextProblems(fileContent) {
     try {
         parsedFileContent = load(fileContent);
     } catch (err) {
-        return { problems: [yamlSyntaxProblem(err, fileContent)] };
+        return { problems: [yamlSyntaxProblem(err, fileContent, subject)] };
     }
 
     if (parsedFileContent === undefined || parsedFileContent === null) {
@@ -154,34 +225,13 @@ async function findConfigTextProblems(fileContent) {
                     path: null,
                     line: null,
                     column: null,
-                    message: 'The file is empty. It must contain the Butler-SOS section.',
+                    message: `The ${subject} is empty. It must contain the Butler-SOS section.`,
                 },
             ],
         };
     }
 
     try {
-        const ajv = new Ajv({
-            strict: true,
-            async: true,
-            allErrors: true,
-            // verbose adds the value, schema and parent schema to each error, which is what the
-            // plain-language messages are written from.
-            verbose: true,
-        });
-
-        // Dynamically import ajv-keywords
-        const ajvKeywords = await import('ajv-keywords');
-
-        // Add keywords to ajv instance
-        ajvKeywords.default(ajv);
-
-        // Dynamically import ajv-formats
-        const ajvFormats = await import('ajv-formats');
-
-        // Add formats to ajv instance
-        ajvFormats.default(ajv);
-
         // Create a conditional schema based on enabled features
         // Settings a variant build contributes through `#extensions` are checked with core's own.
         // For a stock build this is the core schema itself.
@@ -191,15 +241,19 @@ async function findConfigTextProblems(fileContent) {
         );
 
         // Validate the parsed YAML file against the conditional schema
-        const validate = ajv.compile(conditionalSchema);
-        const valid = await validate(parsedFileContent);
+        const validate = await compiledValidator(conditionalSchema);
+        const outcome = validate(parsedFileContent);
+        // A shared validator keeps the errors of its latest run, so they are taken before another
+        // check can run it.
+        const errors = validate.errors;
+        const valid = await outcome;
 
         if (valid) {
             return { problems: [], parsed: parsedFileContent };
         }
 
         return {
-            problems: formatAjvErrors(validate.errors, {
+            problems: formatAjvErrors(errors, {
                 data: parsedFileContent,
                 schema: conditionalSchema,
                 locate: createPositionLocator(fileContent),
@@ -748,7 +802,7 @@ export async function checkConfigText(text) {
             };
         }
 
-        const { problems, parsed } = await findConfigTextProblems(text);
+        const { problems, parsed } = await findConfigTextProblems(text, { subject: 'config' });
         if (problems.length > 0) {
             return { valid: false, errors: problems, warnings };
         }

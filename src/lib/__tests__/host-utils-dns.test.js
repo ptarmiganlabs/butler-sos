@@ -175,6 +175,39 @@ describe('host-utils – hostname DNS resolution', () => {
             }
         });
 
+        test('a lookup stuck far past the time limit is replaced by a fresh one', async () => {
+            // The resolver may have recovered while the first lookup still hangs.
+            jest.useFakeTimers();
+            try {
+                mockLookup.mockReturnValueOnce(new Promise(() => {}));
+                const options = { lookupTimeoutMs: 1000 };
+
+                const first = verifyHost('stale.example.com', null, undefined, options);
+                await jest.advanceTimersByTimeAsync(1000);
+                await expect(first).resolves.toEqual(
+                    expect.objectContaining({ lookupTimedOut: true })
+                );
+
+                // Within six time limits, a later caller still waits on the stuck lookup.
+                const waiting = verifyHost('stale.example.com', null, undefined, options);
+                await jest.advanceTimersByTimeAsync(1000);
+                await expect(waiting).resolves.toEqual(
+                    expect.objectContaining({ lookupTimedOut: true })
+                );
+                expect(mockLookup).toHaveBeenCalledTimes(1);
+
+                // After that, it is taken to be stuck and a fresh lookup is started.
+                await jest.advanceTimersByTimeAsync(4000);
+                mockLookup.mockResolvedValueOnce({ address: '93.184.216.34', family: 4 });
+                await expect(
+                    verifyHost('stale.example.com', null, undefined, options)
+                ).resolves.toEqual({ resolvesToIp: true, tcpReachable: null });
+                expect(mockLookup).toHaveBeenCalledTimes(2);
+            } finally {
+                jest.useRealTimers();
+            }
+        });
+
         test('a caller that joins a running lookup gets its answer', async () => {
             let answer;
             mockLookup.mockReturnValue(

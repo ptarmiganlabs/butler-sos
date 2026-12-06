@@ -362,6 +362,48 @@ describe('globals', () => {
         }
     });
 
+    test("on a config that is not valid, the startup step still gets core's config check", async () => {
+        // Under --on-invalid-config wait, a setup page needs the check most: the saved config
+        // is the one that is not valid.
+        mockFsAccessSync.mockReturnValue(undefined);
+        mockBeforeStart.mockClear();
+        const { verifyConfigFileSchema } = await import('../lib/config-file-verify.js');
+        verifyConfigFileSchema.mockResolvedValueOnce({
+            valid: false,
+            errors: [
+                { path: 'Butler-SOS.logLevel', line: 2, column: 13, message: 'is not valid.' },
+            ],
+        });
+
+        // Started with --on-invalid-config wait.
+        const { Command } = await import('commander');
+        const command = Command.getMockImplementation();
+        Command.mockImplementationOnce(() => ({
+            ...command(),
+            opts: jest.fn().mockReturnValue({ configfile: 'test.yaml', onInvalidConfig: 'wait' }),
+        }));
+
+        const exitSpy = jest.spyOn(process, 'exit').mockImplementation(() => {});
+        const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+        try {
+            const settings = new Settings();
+            settings.config = config;
+
+            await settings.init();
+
+            expect(exitSpy).not.toHaveBeenCalled();
+            expect(settings.configValid).toBe(false);
+            expect(mockBeforeStart).toHaveBeenCalledTimes(1);
+            const [context] = mockBeforeStart.mock.calls[0];
+            expect(context.configValid).toBe(false);
+            expect(context.checkConfig).toBe(mockCheckConfigText);
+        } finally {
+            exitSpy.mockRestore();
+            errorSpy.mockRestore();
+        }
+    });
+
     test('init should log New Relic accounts without their insert API keys (#1697)', async () => {
         mockFsAccessSync.mockReturnValue(undefined);
         const exitSpy = jest.spyOn(process, 'exit').mockImplementation(() => {});

@@ -148,8 +148,13 @@ describe('checkConfigText', () => {
                 expect(cli.stdout).toContain(`CHECK CONFIG: The config file ${cli.file} is valid.`);
             } else {
                 // The report `--check-config` prints, up to its closing line, written from the
-                // problems checkConfigText found.
-                const report = renderConfigReport(cli.file, result.errors, {
+                // problems checkConfigText found. Those call the text the config, where the
+                // report calls it the file.
+                const asFile = result.errors.map((error) => ({
+                    ...error,
+                    message: error.message.replace(/^The config /, 'The file '),
+                }));
+                const report = renderConfigReport(cli.file, asFile, {
                     closing: () => '',
                 }).trimEnd();
                 expect(cli.stderr).toContain(report);
@@ -246,6 +251,20 @@ describe('checkConfigText', () => {
             const result = await expectSameAsCli('');
 
             expect(result.valid).toBe(false);
+            expect(result.errors[0].message).toMatch(/^The config is not valid YAML: /);
+        });
+
+        test('a document with nothing in it', async () => {
+            const result = await expectSameAsCli('---\n');
+
+            expect(result.errors).toEqual([
+                {
+                    path: null,
+                    line: null,
+                    column: null,
+                    message: 'The config is empty. It must contain the Butler-SOS section.',
+                },
+            ]);
         });
     });
 
@@ -424,7 +443,7 @@ describe('checkConfigText', () => {
                     path: null,
                     line: expect.any(Number),
                     column: expect.any(Number),
-                    message: expect.stringMatching(/^The file is not valid YAML: /),
+                    message: expect.stringMatching(/^The config is not valid YAML: /),
                     snippet: expect.stringContaining('(Values are left out'),
                 }),
             ]);

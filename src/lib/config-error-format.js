@@ -192,28 +192,33 @@ const SAME_VALUE_KEYWORDS = ['allOf', 'anyOf', 'oneOf', 'then', 'else'];
  *
  * @param {string|null} path - The setting's dotted path.
  * @param {object} [schema] - The setting's schema.
- * @param {Set<object>} [seen] - Schemas already looked at, guarding against a cyclic schema.
+ * @param {Set<object>} [ancestors] - The schemas on the way down to this one, guarding against a
+ *     cyclic schema. Only ancestors count: a schema used under two settings is looked at under
+ *     each, as a credential may be recognised by where it is.
  * @returns {boolean} True when the value must not be shown.
  */
-function containsSecret(path, schema, seen = new Set()) {
+function containsSecret(path, schema, ancestors = new Set()) {
     if (holdsSecret(path, schema)) return true;
     // A section whose entries are credentials whatever they are called.
     if (path && isSecretConfigPath(`${path}.x`)) return true;
-    if (!schema || typeof schema !== 'object' || seen.has(schema)) return false;
-    seen.add(schema);
+    if (!schema || typeof schema !== 'object' || ancestors.has(schema)) return false;
+    ancestors.add(schema);
+    try {
+        const sameValue = SAME_VALUE_KEYWORDS.flatMap((keyword) => schema[keyword] ?? []);
+        if (sameValue.some((branch) => containsSecret(path, branch, ancestors))) return true;
 
-    const sameValue = SAME_VALUE_KEYWORDS.flatMap((keyword) => schema[keyword] ?? []);
-    if (sameValue.some((branch) => containsSecret(path, branch, seen))) return true;
-
-    const children = Object.entries(schema.properties ?? {});
-    if (children.some(([key, child]) => containsSecret(`${path}.${key}`, child, seen))) {
-        return true;
+        const children = Object.entries(schema.properties ?? {});
+        if (children.some(([key, child]) => containsSecret(`${path}.${key}`, child, ancestors))) {
+            return true;
+        }
+        return (
+            schema.items !== null &&
+            typeof schema.items === 'object' &&
+            containsSecret(`${path}[0]`, schema.items, ancestors)
+        );
+    } finally {
+        ancestors.delete(schema);
     }
-    return (
-        schema.items !== null &&
-        typeof schema.items === 'object' &&
-        containsSecret(`${path}[0]`, schema.items, seen)
-    );
 }
 
 /**
@@ -251,8 +256,11 @@ function definitionsAt(root, segments) {
     for (const segment of segments) {
         const seen = new Set();
         nodes = nodes.flatMap((node) => {
-            const child = /^\d+$/.test(segment) ? node.items : node.properties?.[segment];
-            return withBranches(child, seen);
+            // A segment of digits is a list index, or the name of a setting spelled with digits.
+            const children = /^\d+$/.test(segment)
+                ? [node.items, node.properties?.[segment]]
+                : [node.properties?.[segment]];
+            return children.flatMap((child) => withBranches(child, seen));
         });
     }
     return nodes;
@@ -961,15 +969,22 @@ function excerpt(text, line, column) {
  * @param {Error & {reason?: string, mark?: {line: number, column: number}}} err - The error
  *     js-yaml threw.
  * @param {string} [text] - The file's contents, for the excerpt.
+ * @param {string} [subject] - What the config is called in the message: `file`, or `config` for
+ *     text that is not in a file.
  * @returns {ConfigProblem} The problem.
  */
-export function yamlSyntaxProblem(err, text) {
+export function yamlSyntaxProblem(err, text, subject = 'file') {
     const mark = err?.mark;
     const reason = err?.reason ?? err?.message ?? String(err);
     const line = typeof mark?.line === 'number' ? mark.line + 1 : null;
     const column = typeof mark?.column === 'number' ? mark.column + 1 : null;
 
-    const problem = { path: null, line, column, message: `The file is not valid YAML: ${reason}.` };
+    const problem = {
+        path: null,
+        line,
+        column,
+        message: `The ${subject} is not valid YAML: ${reason}.`,
+    };
     if (line !== null && typeof text === 'string') problem.snippet = excerpt(text, line, column);
     return problem;
 }

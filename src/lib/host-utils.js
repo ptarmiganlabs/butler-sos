@@ -124,29 +124,45 @@ const LOOKUP_TIMED_OUT = Symbol('lookup timed out');
  * lookup each time, and could hold every thread, stalling file and crypto work for the whole of
  * Butler SOS. So a host has at most one such lookup at a time, and a later caller waits on it.
  *
- * @type {Map<string, Promise<{address: string}>>}
+ * A lookup still running after {@link STALE_AFTER_TIMEOUTS} times the caller's time limit is
+ * taken to be stuck, and the next caller starts a fresh one, so that a resolver that has
+ * recovered is asked again. The stuck one keeps its thread until it returns, so a host that keeps
+ * hanging holds at most one more thread for each such period.
+ *
+ * @type {Map<string, {startedAt: number, lookup: Promise<{address: string}>}>}
  */
 const pendingLookups = new Map();
+
+/** How many of the caller's time limits a shared lookup may run before a fresh one replaces it. */
+const STALE_AFTER_TIMEOUTS = 6;
 
 /**
  * Looks a host name up as IPv4, sharing a lookup still running for the same host.
  *
  * @param {string} host - The host name.
+ * @param {number} timeoutMs - How long the caller waits, which decides when a running lookup is
+ *     taken to be stuck.
  * @returns {Promise<{address: string}>} The address.
  * @throws {Error} When the lookup fails.
  */
-function sharedLookup(host) {
-    let lookup = pendingLookups.get(host);
-    if (!lookup) {
-        // A lookup that throws rather than rejects is a failed lookup too.
-        lookup = Promise.resolve()
-            .then(() => dns.lookup(host, { family: 4 }))
-            .finally(() => pendingLookups.delete(host));
-        // A failure that comes after every caller has stopped waiting has no one to go to.
-        lookup.catch(() => {});
-        pendingLookups.set(host, lookup);
+function sharedLookup(host, timeoutMs) {
+    const pending = pendingLookups.get(host);
+    if (pending && Date.now() - pending.startedAt < timeoutMs * STALE_AFTER_TIMEOUTS) {
+        return pending.lookup;
     }
-    return lookup;
+
+    const entry = { startedAt: Date.now() };
+    // A lookup that throws rather than rejects is a failed lookup too.
+    entry.lookup = Promise.resolve()
+        .then(() => dns.lookup(host, { family: 4 }))
+        .finally(() => {
+            // A stuck lookup that has been replaced leaves its replacement in place.
+            if (pendingLookups.get(host) === entry) pendingLookups.delete(host);
+        });
+    // A failure that comes after every caller has stopped waiting has no one to go to.
+    entry.lookup.catch(() => {});
+    pendingLookups.set(host, entry);
+    return entry.lookup;
 }
 
 /**
@@ -165,7 +181,7 @@ function sharedLookup(host) {
 async function lookupWithin(host, timeoutMs) {
     if (typeof timeoutMs !== 'number') return dns.lookup(host, { family: 4 });
 
-    const lookup = sharedLookup(host);
+    const lookup = sharedLookup(host, timeoutMs);
 
     let timer;
     const timeout = new Promise((resolve) => {
@@ -177,6 +193,32 @@ async function lookupWithin(host, timeoutMs) {
         return await Promise.race([lookup, timeout]);
     } finally {
         clearTimeout(timer);
+    }
+}
+
+/**
+ * Looks a host name up for {@link verifyHost}.
+ *
+ * @param {string} host - The host name, trimmed.
+ * @param {number} [lookupTimeoutMs] - How long to wait, as in {@link verifyHost}.
+ * @param {boolean} quiet - Log nothing about a failed lookup.
+ * @returns {Promise<{address: string}|{failed: {resolvesToIp: false, tcpReachable: null, lookupTimedOut?: true}}>}
+ *     The address, or what `verifyHost` returns when there is none.
+ */
+async function lookUpHost(host, lookupTimeoutMs, quiet) {
+    try {
+        const lookupResult = await lookupWithin(host, lookupTimeoutMs);
+        if (lookupResult === LOOKUP_TIMED_OUT) {
+            return { failed: { resolvesToIp: false, tcpReachable: null, lookupTimedOut: true } };
+        }
+        return { address: lookupResult.address };
+    } catch (err) {
+        // The config checks call this before logging is set up, and report the failed lookup
+        // themselves.
+        if (!quiet) {
+            globals.logger?.warn(`HOST-UTIL: DNS lookup failed for "${host}": ${err.message}`);
+        }
+        return { failed: { resolvesToIp: false, tcpReachable: null } };
     }
 }
 
@@ -216,22 +258,9 @@ export async function verifyHost(host, port = null, timeoutMs = 5000, options = 
             return { resolvesToIp: false, tcpReachable: null };
         }
 
-        try {
-            const lookupResult = await lookupWithin(trimmedHost, lookupTimeoutMs);
-            if (lookupResult === LOOKUP_TIMED_OUT) {
-                return { resolvesToIp: false, tcpReachable: null, lookupTimedOut: true };
-            }
-            resolvedAddress = lookupResult.address;
-        } catch (err) {
-            // The config checks call this before logging is set up, and report the failed
-            // lookup themselves.
-            if (!quiet) {
-                globals.logger?.warn(
-                    `HOST-UTIL: DNS lookup failed for "${trimmedHost}": ${err.message}`
-                );
-            }
-            return { resolvesToIp: false, tcpReachable: null };
-        }
+        const lookup = await lookUpHost(trimmedHost, lookupTimeoutMs, quiet);
+        if (lookup.failed) return lookup.failed;
+        resolvedAddress = lookup.address;
     } else if (ipVersion !== 4) {
         return { resolvesToIp: false, tcpReachable: null };
     }
