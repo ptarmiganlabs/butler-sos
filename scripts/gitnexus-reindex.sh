@@ -1,22 +1,26 @@
 #!/bin/sh
 #
-# Refresh the GitNexus knowledge-graph index after git changes the working tree.
+# Bring the GitNexus index of this checkout up to date after git has changed its working tree.
 #
-# Run by pre-commit after a commit, merge, checkout or rewrite: the gitnexus-reindex hook in
-# .pre-commit-config.yaml. It used to sit in .husky/, behind four husky wrappers. husky took git's
-# core.hooksPath for them, which left the hooks pre-commit installs in .git/hooks unrun, so every
-# commit-time guard in .pre-commit-config.yaml went dead without a word. The repository now has
-# one hook manager, pre-commit, and this script is one of its hooks.
+# Run by pre-commit after a commit, merge, checkout or rewrite (the gitnexus-reindex hook in
+# .pre-commit-config.yaml), and by the SessionStart hook in .claude/hooks for the moves git runs no
+# hook for. It used to sit in .husky/, behind four husky wrappers. husky took git's core.hooksPath
+# for them, which left the hooks pre-commit installs in .git/hooks unrun, so every commit-time guard
+# in .pre-commit-config.yaml went dead without a word. The repository now has one hook manager,
+# pre-commit, and this script is one of its hooks; the decisions a husky wrapper made before calling
+# it are made in it instead.
 #
-# Why a hook rather than documentation: CLAUDE.md already tells agents to re-index
-# when the index goes stale, and it still went stale (indexed at b9838d0 while
-# master sat at eff55fc). Instructions are a backstop; the hook is the mechanism.
+# Why a hook rather than an instruction: agents were told to re-index when the index went stale, and
+# it went stale anyway (indexed at b9838d0 while master sat at eff55fc). Instructions are a
+# backstop; the hook is the mechanism.
 #
-# This runs SYNCHRONOUSLY because an incremental index is fast. Running in the
-# background would buy little and risks concurrent writers corrupting KuzuDB.
+# It runs synchronously, because two writers at once would fight over the database. It never fails
+# a git operation: every path exits 0. Its one-line notices still reach the terminal, because the
+# pre-commit hook is `verbose`, which shows a passing hook's output.
 #
-# It never blocks a git operation: every failure path exits 0. Its one-line notices still reach
-# the terminal, because the hook is `verbose`, which shows a passing hook's output.
+# What to run, the pinned version and the index name live in scripts/gitnexus.sh, so this file and
+# `npm run gitnexus:index` cannot drift apart. What stays here is hook policy: when a re-index is
+# worth doing, and how to give up without breaking git.
 
 set -u
 
@@ -44,59 +48,44 @@ fi
 TOP="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 cd "$TOP" || exit 0
 
-# A missing index means a FULL build, which is far too slow to run inside a hook.
-# Leave it to the developer and say so, in the main checkout only: a linked worktree
-# (.claude/worktrees/*) has no index of its own as a rule, and saying so after its every
-# commit would be noise. The two git dirs differing identifies one.
+# A linked worktree (.claude/worktrees/*) has its own git dir and shares the common one, so the two
+# paths differing identifies one. A worktree has no index until `npm run gitnexus:index` is run in
+# it, and that is the intended state, not a mistake: until then it uses the main checkout's.
+COMMON_DIR="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || exit 0
+GIT_DIR="$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)" || exit 0
+
+# A missing index means a full build, which is too slow for a hook. Leave it to the developer, and
+# mention it in the main checkout only.
 if [ ! -d ".gitnexus" ]; then
-    COMMON_DIR="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || exit 0
-    GIT_DIR="$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)" || exit 0
     if [ "$COMMON_DIR" = "$GIT_DIR" ]; then
-        echo "gitnexus: no index in this checkout — run 'npm run gitnexus:refresh' to build one." >&2
+        echo "gitnexus: no index in this checkout - run 'npm run gitnexus:index' to build one." >&2
     fi
     exit 0
 fi
 
-# node runs the wrapper, npx runs GitNexus itself. Both are checked, and both exit
-# silently: an environment without them cannot act on any advice we could print.
-command -v node >/dev/null 2>&1 || exit 0
-command -v npx >/dev/null 2>&1 || exit 0
+# Resolved from this script's own location, so the path holds wherever the hook is run from.
+RUNNER="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)/gitnexus.sh"
+[ -f "$RUNNER" ] || exit 0
 
-# The pinned version, the analyze flags and the npx invocation all live in
-# scripts/gitnexus.js — one definition shared by this hook and the gitnexus:* npm
-# scripts, so there is no second copy to keep in sync.
-#
-# The wrapper is absent from every commit made before it was introduced, and
-# post-checkout fires on exactly those. That is not the same as GitNexus being
-# missing, so it does not get the same message: `npm run gitnexus:install` would
-# not fix it, and telling someone to run it wastes their time.
-if [ ! -f scripts/gitnexus.js ]; then
-    echo "gitnexus: scripts/gitnexus.js not in this checkout — skipping re-index." >&2
+# Checked here rather than left to the runner: a missing toolchain must not fail a git operation,
+# and this file owns that guarantee. `check` fetches nothing.
+if ! sh "$RUNNER" check >/dev/null 2>&1; then
+    echo "gitnexus: not installed - run 'npm run gitnexus:install' to keep the index current." >&2
     exit 0
 fi
 
-# `check` probes for an already-installed copy without fetching one. Nothing on this
-# path may download: a hook that installed and executed a package after every commit
-# would be a supply-chain surface (SonarCloud shell:S6505, and a fair point). GitNexus
-# is not a devDependency either — ~40 MB unpacked with native tree-sitter builds is a
-# lot to add to every CI install for a local developer convenience — so it is fetched
-# once, deliberately, by `npm run gitnexus:install`.
-if ! node scripts/gitnexus.js check >/dev/null 2>&1; then
-    echo "gitnexus: not installed — run 'npm run gitnexus:install' to enable auto-reindexing." >&2
-    exit 0
-fi
-
-# Retried once: the KuzuDB index is held open by the GitNexus MCP server when an
-# agent session is running, and a write from here can lose that lock race. A silent
-# stale index defeats the whole point, so give it a second chance before giving up.
+# Retried once. What remains to lose a race against is a second writer, such as a session's
+# refresh, holding the database's file lock: the MCP servers open the index read-only, and an
+# analyze succeeds while they hold it. A silently stale index defeats the point of the hook, so it
+# gets a second try before it gives up.
 reindex() {
-    node scripts/gitnexus.js index >/dev/null 2>&1
+    sh "$RUNNER" index >/dev/null 2>&1
 }
 
 if ! reindex; then
     sleep 2
     if ! reindex; then
-        echo "gitnexus: index refresh failed twice; run 'npm run gitnexus:index' manually." >&2
+        echo "gitnexus: index refresh failed twice; run 'npm run gitnexus:index' to see why." >&2
         exit 0
     fi
 fi
