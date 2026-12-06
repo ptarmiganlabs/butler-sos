@@ -55,7 +55,7 @@ describe('GitNexus version pinning', () => {
         expect(matches).toHaveLength(1);
     });
 
-    test.each(['package.json', '.husky/gitnexus-reindex.sh'])(
+    test.each(['package.json', 'scripts/gitnexus-reindex.sh'])(
         '%s neither pins nor invokes gitnexus itself',
         (file) => {
             // Comments are stripped so prose about npx cannot trip the second assertion.
@@ -105,7 +105,7 @@ describe('GitNexus version pinning', () => {
     });
 
     test('the git hook routes through the wrapper', () => {
-        const hook = readRepoFile('.husky/gitnexus-reindex.sh');
+        const hook = readRepoFile('scripts/gitnexus-reindex.sh');
 
         expect(hook).toMatch(/node scripts\/gitnexus\.js check/);
         expect(hook).toMatch(/node scripts\/gitnexus\.js index/);
@@ -137,7 +137,7 @@ describe('GitNexus analyze flags', () => {
 });
 
 describe('GitNexus reindex hook', () => {
-    const hook = readRepoFile('.husky/gitnexus-reindex.sh');
+    const hook = readRepoFile('scripts/gitnexus-reindex.sh');
 
     test('a missing wrapper is reported separately from a missing install', () => {
         // Checking out any commit made before the wrapper existed leaves the hook with
