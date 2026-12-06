@@ -182,6 +182,7 @@ async function findConfigFileProblems(configFile) {
 
         return formatAjvErrors(validate.errors, {
             data: parsedFileContent,
+            schema: conditionalSchema,
             locate: createPositionLocator(fileContent),
         });
     } catch (err) {

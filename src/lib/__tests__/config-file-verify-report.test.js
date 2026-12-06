@@ -3,6 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { dump, load } from 'js-yaml';
 
 // End to end through verifyConfigFileSchema, with the real file system, the real YAML parser and
 // the shipped config template, unlike config-file-verify.test.js, which mocks both. The build's
@@ -174,5 +175,40 @@ describe('verifyConfigFileSchema report', () => {
         const { report } = await run('extension-ok.yaml', text);
         expect(report).toMatch(/^Config file .* has \d+ problems?:/);
         expect(report).not.toContain('exampleSetting');
+    });
+
+    // A value written where a section of credentials belongs is likely to be one of them. Each
+    // InfluxDB version's conditional defines its own section without the token in it, so this
+    // checks the real schema, not only the setting's own definition.
+    test.each([
+        [1, 'v1Config', 'admin:S3NT1NEL'],
+        [1, 'v1Config', 'auth: admin S3NT1NEL'],
+        [2, 'v2Config', 'token: S3NT1NEL'],
+        [3, 'v3Config', 'token: S3NT1NEL'],
+        [3, 'v3Config', 7319246],
+    ])('InfluxDB %p with %s given %p does not show it', async (version, section, value) => {
+        const data = load(
+            fs.readFileSync(templatePath, 'utf8').replaceAll('<IP or FQDN>', '192.0.2.10')
+        );
+        const influx = data['Butler-SOS'].influxdbConfig;
+        influx.enable = true;
+        influx.version = version;
+        influx[section] = value;
+
+        const { result, report } = await run(
+            `influx-${version}-${section}.yaml`,
+            dump(data, { lineWidth: -1 })
+        );
+
+        expect(result.errors).toEqual(
+            expect.arrayContaining([
+                expect.objectContaining({
+                    path: `Butler-SOS.influxdbConfig.${section}`,
+                    message: expect.stringMatching(/^is a secret value \(not shown\), but must be/),
+                }),
+            ])
+        );
+        expect(report).not.toContain('S3NT1NEL');
+        expect(report).not.toContain('7319246');
     });
 });
