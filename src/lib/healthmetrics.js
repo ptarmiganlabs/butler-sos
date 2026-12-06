@@ -10,7 +10,7 @@ import globals from '../globals.js';
 import { postHealthMetricsToInfluxdb } from './influxdb/index.js';
 import { postHealthMetricsToNewRelic } from './post-to-new-relic.js';
 import { postHealthToMQTT } from './post-to-mqtt.js';
-import { getServerHeaders } from './serverheaders.js';
+import { getServerHeaders, serverForLog } from './serverheaders.js';
 import { getServerTags } from './servertags.js';
 import { saveHealthMetricsToPrometheus } from './prom-client.js';
 import { getCertificates, createCertificateOptions } from './cert-utils.js';
@@ -73,9 +73,10 @@ export async function getHealthStatsFromSense(serverName, host, tags, headers, s
 
     // Add any additional headers
     if (headers !== null) {
-        // Loop over all headers defined for the current server
+        // Loop over all headers defined for the current server.
+        // Log the header names only: their values are usually credentials (#1546).
         Object.entries(headers).forEach(([key, value]) => {
-            globals.logger.debug(`HEALTH: Found header: ${JSON.stringify([key, value])}`);
+            globals.logger.debug(`HEALTH: Found header: ${key}`);
 
             requestSettings.headers[key] = value;
         });
@@ -176,7 +177,9 @@ export function setupHealthMetricsTimer() {
                     globals.logger.verbose(
                         `HEALTH: Getting stats for server: ${server.serverName}`
                     );
-                    globals.logger.debug(`HEALTH: Server details: ${JSON.stringify(server)}`);
+                    globals.logger.debug(
+                        `HEALTH: Server details: ${JSON.stringify(serverForLog(server))}`
+                    );
 
                     // Get per-server tags
                     const tags = getServerTags(globals.logger, server);
