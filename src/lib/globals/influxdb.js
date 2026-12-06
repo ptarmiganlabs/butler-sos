@@ -350,6 +350,13 @@ export async function initInfluxDBClient(settings) {
                 ? settings.config.get('Butler-SOS.influxdbConfig.v3Config.queryTimeout')
                 : 60000;
 
+            // Say only whether the token is set and how long it is. Even its first characters
+            // must not reach the log (#1546). The length helps spot a token cut short in copying.
+            const tokenForLog =
+                typeof token === 'string' && token.length > 0
+                    ? `set, ${token.length} characters`
+                    : 'not set';
+
             try {
                 settings.influx = new InfluxDBClient3({
                     host,
@@ -370,12 +377,11 @@ export async function initInfluxDBClient(settings) {
                     const iterator = queryResult[Symbol.asyncIterator]();
                     await iterator.next();
 
-                    const tokenPreview = token.substring(0, 4) + '***';
                     settings.logger.info(`INFLUXDB3 METRICS INIT: Connection successful!`);
                     settings.logger.info(`INFLUXDB3 METRICS INIT:   Host: ${hostName}`);
                     settings.logger.info(`INFLUXDB3 METRICS INIT:   Port: ${port}`);
                     settings.logger.info(`INFLUXDB3 METRICS INIT:   Database: ${database}`);
-                    settings.logger.info(`INFLUXDB3 METRICS INIT:   Token: ${tokenPreview}`);
+                    settings.logger.info(`INFLUXDB3 METRICS INIT:   Token: ${tokenForLog}`);
                     settings.logger.info(
                         `INFLUXDB3 METRICS INIT:   Socket timeout: ${writeTimeout}ms`
                     );
@@ -386,12 +392,11 @@ export async function initInfluxDBClient(settings) {
                     settings.logger.warn(
                         `INFLUXDB3 METRICS INIT: Could not test connection (this may be normal): ${settings.getErrorMessage(testErr)}`
                     );
-                    const tokenPreview = token.substring(0, 4) + '***';
                     settings.logger.info(`INFLUXDB3 METRICS INIT: Client created with:`);
                     settings.logger.info(`INFLUXDB3 METRICS INIT:   Host: ${hostName}`);
                     settings.logger.info(`INFLUXDB3 METRICS INIT:   Port: ${port}`);
                     settings.logger.info(`INFLUXDB3 METRICS INIT:   Database: ${database}`);
-                    settings.logger.info(`INFLUXDB3 METRICS INIT:   Token: ${tokenPreview}`);
+                    settings.logger.info(`INFLUXDB3 METRICS INIT:   Token: ${tokenForLog}`);
                     settings.logger.info(
                         `INFLUXDB3 METRICS INIT:   Socket timeout: ${writeTimeout}ms`
                     );
@@ -629,5 +634,45 @@ export async function initInfluxDB(settings) {
                 });
             });
         }
+    }
+}
+
+/**
+ * Closes Butler SOS's InfluxDB connections: the InfluxDB v2 per-server write APIs, which send
+ * what they still hold as they close, and the InfluxDB v3 client. The InfluxDB v1 client sends
+ * each write on its own and holds nothing open.
+ *
+ * Every close is tried, also when one of them fails.
+ *
+ * The closed clients stay on the settings object. A write that comes late, from a poll that was
+ * given up on, then fails with an error of its own rather than on a missing client. Writing to
+ * InfluxDB again afterwards, as a config reload would, needs the clients set up anew with
+ * `initInfluxDBClient()` and `initInfluxDB()`.
+ *
+ * @param {object} settings - The settings object, with the InfluxDB client on it.
+ * @returns {Promise<void>} Resolves when every connection has closed.
+ * @throws {Error} When a connection did not close cleanly, so that the stop exits with 1.
+ */
+export async function closeInfluxDB(settings) {
+    const closable = new Set();
+    for (const entry of settings.influxWriteApi ?? []) {
+        if (typeof entry?.writeAPI?.close === 'function') {
+            closable.add(entry.writeAPI);
+        }
+    }
+    if (typeof settings.influx?.close === 'function') {
+        closable.add(settings.influx);
+    }
+
+    const results = await Promise.allSettled([...closable].map((client) => client.close()));
+    const failures = results.filter((result) => result.status === 'rejected');
+    for (const result of failures) {
+        settings.logger.warn(
+            `INFLUXDB: Error closing the connection to InfluxDB: ${settings.getErrorMessage(result.reason)}`
+        );
+    }
+    // Closing a v2 write API writes the points it still holds: a failure there loses them.
+    if (failures.length > 0) {
+        throw new Error(`InfluxDB: ${failures.length} connection(s) did not close cleanly`);
     }
 }

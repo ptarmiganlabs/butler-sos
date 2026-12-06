@@ -1,0 +1,30 @@
+{
+    "hooks": {
+        "SessionStart": [
+            {
+                "matcher": "startup|resume",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/gitnexus-session-start.cjs\"",
+                        "timeout": 60,
+                        "statusMessage": "Bringing the GitNexus index up to date..."
+                    }
+                ]
+            }
+        ],
+        "PreToolUse": [
+            {
+                "matcher": "mcp__gitnexus__detect_changes|mcp__gitnexus__impact|mcp__gitnexus__context",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/gitnexus-graph-check.cjs\"",
+                        "timeout": 10,
+                        "statusMessage": "Checking the GitNexus index against this tree..."
+                    }
+                ]
+            }
+        ]
+    }
+}

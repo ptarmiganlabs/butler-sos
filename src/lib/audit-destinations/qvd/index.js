@@ -116,6 +116,25 @@ export async function writeAuditEventToQvd(envelope, extras = {}) {
 }
 
 /**
+ * Stops the QVD destination's flush timer and writes the events it has buffered.
+ *
+ * @returns {Promise<void>} Resolves when the buffered events have been written.
+ */
+export async function stopAuditQvdDestination() {
+    await destination.stop();
+}
+
+/**
+ * Lets the QVD destination take events again after its stop, as when Butler SOS
+ * starts its services again for a reloaded config.
+ *
+ * @returns {void}
+ */
+export function resumeAuditQvdDestination() {
+    destination.resume();
+}
+
+/**
  * Reset the internal state of the QVD destination.
  * ONLY FOR TESTING PURPOSES.
  *

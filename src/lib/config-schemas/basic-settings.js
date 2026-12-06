@@ -17,6 +17,21 @@ export const basicSettingsSchema = {
     },
     fileLogging: { type: 'boolean' },
     logDirectory: { type: 'string' },
+    /**
+     * Reloading the config file while Butler SOS runs.
+     *
+     * SIGHUP reloads it on Linux and macOS whatever this says, when Butler SOS does not run in a
+     * terminal. In a terminal, SIGHUP stops Butler SOS. With `watchFile` true, saving the file
+     * reloads it too, on every platform, Windows included. Optional: a config file without this
+     * section is not watched.
+     */
+    configReload: {
+        type: 'object',
+        properties: {
+            watchFile: { type: 'boolean', default: false },
+        },
+        additionalProperties: false,
+    },
     anonTelemetry: { type: 'boolean' },
     /**
      * Crash dump file configuration.

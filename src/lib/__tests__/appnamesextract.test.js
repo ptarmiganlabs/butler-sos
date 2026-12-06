@@ -160,4 +160,41 @@ describe('appnamesextract', () => {
             expect.stringContaining('Stack trace: Error: QRS API Error')
         );
     });
+
+    test('gives up waiting for the repository when stopping aborts the run', async () => {
+        // A request that would take long: QRS cannot cancel it.
+        qrsInteract.mockImplementation(() => ({ Get: jest.fn(() => new Promise(() => {})) }));
+        globals.appNames = [{ id: 'kept' }];
+        const controller = new AbortController();
+
+        const run = getAppNames(controller.signal);
+        controller.abort();
+        await run;
+
+        expect(globals.appNames).toEqual([{ id: 'kept' }]);
+        expect(globals.logger.verbose).toHaveBeenCalledWith(
+            'APP NAMES: Gave up on getting app names from the repository db: Butler SOS is stopping'
+        );
+        expect(globals.errorTracker.incrementError).not.toHaveBeenCalled();
+        expect(globals.logger.error).not.toHaveBeenCalled();
+    });
+
+    test('still counts an error that is not the abort, also during a stop', async () => {
+        qrsInteract.mockImplementation(() => ({
+            Get: jest.fn().mockResolvedValue({ body: [{ id: 'a1', name: 'App 1' }] }),
+        }));
+        const controller = new AbortController();
+        // The stop comes while the answer is handled, and the handling then fails.
+        clonedeep.default.mockImplementationOnce(() => {
+            controller.abort();
+            throw new Error('odd answer');
+        });
+
+        await getAppNames(controller.signal);
+
+        expect(globals.errorTracker.incrementError).toHaveBeenCalledTimes(1);
+        expect(globals.logger.error).toHaveBeenCalledWith(
+            'APP NAMES: Error getting app names: odd answer'
+        );
+    });
 });

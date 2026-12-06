@@ -66,42 +66,41 @@ If any check fails, fix the issues and run checks again.
 
 ## GitNexus Code Intelligence
 
-This repo is indexed in GitNexus as `butler-sos`. In this multi-repo workspace, always include `-r butler-sos` on GitNexus CLI commands. GitNexus MCP tools may not be available in VS Code/Copilot chats, so use the CLI unless a `gitnexus_*` tool is actually exposed.
+This repo is indexed in GitNexus. The main checkout's index is `butler-sos`; a linked worktree
+gets an index of its own, `butler-sos--<worktree>`, once `npm run gitnexus:index` has run in it.
+In this multi-repo workspace, always pass `-r <name>` on GitNexus CLI commands. GitNexus MCP tools
+may not be available in VS Code/Copilot chats, so use the CLI unless a `gitnexus_*` tool is
+actually exposed.
 
-The index is re-generated automatically by git hooks; you should not normally need to
-re-index by hand. One-time setup per clone: `npm run gitnexus:install`.
-
-**Never run a bare `npx gitnexus analyze`**, including where the generated GitNexus block in
-`CLAUDE.md` / `AGENTS.md` suggests it. It rewrites that managed block and, without `--skills`,
-deletes the generated-skills table from both files. Re-index only through the
-`npm run gitnexus:*` scripts, which reach GitNexus through `scripts/gitnexus.js` and pass
-`--skip-agents-md`. Other subcommands (`impact`, `context`, `query`, `detect-changes`) are
-read-only and safe to run directly.
-
-See `docs/README.gitnexus.md` for the hooks, the full command table and version pinning.
+The index is re-generated automatically by git hooks; you should not normally need to re-index by
+hand. Re-index only through the `npm run gitnexus:*` scripts, which go through
+`scripts/gitnexus.sh` and carry the pinned version, the index's name and `--index-only`. Never run a
+bare `gitnexus analyze` or `npx gitnexus`. The read-only subcommands below run the globally
+installed `gitnexus`. See `docs/README.gitnexus.md` for the set-up.
 
 Before modifying a function, class, or method, run upstream impact analysis and report the blast radius to the user:
 
 ```bash
-npx gitnexus impact -r butler-sos <symbolName>
+gitnexus impact -r butler-sos <symbolName>
 ```
 
 If the symbol name is ambiguous, inspect context with a file hint:
 
 ```bash
-npx gitnexus context -r butler-sos <symbolName> -f src/path/file.js
+gitnexus context -r butler-sos <symbolName> -f src/path/file.js
 ```
 
 For unfamiliar flows, query the graph before broad grepping:
 
 ```bash
-npx gitnexus query -r butler-sos "concept or behavior"
+gitnexus query -r butler-sos "concept or behavior"
 ```
 
-Before committing or finalizing a broad refactor, verify the affected scope:
+Before committing or finalizing a broad refactor, verify the affected scope. From a worktree, index
+it first and pass its own name, because the shared index does not hold the branch's changes:
 
 ```bash
-npx gitnexus detect-changes -r butler-sos --scope all
+gitnexus detect-changes -r butler-sos--<worktree> --scope all
 ```
 
 Warn the user before editing if impact analysis reports HIGH or CRITICAL risk. Do not rename symbols with blind find-and-replace; use a language-server rename or GitNexus-aware rename support if available, then verify with detect-changes.

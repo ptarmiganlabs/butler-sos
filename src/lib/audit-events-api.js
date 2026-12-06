@@ -1590,6 +1590,9 @@ function warnIfRateLimitsLookInconsistent({ httpMaxPerMinute, queueMaxPerMinute 
     }
 }
 
+/** The audit events API server, while it is listening. */
+let auditEventsApiServer = null;
+
 /**
  * Starts a dedicated Fastify server for receiving audit events from the browser extension.
  *
@@ -1742,6 +1745,7 @@ export async function setupAuditEventsApiServer() {
         const port = globals.config.get('Butler-SOS.auditEvents.port');
 
         await auditServer.listen({ host, port });
+        auditEventsApiServer = auditServer;
 
         const scheme = httpsOptions ? 'https' : 'http';
         globals.logger.info(
@@ -1757,6 +1761,22 @@ export async function setupAuditEventsApiServer() {
             `AUDIT API: Error setting up audit events API: ${globals.getErrorMessage(err)}`
         );
         throw err;
+    }
+}
+
+/**
+ * Stops the audit events API server: it takes no new request, and the requests it is answering
+ * finish first. The audit events those requests accepted are in the audit events queue, and are
+ * processed there. Does nothing when the server is not running.
+ *
+ * @returns {Promise<void>} Resolves when the server has closed.
+ */
+export async function stopAuditEventsApiServer() {
+    const server = auditEventsApiServer;
+    auditEventsApiServer = null;
+    if (server) {
+        await server.close();
+        globals.logger.info('AUDIT API: Stopped');
     }
 }
 
