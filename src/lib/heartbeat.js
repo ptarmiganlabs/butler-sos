@@ -29,7 +29,11 @@ function heartbeatURLForLog(remoteURL) {
         url.pathname !== '/' ||
         url.search !== '' ||
         url.hash !== '';
-    return hasMore ? `${url.origin} (rest of the URL is not logged)` : url.origin;
+    // Only http(s), ws(s) and ftp URLs have an origin. For any other scheme it is the text
+    // "null", so the scheme and host are put together here instead.
+    let base = url.origin;
+    if (base === 'null') base = url.host === '' ? url.protocol : `${url.protocol}//${url.host}`;
+    return hasMore ? `${base} (rest of the URL is not logged)` : base;
 }
 
 /**

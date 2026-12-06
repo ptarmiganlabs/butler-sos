@@ -148,6 +148,18 @@ describe('heartbeat', () => {
             );
         });
 
+        test('a URL whose scheme has no origin is logged by its scheme and host', async () => {
+            useRemoteURL('foo://hc-ping.example:99/SECRET-1546-PATH');
+
+            setupHeartbeatTimer(mockConfig, mockLogger);
+            await new Promise(process.nextTick);
+
+            expect(loggedText()).not.toContain('SECRET-1546');
+            expect(mockLogger.debug).toHaveBeenCalledWith(
+                'HEARTBEAT: Setting up heartbeat to remote: foo://hc-ping.example:99 (rest of the URL is not logged)'
+            );
+        });
+
         test('a URL that cannot be parsed is not logged at all', async () => {
             useRemoteURL('SECRET-1546-not-a-url');
             axios.get.mockRejectedValueOnce(new Error('Invalid URL'));
