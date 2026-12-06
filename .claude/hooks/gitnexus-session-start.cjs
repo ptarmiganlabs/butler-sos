@@ -185,7 +185,7 @@ async function main() {
         if (now === t.head || now === git(['rev-parse', 'HEAD'], t.root)) continue;
         const which = t.shared ? `The shared index "${loc.alias}"` : "This worktree's own index";
         const retry = t.shared
-            ? `npm --prefix ${loc.mainRoot} run gitnexus:index`
+            ? `npm --prefix "${loc.mainRoot}" run gitnexus:index`
             : 'npm run gitnexus:index';
         notes.push(
             lockHeld(t.root)

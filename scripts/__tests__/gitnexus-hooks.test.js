@@ -349,6 +349,32 @@ describe('the shared module', () => {
         });
     });
 
+    test('does not count a file GitNexus leaves out by its own rules as missing', () => {
+        // Kinds the index holds, so only the rules below keep these out of `absent`.
+        const fileHashes = { 'src/a.js': 'hash-a', 'docs/b.md': 'hash-b', 'conf/c.yaml': 'hash-c' };
+        const changed = [
+            '.github/workflows/ci.yaml',
+            '.github/copilot-instructions.md',
+            '.pre-commit-config.yaml',
+            'src/.hidden/x.js',
+            'src/__tests__/a.test.js',
+            'test/fixtures/data.js',
+            'src/new.js',
+        ].map((path) => ({ path, hash: `hash-${path}` }));
+
+        expect(lib.unindexedChanges(fileHashes, changed)).toEqual({
+            differ: [],
+            absent: ['src/new.js'],
+        });
+        // A file already in the tree at the indexed commit, yet not indexed, was left out on
+        // purpose; one added since is what a re-index would pick up.
+        const existed = (file) => file === 'src/new.js';
+        expect(lib.unindexedChanges(fileHashes, changed, existed)).toEqual({
+            differ: [],
+            absent: [],
+        });
+    });
+
     test("matches a tool call's repo argument to the index it addresses, and only to ours", () => {
         const main = resolve('/repo');
         const worktree = resolve('/repo/.claude/worktrees/wt');

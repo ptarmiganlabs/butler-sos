@@ -77,11 +77,14 @@ function ownName(loc) {
     return registryName(loc.repoRoot) || `${loc.alias}--<worktree>`;
 }
 
+/** Whether `file` was in the tree at `commit`: if so, an index of that commit left it out on purpose. */
+function existedAt(commit, root) {
+    return (file) => Boolean(commit) && git(['cat-file', '-e', `${commit}:${file}`], root) !== null;
+}
+
 function checkDiff(args, loc, target, meta) {
-    const diffRoot =
-        typeof args.worktree === 'string' && path.isAbsolute(args.worktree)
-            ? args.worktree
-            : loc.repoRoot;
+    // main() locates the checkout from the worktree argument when there is one.
+    const diffRoot = loc.repoRoot;
     const gitArgs = diffArgs(args.scope, args.base_ref);
     if (!gitArgs) return null;
     const out = git(gitArgs, diffRoot, 5000);
@@ -90,7 +93,11 @@ function checkDiff(args, loc, target, meta) {
         .split('\n')
         .filter(Boolean)
         .map((file) => ({ path: file, hash: sha256File(path.join(diffRoot, file)) }));
-    const { differ, absent } = unindexedChanges(meta.fileHashes, changed);
+    const { differ, absent } = unindexedChanges(
+        meta.fileHashes,
+        changed,
+        existedAt(meta.lastCommit, diffRoot)
+    );
     if (!differ.length && !absent.length) return null;
 
     const counted = [];
@@ -111,7 +118,11 @@ function checkDiff(args, loc, target, meta) {
         const ownHolds =
             own &&
             (() => {
-                const gap = unindexedChanges(own.fileHashes, changed);
+                const gap = unindexedChanges(
+                    own.fileHashes,
+                    changed,
+                    existedAt(own.lastCommit, diffRoot)
+                );
                 return !gap.differ.length && !gap.absent.length;
             })();
         fix = ownHolds
@@ -169,9 +180,14 @@ function main() {
     if (!tool) return;
     const cwd = input.cwd || process.cwd();
     if (!path.isAbsolute(cwd)) return;
-    const loc = locate(cwd);
-    if (!loc) return;
     const args = input.tool_input || {};
+    // detect_changes takes a worktree when the MCP server runs from elsewhere, as
+    // GitNexus advises for a server started in the main checkout. The diff is that
+    // worktree's, so the index it needs, and the advice, are worked out from there.
+    const where =
+        typeof args.worktree === 'string' && path.isAbsolute(args.worktree) ? args.worktree : cwd;
+    const loc = locate(where);
+    if (!loc) return;
     const target = addressedIndex(args.repo, loc);
     if (!target) return;
     const meta = readMeta(target.root);

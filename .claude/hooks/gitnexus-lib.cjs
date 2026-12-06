@@ -151,8 +151,19 @@ function sha256File(file) {
  * numbers, and a deletion has none. A file of a kind the index holds none of
  * (an image, say) is not counted as absent, because GitNexus would not have
  * indexed it anyway.
+ *
+ * Nor is a file GitNexus leaves out by its own rules, which no re-index would
+ * ever add: anything under a dot-folder or named with a leading dot
+ * (`.github/`, `.claude/settings.json`, `.pre-commit-config.yaml`), and the
+ * `__tests__` and `fixtures` directories. Counting those as absent made the
+ * warning fire against an index exactly at HEAD, and stay after every
+ * re-index. `existedAtIndex(file)` catches whatever else GitNexus leaves out:
+ * a file that was already there at the indexed commit, yet is not in the
+ * index, was left out on purpose rather than added since.
  */
-function unindexedChanges(fileHashes, changed) {
+const NEVER_INDEXED = /(^|\/)(\.[^/]+|__tests__|fixtures)(\/|$)/;
+
+function unindexedChanges(fileHashes, changed, existedAtIndex = () => false) {
     const hashes = fileHashes || {};
     const kinds = new Set(
         Object.keys(hashes)
@@ -165,7 +176,11 @@ function unindexedChanges(fileHashes, changed) {
         if (!hash) continue;
         if (Object.prototype.hasOwnProperty.call(hashes, file)) {
             if (hashes[file] !== hash) differ.push(file);
-        } else if (kinds.has(path.extname(file))) {
+        } else if (
+            kinds.has(path.extname(file)) &&
+            !NEVER_INDEXED.test(file) &&
+            !existedAtIndex(file)
+        ) {
             absent.push(file);
         }
     }
