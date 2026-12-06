@@ -1,5 +1,34 @@
 # Changelog
 
+## [15.6.1](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.6.0...butler-sos-v15.6.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* keep Qlik Sense server header values out of the log ([18deb8f](https://github.com/ptarmiganlabs/butler-sos/commit/18deb8fc6d03a9851398b0ea5ebbd739fa0cf779)), closes [#1546](https://github.com/ptarmiganlabs/butler-sos/issues/1546)
+* keep the InfluxDB v3 token out of the log ([0434687](https://github.com/ptarmiganlabs/butler-sos/commit/0434687e23b51bcb68aaa172ca2221fee5904559)), closes [#1546](https://github.com/ptarmiganlabs/butler-sos/issues/1546)
+* keep the secret parts of the heartbeat URL out of the log ([e10ea90](https://github.com/ptarmiganlabs/butler-sos/commit/e10ea9035fbb4922d941d6976a183275ccd0177e)), closes [#1546](https://github.com/ptarmiganlabs/butler-sos/issues/1546)
+* name the scheme and host of a heartbeat URL that has no origin ([ca03cbe](https://github.com/ptarmiganlabs/butler-sos/commit/ca03cbe102c6e895ebaf32b3d094c3f7b3a0165d)), closes [#1546](https://github.com/ptarmiganlabs/butler-sos/issues/1546)
+
+
+### Miscellaneous
+
+* add the GitNexus Claude Code hooks ([d02fdcb](https://github.com/ptarmiganlabs/butler-sos/commit/d02fdcbd1f5e843d48f07f2b39d1b1a253aad119))
+* keep removing husky's hooks path on git before 2.26 ([fac2b42](https://github.com/ptarmiganlabs/butler-sos/commit/fac2b429fba1c2a2b6fc7f79b910265d07589fc9))
+* refuse arguments after the GitNexus runner's mode ([f12984e](https://github.com/ptarmiganlabs/butler-sos/commit/f12984e18e9cd64fa5eb88492b377710f2f8137a))
+* remove husky's hooks path from a worktree's own config too ([8946d7c](https://github.com/ptarmiganlabs/butler-sos/commit/8946d7ce4e4cd20f64a84e817ef8f2312bd2ac04))
+* restore the server list after the health check timer test ([77776b7](https://github.com/ptarmiganlabs/butler-sos/commit/77776b7548ea0ce73542bc237760660952caa57a))
+* run GitNexus through a shell runner, with a name per worktree ([7a9c2aa](https://github.com/ptarmiganlabs/butler-sos/commit/7a9c2aae66e35f53e370f87606ce7cd12b1e8e66))
+* stop committing the files GitNexus generates ([43c49ac](https://github.com/ptarmiganlabs/butler-sos/commit/43c49ace2b0fe71b17b84ce0e5dca40762f26d98))
+* stop the graph check flagging files GitNexus never indexes ([5e564db](https://github.com/ptarmiganlabs/butler-sos/commit/5e564db0ed1c7abb81371c63d6b55c7c26f53a97))
+* turn off commit signing in the installer's worktree test ([b02554b](https://github.com/ptarmiganlabs/butler-sos/commit/b02554b7b51433bae75a92bf3a1667ce8d2e2d6d))
+
+
+### Documentation
+
+* say what GitNexus leaves out and how to drop a worktree's entry ([ce87961](https://github.com/ptarmiganlabs/butler-sos/commit/ce87961d9c7c86e7327f93e1bb3279bf3b8ac1cd))
+* write the GitNexus guidance for agents by hand ([6a89279](https://github.com/ptarmiganlabs/butler-sos/commit/6a89279a6e81ed9ecbe5c48b31b5a14a97d43dd0))
+
 ## [15.6.0](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.5.1...butler-sos-v15.6.0) (2026-12-06)
 
 
