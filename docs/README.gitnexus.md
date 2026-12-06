@@ -1,38 +1,225 @@
-# README.gitnexus.md
+# GitNexus in Butler SOS
 
-This file provides guidance about the GitNexus code-intelligence index in this repository — how
-it is kept current, which commands to use, and which command not to use.
+GitNexus builds a knowledge graph of this repository's code: every function, class and constant,
+what calls what, and the execution flows through them. Its MCP server lets a coding agent ask the
+graph instead of grepping: what calls a function, what breaks if it changes, which symbols a diff
+touches. Everything happens on this machine.
 
-This repo is indexed in GitNexus as `butler-sos`. In a multi-repo workspace, include
-`-r butler-sos` on GitNexus CLI commands so they resolve to this repository.
+This file covers how the index is set up here and how it is kept current. The rule it follows is
+plabs-house-rules
+[`rules/agents/gitnexus.md`](https://github.com/ptarmiganlabs/plabs-house-rules/blob/main/rules/agents/gitnexus.md),
+and Butler SOS Plus is the set-up it was taken from. `CLAUDE.md` has the short version for agents.
 
-## One-time setup
+## Contents
 
-GitNexus is fetched once, deliberately:
+- [What is set up where](#what-is-set-up-where)
+- [Setting up a machine and a clone](#setting-up-a-machine-and-a-clone)
+- [Two kinds of index](#two-kinds-of-index)
+- [How the index is kept current](#how-the-index-is-kept-current)
+- [Commands](#commands)
+- [Nothing written into the checkout but the index](#nothing-written-into-the-checkout-but-the-index)
+- [What is indexed](#what-is-indexed)
+- [The pinned version, and the one install script](#the-pinned-version-and-the-one-install-script)
+- [Windows](#windows)
+
+## What is set up where
+
+Some of GitNexus belongs to the machine and some to this repository.
+
+| Per machine (`gitnexus setup`) | In this repository |
+| --- | --- |
+| The global `gitnexus` binary, and the MCP server Claude Code starts from it | `.gitnexusrc`: the index's name, and `indexOnly` |
+| GitNexus's standard skills in `~/.claude/skills/` | `scripts/gitnexus.sh`: the one place GitNexus is run from, and its pinned version |
+| Claude Code hooks in `~/.claude/hooks/gitnexus/` | `scripts/gitnexus-reindex.sh`, run by pre-commit after git changes the working tree |
+| The registry of indexes, `~/.gitnexus/registry.json` | `.claude/hooks/` and `.claude/settings.json`: a SessionStart refresh and a check before `detect_changes`, `impact` and `context` |
+| | The index itself, `.gitnexus/`, in each checkout that has one; gitignored, never committed |
+
+## Setting up a machine and a clone
+
+**The machine.** Install GitNexus globally at the version `GITNEXUS_VERSION` in
+`scripts/gitnexus.sh` names, then let it configure Claude Code:
 
 ```bash
-npm run gitnexus:install
+npm install -g --allow-scripts=@ladybugdb/core gitnexus@<GITNEXUS_VERSION>
 ```
 
-Until this has been run the git hooks below are inert — they print a one-line notice and exit
-without doing anything.
+npm 12 needs `--allow-scripts` for the reason under
+[the one install script](#the-pinned-version-and-the-one-install-script); npm 11 runs the script
+regardless.
 
-### The one install script GitNexus needs
+```bash
+gitnexus setup
+```
 
-npm 12 blocks the install scripts of dependencies by default. One dependency of GitNexus needs its
-script: `@ladybugdb/core`, the graph database, whose script copies the prebuilt native binary for
-your platform (`lbugjs.node`) out of a per-platform sub-package into place.
-`npm run gitnexus:install` therefore passes `--allow-scripts=@ladybugdb/core` on its `npx`
-command, and allows no other script.
+On a machine without the global binary, `npm run gitnexus:install` puts the pinned version in npx's
+cache instead, and everything here runs that copy. The MCP server, though, comes from
+`gitnexus setup`.
 
-Without that binary the install looks healthy. `gitnexus:install` still succeeds, and so do
-`npm run gitnexus:status` and the hooks' check for an install, because none of them opens the
-database. Everything that does open it fails with
-`LadybugDB native binary (lbugjs.node) is missing`: `npm run gitnexus:index`,
-`npm run gitnexus:refresh`, and the hooks' re-index — whose output the hooks discard, so all they
-report is `index refresh failed twice`.
+**The clone.** `npm install` runs `scripts/install-git-hooks.mjs`, which installs pre-commit's hooks:
+the commit-time guards, and the four that run after git has changed the working tree
+([README.git-hooks.md](README.git-hooks.md)). Git keeps hooks in the common git directory, so
+installing them once covers the main checkout and every worktree.
 
-The grant is made on that one `npx` command and nowhere else:
+Then build the shared index, once, in the main checkout:
+
+```bash
+npm run gitnexus:index
+```
+
+From then on the hooks keep it current.
+
+## Two kinds of index
+
+| Index | Registered as | Built from | Exists |
+| --- | --- | --- | --- |
+| Shared | `butler-sos` | The main checkout, `~/code/butler-sos` | Once `npm run gitnexus:index` has run there |
+| A worktree's own | `butler-sos--<worktree>`, for example `butler-sos--gitnexus-standard` | That worktree, under `.claude/worktrees/` | Only after `npm run gitnexus:index` in that worktree |
+
+GitNexus refuses a second path under a name given with `--name`, and the plain name belongs to the
+main checkout, so a worktree registers under a name of its own. (Without `--name`, two paths can
+end up sharing a name, and then `repo` cannot tell them apart; before this set-up, three indexes on
+one machine were all named `butler-sos`.) `scripts/gitnexus.sh` derives the worktree's name from
+`.gitnexusrc` and git's name for the worktree, and passes it every time; `npm run gitnexus:index`
+prints it, and so does the SessionStart hook.
+
+**Which to use.** The shared index describes the main checkout, which usually sits on `master`,
+often some commits behind. It answers "what calls this" and "how does this work" well enough for
+most reading. It cannot see what a branch added or moved, and `detect_changes` in a worktree goes
+wrong against it: GitNexus takes each hunk's new line numbers from the worktree's diff and asks the
+index which symbols span them. Against an index of other content, that names symbols nobody edited
+and misses the ones that were. The sibling repository persona measured it: a diff that inserted
+100 lines near the top of a file and edited one function further down came back with 12 "touched"
+symbols, none of them edited, and without either real change. An index of the worktree itself named
+exactly the right three.
+
+So before `detect_changes`, or `impact` on code the branch changed, build the worktree's own index
+(about 15 s here on 2026-12-06) and pass its name as `repo`. The graph-check hook says so whenever a
+call is about to read a diff against an index that does not hold it.
+
+GitNexus tools take a `repo` argument. Pass it on every call: with more than one index registered,
+GitNexus does not guess.
+
+## How the index is kept current
+
+### After git changes the working tree
+
+The `gitnexus-reindex` hook in `.pre-commit-config.yaml` runs `scripts/gitnexus-reindex.sh` after a
+commit, merge, checkout or rewrite. `default_install_hook_types` makes `pre-commit install` write
+those four git hooks as well as `pre-commit`.
+
+The hook re-indexes the checkout it runs in, if that checkout has an index, incrementally: 3 s when
+nothing changed and 9 s after a one-file change, measured here on 2026-12-06. It runs
+synchronously, because two writers at once would fight over the database. What it skips:
+
+| Git operation | Hooks git runs | Re-indexes |
+| --- | --- | --- |
+| `git commit` | post-commit | once |
+| `git commit --amend` | post-commit, post-rewrite | twice, the second a no-op |
+| `git switch`, `git checkout <branch>` | post-checkout | once, unless HEAD stays where it was (`git switch -c`) |
+| `git checkout -- <file>`, `git stash pop` | post-checkout, file checkout | never |
+| `git merge`, `git pull` | post-merge | once |
+| `git rebase` of n commits | post-checkout, n × post-commit, post-rewrite | once, at post-rewrite |
+| `git worktree add` | post-checkout, in the new worktree | never: a new worktree has no index |
+| `git reset --hard`, `git am` | none that re-indexes | never: run `npm run gitnexus:index` |
+
+It never fails a git operation: every path exits 0. Its notices still reach the terminal, because
+the pre-commit hook is `verbose`, which shows a passing hook's output, at the cost of two lines (the
+hook id and its duration) after each of those git operations. The notices:
+
+- `no index in this checkout` — the main checkout has none: run `npm run gitnexus:index`. A worktree
+  without an index of its own says nothing; that is the normal state.
+- `not installed` — no global `gitnexus`, and no pinned copy in npx's cache: install one as above.
+- `index refresh failed twice` — run `npm run gitnexus:index` to see why. A second writer holding the
+  database, such as a session's refresh, is the usual cause, and the hook already retries once. An
+  install without its database binary fails the same way every time; see
+  [the one install script](#the-pinned-version-and-the-one-install-script).
+
+The pre-commit workflow runs the `pre-commit` stage alone, so the re-index never runs in CI.
+
+### When a session starts
+
+Git does not run a hook for every way a checkout moves. The desktop app has fast-forwarded a main
+checkout's default branch with git hooks switched off, and it pools worktrees and hands them to new
+sessions on new branches. So `.claude/hooks/gitnexus-session-start.cjs` compares each index this
+session could use (the shared one, and this worktree's own if it has one) with its checkout's HEAD,
+and re-indexes any that are behind, through the same `scripts/gitnexus-reindex.sh`. It waits at
+most 30 s, and lets a longer refresh finish in the background. It tells the session which name its
+own index has, and says so when an index could not be brought up to date.
+
+### Before a graph call
+
+`.claude/hooks/gitnexus-graph-check.cjs` runs before `detect_changes`, `impact` and `context`.
+Before `detect_changes` it compares, file by file, what the diff ends in with what the addressed
+index holds (GitNexus keeps each indexed file's SHA-256 in `meta.json`), and says so when they
+differ. Before `impact` and `context` it notes, once per session, when the index is behind the
+worktree. It advises and never refuses a call.
+
+## Commands
+
+| Command | Does |
+| --- | --- |
+| `npm run gitnexus:index` | Brings the index of this checkout up to date, incrementally; builds it the first time. In a worktree, builds or updates the worktree's own index |
+| `npm run gitnexus:refresh` | The same, with embeddings for semantic search. They are the slow part, so the hook leaves them out; an analyze without them keeps the ones already there |
+| `npm run gitnexus:status` | Whether this checkout's index matches its HEAD |
+| `npm run gitnexus:install` | Puts the pinned version in npx's cache, for a machine without the global binary. The one command that fetches |
+
+Every one of them goes through `scripts/gitnexus.sh`, and so do the git hook and the Claude Code
+hooks, so the version, the flags and the index name are each written once. Never run a bare
+`gitnexus analyze` or `npx gitnexus`. The read-only subcommands (`impact`, `context`, `query`,
+`detect-changes`) are safe to run directly with the global binary, given `-r` and the index's name.
+
+## Nothing written into the checkout but the index
+
+`indexOnly` in `.gitnexusrc` stops every analyze, a bare one and the MCP server's included, from
+writing into the checkout: no GitNexus block in `CLAUDE.md` or `AGENTS.md`, no copies of GitNexus's
+standard skills in `.claude/skills/`, and no generated area skills. `scripts/gitnexus.sh` passes
+`--index-only` as well, because the SessionStart hook can index the main checkout while it is on a
+commit from before `.gitnexusrc` existed.
+
+Until December 2026 this repository did the opposite: it kept GitNexus's generated block in both
+agent files, a copy of the standard skills, and 20 generated area skills, all committed. The block
+named only the main checkout's index and so pointed agents in a worktree at the wrong one, and each
+analyze rewrote it; the standard skills are installed per machine by `gitnexus setup`; and the area
+skills described the code's clusters as they were at the last refresh, which nothing kept current.
+The graph answers the same questions live, through `query` and the `clusters` resource. So the
+GitNexus section of `CLAUDE.md` and `AGENTS.md` is written by hand, and nothing else is kept.
+
+The index itself, `.gitnexus/`, holds the full text of every indexed file. It is gitignored, by
+`.gitignore` and by the `*` file GitNexus writes into it. `scripts/gitnexus.sh` also refuses to
+index with `GITNEXUS_EMBEDDING_URL` pointing anywhere but `localhost`, `127.0.0.1` or `::1`, since
+such an endpoint receives the code to embed. This repository is public, so nothing secret is at
+stake; the house rule keeps the refusal in every repository because it costs nothing.
+
+## What is indexed
+
+314 files on 2026-12-06: the source under `src/`, `scripts/` and `tools/`, the configuration files,
+and the Markdown under `docs/`. GitNexus leaves out what it takes for tests and build output by
+default: every `__tests__` and `fixtures` directory, `dist/`, `build/`, `coverage/`, and whatever
+`.gitignore` names.
+
+So `impact` does not list the tests that cover a symbol. Run the whole suite, `npm test`, not the
+tests the graph points at.
+
+## The pinned version, and the one install script
+
+`GITNEXUS_VERSION` in `scripts/gitnexus.sh` is the only place the version is written;
+`scripts/__tests__/gitnexus-pin.test.js` fails on a second copy. Read the version there, not from
+here. The global binary is used when there is one, because it is the build the MCP server runs, so
+the index written and the graph read come from the same version. Keep the two the same: upgrade the
+global binary when the pin moves.
+
+Nothing runs `npx --yes`, which would fetch whatever the registry serves, except
+`npm run gitnexus:install`, run by hand. Every other path runs `npx --no-install`, which uses a copy
+already in the cache and never fetches one. A hook that installed a package after every commit would
+turn routine git work into an unreviewed install, with its install scripts (SonarCloud
+`shell:S6505`). GitNexus is not a devDependency either: it is about 40 MB unpacked with native
+builds, too much to add to every CI install for a tool only developers' machines run.
+
+**The install script.** npm 12 blocks dependency install scripts by default. One of GitNexus's
+needs its script: `@ladybugdb/core`, the graph database, copies the native binary for this platform
+(`lbugjs.node`) into place. `npm run gitnexus:install` allows that script and no other
+(`ALLOW_SCRIPTS` in `scripts/gitnexus.sh`), and the global install above does the same. The grant is
+made on that one command and nowhere else:
 
 - **Not on the other commands.** npm runs install scripts only while it installs, and every other
   command runs `npx --no-install`.
@@ -43,185 +230,38 @@ The grant is made on that one `npx` command and nowhere else:
 - **Not in `package.json`.** `npx` ignores the `allowScripts` field by design, so it would never
   reach this install.
 
-Under npm 11 the flag changes nothing: npm 11 runs every install script regardless, and its older
-releases only warn that they do not recognise the flag.
+The rest stay blocked, and none is needed: the tree-sitter grammars ship prebuilt binaries,
+`onnxruntime-node` bundles its CPU binaries (its script only fetches CUDA libraries on Linux x64),
+`@scarf/scarf` reports installs to an analytics service, and `protobufjs` checks version ranges.
 
-The other install scripts in GitNexus's dependency tree stay blocked, and none of them is needed:
-
-- **The tree-sitter parser and grammars**, including the ones GitNexus vendors itself, ship
-  prebuilt binaries that are loaded at runtime. Their scripts compile from source only where no
-  prebuilt binary exists, which also takes a C/C++ toolchain.
-- **`onnxruntime-node`**, the embeddings runtime behind `gitnexus:refresh`, bundles its CPU
-  binaries. Its script downloads CUDA GPU libraries on Linux x64 and does nothing elsewhere;
-  without those libraries GitNexus computes embeddings on the CPU. `gitnexus:refresh` therefore
-  works without adding `onnxruntime-node` to the grant.
-- **`@scarf/scarf`** reports the install to an analytics service, and **`protobufjs`** checks the
-  version ranges its dependents use.
-
-### Repairing an install made without the binary
-
-A GitNexus installed under npm 12 without the grant — by `gitnexus:install` before it passed one,
-or by a plain `npx` — has no binary, and running `npm run gitnexus:install` again does not add it.
-npx keeps one cache folder per package spec under `~/.npm/_npx/` and reuses it whenever it already
-holds the pinned version, so npm never installs into it again, and install scripts only ever run
-while npm installs.
-
-Start by finding that folder. The error from `npm run gitnexus:index` prints a repair command that
-includes its path. Alternatively, list every npx folder that holds a GitNexus, with the version
-each one holds:
+**Repairing an install made without the binary.** Without the database binary the install looks
+healthy: `--version` and `npm run gitnexus:status` succeed. Every analyze fails, with
+`LadybugDB native binary (lbugjs.node) is missing`, and the hook reports only
+`index refresh failed twice`. Installing again does not help, because npx reuses its cache folder
+for a version it already holds. Find that folder, then either run the skipped script or delete the
+folder and install again:
 
 ```bash
 grep -H '"gitnexus@' "$(npm config get cache)"/_npx/*/package.json
 ```
 
-Take the folder holding the version in `GITNEXUS_VERSION`. Then either run the script npm skipped:
-
 ```bash
 node <folder>/node_modules/@ladybugdb/core/install.js
 ```
 
-or delete that one folder and install again, which now runs the script:
+Confirm with `npm run gitnexus:index`, not `gitnexus:status`, which succeeds either way.
 
-```bash
-rm -rf <folder>
-npm run gitnexus:install
-```
+**Bumping the pin.** Change `GITNEXUS_VERSION`, upgrade the global binary to match, and run
+`npm run gitnexus:index`. A new version can rebuild the index from scratch on its first run. If the
+new version brings another dependency that needs its install script, `gitnexus:index` is where it
+shows: add it to `ALLOW_SCRIPTS`, and repair the cache folder as above. Under npm 12, this
+repository's `min-release-age` (`.npmrc`) applies to `npm run gitnexus:install` too, so a release
+younger than that cannot be installed that way.
 
-Either way, confirm with `npm run gitnexus:index` rather than `gitnexus:status`, which succeeds
-with or without the binary. The hooks pick up the repaired install on their own.
+## Windows
 
-## The index is kept current by git hooks
-
-The `gitnexus-reindex` hook in `.pre-commit-config.yaml` runs `scripts/gitnexus-reindex.sh`
-after `post-commit`, `post-merge`, `post-rewrite` and `post-checkout`. Between them they cover
-every routine way the working tree changes: committing, pulling and merging, rebasing or amending,
-and switching branches. You should not normally need to re-index by hand.
-
-`npm install` installs the hooks, provided pre-commit is installed on the machine;
-[README.git-hooks.md](README.git-hooks.md) has how, and why husky is no longer used for them.
-
-The re-index is incremental and runs synchronously, taking roughly two seconds. It never blocks
-a git operation — every failure path exits 0:
-
-- No `.gitnexus` directory in the checkout: a full build is too slow for a hook, so it prints a
-  notice pointing at `npm run gitnexus:refresh` and stops. A linked worktree, which normally has
-  no index of its own, stops without the notice.
-- No `node` or no `npx` on `PATH`: exits silently, because such an environment cannot act on any
-  advice the hook could print.
-- `scripts/gitnexus.js` not present in the checkout: prints a notice saying so and stops. Every
-  commit made before the wrapper existed is such a checkout, and `post-checkout` fires on exactly
-  those — this is deliberately *not* reported as GitNexus being missing, because
-  `npm run gitnexus:install` would not fix it.
-- GitNexus not installed: prints a notice pointing at `npm run gitnexus:install` and stops.
-- Write fails: retried once after a short pause. The KuzuDB index is held open by the GitNexus
-  MCP server while an agent session is running, and a write from a hook can lose that lock race.
-  If the second attempt also fails it says so and suggests running `npm run gitnexus:index`.
-  An install without its database binary fails the same way, every time; see
-  [Repairing an install made without the binary](#repairing-an-install-made-without-the-binary).
-
-`post-checkout` additionally skips file checkouts (`git checkout -- <file>`) and no-op branch
-checkouts, which would otherwise re-index for nothing. During a rebase, only the closing
-`post-rewrite` re-indexes, not the `post-commit` of every replayed commit.
-
-## Commands
-
-| Command | Use for |
-|---------|---------|
-| `npm run gitnexus:install` | One-time setup. Fetches the pinned GitNexus; the hooks are inert until this has been run |
-| `npm run gitnexus:status` | Check whether the index is current |
-| `npm run gitnexus:index` | Incremental re-index (same as the hooks) |
-| `npm run gitnexus:refresh` | Full refresh incl. embeddings and the [area skills](#area-skills) |
-
-Arguments after the script name are forwarded to GitNexus, so
-`npm run gitnexus:index -- --embeddings` works.
-
-## Everything routes through `scripts/gitnexus.js`
-
-None of the commands above invoke `npx` themselves, and neither does the git hook. All of them
-run `scripts/gitnexus.js`, which owns the pinned version, the `analyze` flags and the `npx`
-invocation. That is what keeps the version in one place rather than in every caller, and it is
-where to look when a command behaves unexpectedly.
-
-## Never run a bare `npx gitnexus analyze`
-
-Always go through the `npm run gitnexus:*` scripts. The wrapper passes `--skip-agents-md`, which
-stops GitNexus rewriting the managed block bracketed by `<!-- gitnexus:start -->` and
-`<!-- gitnexus:end -->` in `CLAUDE.md` and `AGENTS.md`, and `--skip-skills`, which stops it
-installing its standard skill files over the ones in `.claude/skills/`.
-
-A bare `analyze` rewrites that block, and without `--skills` it does not merely regenerate it but
-*reduces* it — a bare run has already deleted all 20 rows of the generated-skills table from both
-files at once. Both files also carry hand-written sections below the managed block, and the
-block's own skills table is now maintained by hand (see [Area skills](#area-skills)), so this is
-not a harmless regeneration.
-
-Skill folders that GitNexus writes are no place for hand-written content either. Every
-`gitnexus:refresh` deletes and rewrites each `.claude/skills/gitnexus-area-*` folder.
-`.claude/skills/gitnexus/*/SKILL.md` holds GitNexus's standard skills and is additionally
-gitignored.
-
-`--skip-agents-md` does not cover GitNexus's standard skill files, so the two flags are needed
-together. Without `--skip-skills`, `analyze` writes its own copies of those skills straight under
-`.claude/skills/` and deletes the tracked copy in `.claude/skills/gitnexus/` of every skill
-nobody has edited. Through the git hook, that would happen after every commit.
-
-`gitnexus:refresh` is the only script that regenerates embeddings and the area skills; a plain
-`analyze` preserves any embeddings already in the index.
-
-## Area skills
-
-`gitnexus:refresh` passes `--skills`, which writes a skill for each of the largest functional
-areas of the code — clusters of closely connected symbols — to
-`.claude/skills/gitnexus-area-<area>/SKILL.md`. Every run first deletes all
-`.claude/skills/gitnexus-area-*` folders, and the `.claude/skills/generated/` folder that older
-GitNexus releases wrote to, then writes the current set. Commit what it leaves behind, deletions
-included.
-
-The clustering is deterministic. Refreshing unchanged code writes the same files byte for byte, so
-on a clean checkout `git status` stays clean. Once the code changes, areas can be renamed,
-renumbered (`gitnexus-area-cluster-22` is a typical name), merged or split, which shows up as
-deleted and new folders.
-
-`--skills` and `--skip-skills` do not conflict. `--skip-skills` covers only GitNexus's standard
-skills, which this repository keeps in `.claude/skills/gitnexus/<name>/` — the layout GitNexus
-used before it moved skills directly under `.claude/skills/`. Every command, `refresh` included,
-leaves them alone, and the skills table in `CLAUDE.md` and `AGENTS.md` points there.
-
-That table lists the area skills as one row with a folder pattern, not as one row per area.
-`--skip-agents-md` stops GitNexus from updating the table, so a row per area would go stale on the
-first refresh that reshuffles the areas. Claude Code does not need the list: it discovers a skill
-folder directly under `.claude/skills/` on its own.
-
-## Why GitNexus is not a devDependency
-
-GitNexus is ~40 MB unpacked with native tree-sitter builds — too much to add to every CI install
-for what is a local developer convenience.
-
-For every command except `gitnexus:install`, the wrapper invokes `npx --no-install`, so it runs
-an already-present copy and never fetches one. `npx --yes` would download a package on demand and
-run its lifecycle scripts; doing that automatically after every commit would turn routine git
-activity into a package install from the network (SonarCloud `shell:S6505`). `install` is the
-single command that passes `--yes`, and it is only ever invoked by hand.
-
-## Version pinning
-
-The pinned version is defined in **exactly one place**: `GITNEXUS_VERSION` in
-`scripts/gitnexus.js`. Every npm script and the git hook reach GitNexus through that wrapper, so
-changing the constant there updates all of them at once.
-
-After changing it, run `npm run gitnexus:install` and then `npm run gitnexus:index`. A new
-version gets a fresh npx cache folder, so the install runs for real, and `gitnexus:index` is the
-check that counts — `gitnexus:status` succeeds even when the database cannot load. If the new
-version brings another dependency that needs its install script, this is where it shows: add that
-package to `ALLOW_SCRIPTS` in the wrapper, next to `@ladybugdb/core`, then reinstall as described
-under [Repairing an install made without the binary](#repairing-an-install-made-without-the-binary),
-because the folder the first attempt filled is reused as it is.
-
-Read the current version from that constant, not from here — a version number repeated in prose
-is a second copy waiting to go stale. For the same reason, do not reintroduce the version into
-`package.json` or the hook: `scripts/__tests__/gitnexus-wrapper.test.js` fails if a second copy
-appears, or if any caller stops going through the wrapper.
-
-The pin is deliberate: the hooks run automatically after routine git operations, so an unpinned
-`npx gitnexus` would execute whatever the registry serves at that moment — a new major, or a
-compromised release — with no repository change and no review.
+`scripts/gitnexus.sh` and the re-index hook are `sh` scripts. Git runs its hooks with `sh` on every
+platform, Git for Windows included, so the re-index works there. The npm scripts and the Claude
+Code hooks start `sh` by name, though, and npm runs scripts through `cmd.exe`, which finds no `sh`
+unless Git for Windows was installed with its Unix tools on `PATH`. On Windows, run the
+`gitnexus:*` npm scripts from Git Bash, or set npm's `script-shell` to Git for Windows' `bash.exe`.
