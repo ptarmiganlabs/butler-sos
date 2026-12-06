@@ -23,8 +23,11 @@
  * while that is set git runs nothing from `.git/hooks`, where pre-commit's hooks are, and
  * `pre-commit install` refuses to run at all. A clone that had husky still has the setting, and its
  * `.husky/_/` directory is untracked and stays behind after a pull. So when `core.hooksPath` is
- * exactly husky's value, and `.husky/` no longer holds a hook of this repository's, it is removed
- * before the install. Any other value is somebody's own choice and is left alone.
+ * husky's value, and `.husky/` no longer holds a hook of this repository's, it is removed before the
+ * install. A linked worktree made while husky was in use can hold its own copy, in its
+ * `config.worktree`, as an absolute path to the main checkout's `.husky/_`; that is removed too.
+ * Any other value, and any value in the global or system config, is somebody's own choice and is
+ * left alone.
  *
  * ## It checks the hook file, not `pre-commit install`'s exit code
  *
@@ -45,7 +48,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 
 /**
  * The git hooks `pre-commit install` writes, as `default_install_hook_types` in
@@ -55,7 +58,10 @@ import { resolve } from 'node:path';
  */
 const HOOK_TYPES = ['pre-commit', 'post-commit', 'post-merge', 'post-checkout', 'post-rewrite'];
 
-/** The `core.hooksPath` husky sets, and the only value of it this script ever removes. */
+/**
+ * The `core.hooksPath` husky sets. This script removes it, or an absolute path ending in it, and no
+ * other value.
+ */
 const HUSKY_HOOKS_PATH = '.husky/_';
 
 /** The banner line `pre-commit install` writes into every hook it generates. */
@@ -125,18 +131,41 @@ const hookIsLive = (type) => {
 const hooksAreLive = () => HOOK_TYPES.every(hookIsLive);
 
 /**
- * Whether `core.hooksPath` is a leftover of husky's that would keep pre-commit's hooks unrun.
+ * The `core.hooksPath` git uses, if it is a leftover of husky's that would keep pre-commit's hooks
+ * unrun.
  *
- * @returns {boolean} True when it is husky's value and `.husky/` holds no hook of this repository.
+ * That is a value in the clone's own config or in this worktree's, naming husky's directory: the
+ * relative `.husky/_` husky writes, or an absolute path ending in `.husky/_`, which is how linked
+ * worktrees made while husky was in use point at the main checkout's. A value in the global or
+ * system config is somebody's own choice, and so is one whose `.husky/` still holds a hook.
+ *
+ * @returns {{scope: string, value: string}|null} The scope it is set in (`local` or `worktree`) and
+ *     its value, or null when there is no such leftover.
  */
-const huskyStillHoldsHooks = () => {
-    if (output('git', ['config', '--get', 'core.hooksPath']) !== HUSKY_HOOKS_PATH) return false;
+const huskyLeftover = () => {
+    const found = output('git', ['config', '--show-scope', '--get', 'core.hooksPath']);
+    if (found === null) return null;
+
+    const tab = found.indexOf('\t');
+    const scope = found.slice(0, tab);
+    const value = found.slice(tab + 1);
+    if (scope !== 'local' && scope !== 'worktree') return null;
 
     const top = output('git', ['rev-parse', '--show-toplevel']);
-    if (top === null) return false;
+    if (top === null) return null;
+
+    // Git reads a relative core.hooksPath from the top of the working tree.
+    const hooksDir = resolve(top, value);
+    const huskyDir = dirname(hooksDir);
+    if (value !== HUSKY_HOOKS_PATH && !(isAbsolute(value) && basename(hooksDir) === '_')) {
+        return null;
+    }
+    if (basename(huskyDir) !== '.husky') return null;
 
     // A hook file directly in .husky/ would mean the repository uses husky again, deliberately.
-    return !HOOK_TYPES.some((type) => existsSync(resolve(top, '.husky', type)));
+    if (HOOK_TYPES.some((type) => existsSync(join(huskyDir, type)))) return null;
+
+    return { scope, value };
 };
 
 /**
@@ -151,13 +180,14 @@ const main = () => {
     // No git directory: a tarball or an archive. Nothing to install into.
     if (output('git', ['rev-parse', '--git-dir']) === null) return;
 
-    if (huskyStillHoldsHooks()) {
-        // --local only: husky set it there, and a value in the global config is not ours to touch.
-        if (output('git', ['config', '--local', '--unset', 'core.hooksPath']) !== null) {
-            console.log(
-                `Removed core.hooksPath=${HUSKY_HOOKS_PATH}, left by husky, so git runs pre-commit's hooks again.`
-            );
-        }
+    // A worktree's value hides the clone's, so there can be one in each: removing the first
+    // brings the second into view. Stop when an unset fails, rather than try it again.
+    for (let leftover = huskyLeftover(); leftover !== null; leftover = huskyLeftover()) {
+        const { scope, value } = leftover;
+        if (output('git', ['config', `--${scope}`, '--unset', 'core.hooksPath']) === null) break;
+        console.log(
+            `Removed core.hooksPath=${value} (${scope} config), left by husky, so git runs pre-commit's hooks again.`
+        );
     }
 
     // Already covered, including the worktree case, where the hooks were installed somewhere else
