@@ -1,5 +1,99 @@
 # Changelog
 
+## [15.6.1](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.6.0...butler-sos-v15.6.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* keep Qlik Sense server header values out of the log ([18deb8f](https://github.com/ptarmiganlabs/butler-sos/commit/18deb8fc6d03a9851398b0ea5ebbd739fa0cf779)), closes [#1546](https://github.com/ptarmiganlabs/butler-sos/issues/1546)
+* keep the InfluxDB v3 token out of the log ([0434687](https://github.com/ptarmiganlabs/butler-sos/commit/0434687e23b51bcb68aaa172ca2221fee5904559)), closes [#1546](https://github.com/ptarmiganlabs/butler-sos/issues/1546)
+* keep the secret parts of the heartbeat URL out of the log ([e10ea90](https://github.com/ptarmiganlabs/butler-sos/commit/e10ea9035fbb4922d941d6976a183275ccd0177e)), closes [#1546](https://github.com/ptarmiganlabs/butler-sos/issues/1546)
+* name the scheme and host of a heartbeat URL that has no origin ([ca03cbe](https://github.com/ptarmiganlabs/butler-sos/commit/ca03cbe102c6e895ebaf32b3d094c3f7b3a0165d)), closes [#1546](https://github.com/ptarmiganlabs/butler-sos/issues/1546)
+
+
+### Miscellaneous
+
+* add the GitNexus Claude Code hooks ([d02fdcb](https://github.com/ptarmiganlabs/butler-sos/commit/d02fdcbd1f5e843d48f07f2b39d1b1a253aad119))
+* keep removing husky's hooks path on git before 2.26 ([fac2b42](https://github.com/ptarmiganlabs/butler-sos/commit/fac2b429fba1c2a2b6fc7f79b910265d07589fc9))
+* refuse arguments after the GitNexus runner's mode ([f12984e](https://github.com/ptarmiganlabs/butler-sos/commit/f12984e18e9cd64fa5eb88492b377710f2f8137a))
+* remove husky's hooks path from a worktree's own config too ([8946d7c](https://github.com/ptarmiganlabs/butler-sos/commit/8946d7ce4e4cd20f64a84e817ef8f2312bd2ac04))
+* restore the server list after the health check timer test ([77776b7](https://github.com/ptarmiganlabs/butler-sos/commit/77776b7548ea0ce73542bc237760660952caa57a))
+* run GitNexus through a shell runner, with a name per worktree ([7a9c2aa](https://github.com/ptarmiganlabs/butler-sos/commit/7a9c2aae66e35f53e370f87606ce7cd12b1e8e66))
+* stop committing the files GitNexus generates ([43c49ac](https://github.com/ptarmiganlabs/butler-sos/commit/43c49ace2b0fe71b17b84ce0e5dca40762f26d98))
+* stop the graph check flagging files GitNexus never indexes ([5e564db](https://github.com/ptarmiganlabs/butler-sos/commit/5e564db0ed1c7abb81371c63d6b55c7c26f53a97))
+* turn off commit signing in the installer's worktree test ([b02554b](https://github.com/ptarmiganlabs/butler-sos/commit/b02554b7b51433bae75a92bf3a1667ce8d2e2d6d))
+
+
+### Documentation
+
+* say what GitNexus leaves out and how to drop a worktree's entry ([ce87961](https://github.com/ptarmiganlabs/butler-sos/commit/ce87961d9c7c86e7327f93e1bb3279bf3b8ac1cd))
+* write the GitNexus guidance for agents by hand ([6a89279](https://github.com/ptarmiganlabs/butler-sos/commit/6a89279a6e81ed9ecbe5c48b31b5a14a97d43dd0))
+
+## [15.6.0](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.5.1...butler-sos-v15.6.0) (2026-12-06)
+
+
+### Features
+
+* let extensions stop their services before the connections close ([a64b9fd](https://github.com/ptarmiganlabs/butler-sos/commit/a64b9fd3900abbb6d5425bd0043d5729e68f302b)), closes [#1525](https://github.com/ptarmiganlabs/butler-sos/issues/1525)
+* reload the config file without restarting Butler SOS ([f6c6879](https://github.com/ptarmiganlabs/butler-sos/commit/f6c6879551f7e011b80c8f9be8061702b03fdedc)), closes [#1658](https://github.com/ptarmiganlabs/butler-sos/issues/1658)
+* write out buffered data and close connections on shutdown ([308e731](https://github.com/ptarmiganlabs/butler-sos/commit/308e7313f695727873919c8691faf5a74389324e)), closes [#1525](https://github.com/ptarmiganlabs/butler-sos/issues/1525)
+
+
+### Bug Fixes
+
+* count the uptime from when Butler SOS started ([60f0c25](https://github.com/ptarmiganlabs/butler-sos/commit/60f0c259cb89344ffb1b164a4984992e74fd7df8))
+* **deps:** raise the minimatch override to 11.0.9 for GHSA-cf2h-pxjq-68xw ([5f07e3c](https://github.com/ptarmiganlabs/butler-sos/commit/5f07e3c86d6e9bad0a7fd03264085f86a7020db7))
+* **deps:** update ws to 8.23.1 for the pong memory-exhaustion advisory ([6133730](https://github.com/ptarmiganlabs/butler-sos/commit/6133730d97228fc8189f51893d96e7ef6b3e7f18))
+* exit when the console is lost and nothing else records the log ([1334e00](https://github.com/ptarmiganlabs/butler-sos/commit/1334e007fe76f985309255d0255c75daed1f77de))
+* handle a stop, a failure and an early request during a config reload ([ff88633](https://github.com/ptarmiganlabs/butler-sos/commit/ff8863333304acf06d24bc37d54ec626cbf15dbf))
+* keep anonymous telemetry running across a config reload ([3fb23a7](https://github.com/ptarmiganlabs/butler-sos/commit/3fb23a73c33175d74c325e6c1dbd714e1ad1e402))
+* keep New Relic insert API keys out of the log ([687f018](https://github.com/ptarmiganlabs/butler-sos/commit/687f0185d240c6c59c13ad7d2f5f07afa3b4fd92)), closes [#1697](https://github.com/ptarmiganlabs/butler-sos/issues/1697)
+* keep sending to the other New Relic accounts when one fails ([e8b8181](https://github.com/ptarmiganlabs/butler-sos/commit/e8b818150f7de6e07f01884ba4553fcc46c105af))
+* keep stack traces out of the extension stop step's error ([43353f7](https://github.com/ptarmiganlabs/butler-sos/commit/43353f7e46a95fb1fac4b09e86f0053d97e7b49f))
+* leave proxy session ids out of New Relic debug lines ([79c61d9](https://github.com/ptarmiganlabs/butler-sos/commit/79c61d9e23ef57b5b7d1f8a2c0ab8ef156aadd1d))
+* link GitHub sources over https in the third-party notices ([5753637](https://github.com/ptarmiganlabs/butler-sos/commit/57536378b160b8a647284268b0a84cbf7452337d))
+* log audit events that reach Parquet or QVD after their stop as lost ([03f39d9](https://github.com/ptarmiganlabs/butler-sos/commit/03f39d981b98658d5825097179a1c34541eec2c1))
+* log only the config page's length, not the page ([f174033](https://github.com/ptarmiganlabs/butler-sos/commit/f174033d436d9cceb2e345e273d8bfbc563ff1f8))
+* log only the first audit event lost after a stop as an error ([1b824c8](https://github.com/ptarmiganlabs/butler-sos/commit/1b824c85178c352b940bb45840be80557d6d6916))
+* log the config checks' warnings during a reload ([ed344f5](https://github.com/ptarmiganlabs/butler-sos/commit/ed344f5b3469de663ad15aa6b2ba44a936168c6d))
+* name the writes a stop is still waiting for when its time runs out ([7b53db1](https://github.com/ptarmiganlabs/butler-sos/commit/7b53db11bf6ff59859280f5dba9af15842a288b3))
+* show whether each New Relic account has an insert key in the log ([c0355da](https://github.com/ptarmiganlabs/butler-sos/commit/c0355da560de2d58090ba81ec8c47e3a5542224d))
+* wait for in-flight writes on stop, and exit 1 when data is lost ([2f485d6](https://github.com/ptarmiganlabs/butler-sos/commit/2f485d687bf299c1a8dbd26085cd36071e4c6693)), closes [#1525](https://github.com/ptarmiganlabs/butler-sos/issues/1525)
+* wait for the uptime monitor's writes before closing connections ([7e8d05e](https://github.com/ptarmiganlabs/butler-sos/commit/7e8d05e090e959ebe63313d86acec169f717baff))
+* write one crash dump per crash ([3aac916](https://github.com/ptarmiganlabs/butler-sos/commit/3aac916b6544e9237f528e088692a7e1ae7f3cc1)), closes [#1700](https://github.com/ptarmiganlabs/butler-sos/issues/1700)
+
+
+### Miscellaneous
+
+* build the packaged-binary canary's extension for seam version 3 ([5ef9375](https://github.com/ptarmiganlabs/butler-sos/commit/5ef9375d9f7c0756f21fd520398194035b0e77af))
+* build the private-key header in mock certificates from parts ([6dc2376](https://github.com/ptarmiganlabs/butler-sos/commit/6dc23763d62d6f888ff48c8aa43df0825989bd02))
+* **deps-dev:** bump cross-spawn from 7.0.6 to 7.1.2 ([3309f25](https://github.com/ptarmiganlabs/butler-sos/commit/3309f25337ccdb3db4c07e4483600ed17dc9bdb9))
+* **deps-dev:** bump cross-spawn from 7.0.6 to 7.1.2 ([1f68c8d](https://github.com/ptarmiganlabs/butler-sos/commit/1f68c8d63da6cb4982a720247da6208c4395765b))
+* **deps:** limit the tar override to the licence checker's dependencies ([63bcfef](https://github.com/ptarmiganlabs/butler-sos/commit/63bcfef7f1129c20e98e6f02a3b15edf3476d3bc))
+* **deps:** override tar to 8.0.2 in the licence checker's dependency tree ([49796ef](https://github.com/ptarmiganlabs/butler-sos/commit/49796ef45c8dd105bd398f9f6c0ad6eb8a06453c))
+* name Butler Sheet Icons Plus as where the installer's story happened ([f85fb45](https://github.com/ptarmiganlabs/butler-sos/commit/f85fb4555378116cc2c78c83711b06dc457ca1c1))
+* restore process.exit spies in globals and config page tests ([bab075e](https://github.com/ptarmiganlabs/butler-sos/commit/bab075e1855708fbbb46fc6bba36143281b026d6))
+* run every git hook through pre-commit again, and check them on each pull request ([5828092](https://github.com/ptarmiganlabs/butler-sos/commit/58280922a2b8682be25970bb1ff4728fdb520b09))
+* spot pre-commit's hooks by their banner text, not its web address ([7631795](https://github.com/ptarmiganlabs/butler-sos/commit/7631795264de3b624b584f08ce8b7702d032084b))
+
+
+### Refactoring
+
+* make the stop wait loops and timer promises explicit ([f431f89](https://github.com/ptarmiganlabs/butler-sos/commit/f431f89b71e9da2ddc0627137ce2546c9867ffd2)), closes [#1525](https://github.com/ptarmiganlabs/butler-sos/issues/1525)
+* remove the config loader's strict-mode setting ([0472e0a](https://github.com/ptarmiganlabs/butler-sos/commit/0472e0a21d5d73fa65bcbcc93e448e0a26b53b0d)), closes [#1661](https://github.com/ptarmiganlabs/butler-sos/issues/1661)
+* run the stop steps outside stop() ([359d4bf](https://github.com/ptarmiganlabs/butler-sos/commit/359d4bf0763af223029fab9b98efed4d47afb7ee))
+* send to each New Relic account through one helper ([88110e8](https://github.com/ptarmiganlabs/butler-sos/commit/88110e843e66fb4819c08fe5fcc78f8d032e8b23))
+* settle what SonarCloud found in the config reload code ([2f83b6a](https://github.com/ptarmiganlabs/butler-sos/commit/2f83b6a0a6fd5018ababd25729eb7ca96fef206d))
+
+
+### Documentation
+
+* correct affected versions and exposed credentials in two notes ([7f7f75a](https://github.com/ptarmiganlabs/butler-sos/commit/7f7f75a9e044cee4160d49651de214675a37e73f))
+* say how the git hooks are installed, and why husky is gone ([9f87966](https://github.com/ptarmiganlabs/butler-sos/commit/9f87966e7d5a00a4fea3e119b470dfc0b0c59c11))
+* say that event counts are stored only when rejected-event counting is on ([7b8f359](https://github.com/ptarmiganlabs/butler-sos/commit/7b8f359e410b59cd4ea0a95f0235bb5f74891c0d))
+* say that writes to a lost console still happen and fail ([7f32c76](https://github.com/ptarmiganlabs/butler-sos/commit/7f32c76581838056cebead0150c2ae67ba54d6d7))
+* stage doc-site notes on secrets kept out of the log ([8c085fa](https://github.com/ptarmiganlabs/butler-sos/commit/8c085fa4d7c78a508efb012384862baff7b4a8de))
+
 ## [15.5.1](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.5.0...butler-sos-v15.5.1) (2026-12-01)
 
 

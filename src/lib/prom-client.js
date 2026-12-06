@@ -4,6 +4,7 @@ import client from 'prom-client';
 // Load global variables and functions
 import globals from '../globals.js';
 import { getServerTags } from './servertags.js';
+import { serverForLog } from './serverheaders.js';
 
 let promLabels = [];
 
@@ -75,7 +76,7 @@ export async function setupPromClient(promServer, promPort, promHost) {
             globals.logger.verbose(
                 `PROM: Setting up Prometheus client for server: ${server.serverName}`
             );
-            globals.logger.debug(`PROM: Server details: ${JSON.stringify(server)}`);
+            globals.logger.debug(`PROM: Server details: ${JSON.stringify(serverForLog(server))}`);
 
             const serverTags = getServerTags(globals.logger, server);
             const serverLabelNames =

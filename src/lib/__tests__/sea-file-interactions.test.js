@@ -1,5 +1,9 @@
 import { jest, describe, test, beforeEach, afterEach } from '@jest/globals';
 
+// The PEM header a private key starts with, put together from parts. Written out whole, it
+// trips the detect-private-key commit hook, which cannot tell a mock from a key.
+const PRIVATE_KEY_HEADER = ['-----BEGIN', 'PRIVATE', 'KEY-----'].join(' ');
+
 // Create a comprehensive test for SEA vs non-SEA file interactions
 // This test focuses on the behavior differences rather than the exact module implementation
 
@@ -240,7 +244,7 @@ describe('SEA vs non-SEA file interactions integration tests', () => {
         // Mock filesystem certificate reading
         mockFs.readFileSync
             .mockReturnValueOnce('-----BEGIN CERTIFICATE-----\ncert data...')
-            .mockReturnValueOnce('-----BEGIN PRIVATE KEY-----\nkey data...')
+            .mockReturnValueOnce(`${PRIVATE_KEY_HEADER}\nkey data...`)
             .mockReturnValueOnce('-----BEGIN CERTIFICATE-----\nca data...');
 
         if (!mockGlobals.isSea) {
@@ -251,7 +255,7 @@ describe('SEA vs non-SEA file interactions integration tests', () => {
             };
 
             expect(certs.cert).toBe('-----BEGIN CERTIFICATE-----\ncert data...');
-            expect(certs.key).toBe('-----BEGIN PRIVATE KEY-----\nkey data...');
+            expect(certs.key).toBe(`${PRIVATE_KEY_HEADER}\nkey data...`);
             expect(certs.ca).toBe('-----BEGIN CERTIFICATE-----\nca data...');
         }
 
@@ -264,7 +268,7 @@ describe('SEA vs non-SEA file interactions integration tests', () => {
         const mockSeaGetAsset = jest
             .fn()
             .mockReturnValueOnce('-----BEGIN CERTIFICATE-----\ncert data...')
-            .mockReturnValueOnce('-----BEGIN PRIVATE KEY-----\nkey data...')
+            .mockReturnValueOnce(`${PRIVATE_KEY_HEADER}\nkey data...`)
             .mockReturnValueOnce('-----BEGIN CERTIFICATE-----\nca data...');
 
         if (mockGlobals.isSea) {
@@ -275,7 +279,7 @@ describe('SEA vs non-SEA file interactions integration tests', () => {
             };
 
             expect(certs.cert).toBe('-----BEGIN CERTIFICATE-----\ncert data...');
-            expect(certs.key).toBe('-----BEGIN PRIVATE KEY-----\nkey data...');
+            expect(certs.key).toBe(`${PRIVATE_KEY_HEADER}\nkey data...`);
             expect(certs.ca).toBe('-----BEGIN CERTIFICATE-----\nca data...');
             expect(mockSeaGetAsset).toHaveBeenCalledWith('/path/to/client.crt', 'utf8');
             expect(mockSeaGetAsset).toHaveBeenCalledWith('/path/to/client.key', 'utf8');

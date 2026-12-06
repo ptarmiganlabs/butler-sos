@@ -1,4 +1,4 @@
-version: "2" # required to adjust maintainability checks
+version: '2' # required to adjust maintainability checks
 plugins:
     eslint:
         enabled: true
@@ -41,4 +41,4 @@ checks:
             threshold: # language-specific defaults. an override will affect all languages.
 
 exclude_patterns:
-    - "**/node_modules/"
+    - '**/node_modules/'
