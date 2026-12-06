@@ -25,7 +25,7 @@ All three of these must be true:
    captured.
 
 Affected versions: every Butler SOS version with the heartbeat feature, **up to and including
-15.5.1**. The fix is in the first release after 15.5.1.
+15.6.0**. The fix is in 15.6.1.
 
 ---
 

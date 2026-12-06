@@ -20,9 +20,9 @@ info: INFLUXDB3 METRICS INIT:   Token: apiv***
 ## Who is affected
 
 Every installation that writes to InfluxDB v3, `Butler-SOS.influxdbConfig.version: 3`, on Butler
-SOS **15.0.0 to 15.5.1**. The line is written at `info` level, the default, so it is in the
+SOS **15.0.0 to 15.6.0**. The line is written at `info` level, the default, so it is in the
 normal log. It is written at startup and each time the configuration is reloaded. The fix is in
-the first release after 15.5.1.
+15.6.1.
 
 ---
 
