@@ -92,16 +92,20 @@ with or without the binary. The hooks pick up the repaired install on their own.
 
 ## The index is kept current by git hooks
 
-`.husky/` installs `post-commit`, `post-merge`, `post-rewrite` and `post-checkout` hooks, all of
-which run `.husky/gitnexus-reindex.sh`. Between them they cover every routine way the working
-tree changes: committing, pulling and merging, rebasing or amending, and switching branches.
-You should not normally need to re-index by hand.
+The `gitnexus-reindex` hook in `.pre-commit-config.yaml` runs `scripts/gitnexus-reindex.sh`
+after `post-commit`, `post-merge`, `post-rewrite` and `post-checkout`. Between them they cover
+every routine way the working tree changes: committing, pulling and merging, rebasing or amending,
+and switching branches. You should not normally need to re-index by hand.
+
+`npm install` installs the hooks, provided pre-commit is installed on the machine;
+[README.git-hooks.md](README.git-hooks.md) has how, and why husky is no longer used for them.
 
 The re-index is incremental and runs synchronously, taking roughly two seconds. It never blocks
 a git operation — every failure path exits 0:
 
 - No `.gitnexus` directory in the checkout: a full build is too slow for a hook, so it prints a
-  notice pointing at `npm run gitnexus:refresh` and stops.
+  notice pointing at `npm run gitnexus:refresh` and stops. A linked worktree, which normally has
+  no index of its own, stops without the notice.
 - No `node` or no `npx` on `PATH`: exits silently, because such an environment cannot act on any
   advice the hook could print.
 - `scripts/gitnexus.js` not present in the checkout: prints a notice saying so and stops. Every
@@ -116,7 +120,8 @@ a git operation — every failure path exits 0:
   [Repairing an install made without the binary](#repairing-an-install-made-without-the-binary).
 
 `post-checkout` additionally skips file checkouts (`git checkout -- <file>`) and no-op branch
-checkouts, which would otherwise re-index for nothing.
+checkouts, which would otherwise re-index for nothing. During a rebase, only the closing
+`post-rewrite` re-indexes, not the `post-commit` of every replayed commit.
 
 ## Commands
 

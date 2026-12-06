@@ -2,6 +2,12 @@
 #
 # Refresh the GitNexus knowledge-graph index after git changes the working tree.
 #
+# Run by pre-commit after a commit, merge, checkout or rewrite: the gitnexus-reindex hook in
+# .pre-commit-config.yaml. It used to sit in .husky/, behind four husky wrappers. husky took git's
+# core.hooksPath for them, which left the hooks pre-commit installs in .git/hooks unrun, so every
+# commit-time guard in .pre-commit-config.yaml went dead without a word. The repository now has
+# one hook manager, pre-commit, and this script is one of its hooks.
+#
 # Why a hook rather than documentation: CLAUDE.md already tells agents to re-index
 # when the index goes stale, and it still went stale (indexed at b9838d0 while
 # master sat at eff55fc). Instructions are a backstop; the hook is the mechanism.
@@ -9,14 +15,45 @@
 # This runs SYNCHRONOUSLY because an incremental index is fast. Running in the
 # background would buy little and risks concurrent writers corrupting KuzuDB.
 #
-# It never blocks a git operation: every failure path exits 0.
+# It never blocks a git operation: every failure path exits 0. Its one-line notices still reach
+# the terminal, because the hook is `verbose`, which shows a passing hook's output.
 
 set -u
 
+# post-checkout. pre-commit hands git's arguments over as environment variables, which is what the
+# husky wrapper read from $1-$3. Only a branch checkout moves the tree enough to matter (type 1; a
+# file checkout or `git stash pop` is type 0), and one that leaves HEAD where it was
+# (`git switch -c` from HEAD) changes nothing.
+if [ -n "${PRE_COMMIT_CHECKOUT_TYPE:-}" ]; then
+    [ "$PRE_COMMIT_CHECKOUT_TYPE" = 1 ] || exit 0
+    [ "${PRE_COMMIT_FROM_REF:-}" != "${PRE_COMMIT_TO_REF:-}" ] || exit 0
+fi
+
+# A rebase in progress. A rebase runs post-checkout once and post-commit for every commit it
+# replays, then post-rewrite once at the end, all while its state directory is still there.
+# Re-indexing once per replayed commit would add seconds per commit for nothing, so everything but
+# the closing post-rewrite is skipped.
+if [ -z "${PRE_COMMIT_REWRITE_COMMAND:-}" ]; then
+    for state in rebase-merge rebase-apply; do
+        if [ -d "$(git rev-parse --path-format=absolute --git-path "$state" 2>/dev/null)" ]; then
+            exit 0
+        fi
+    done
+fi
+
+TOP="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
+cd "$TOP" || exit 0
+
 # A missing index means a FULL build, which is far too slow to run inside a hook.
-# Leave it to the developer and say so once.
+# Leave it to the developer and say so, in the main checkout only: a linked worktree
+# (.claude/worktrees/*) has no index of its own as a rule, and saying so after its every
+# commit would be noise. The two git dirs differing identifies one.
 if [ ! -d ".gitnexus" ]; then
-    echo "gitnexus: no index in this checkout — run 'npm run gitnexus:refresh' to build one." >&2
+    COMMON_DIR="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || exit 0
+    GIT_DIR="$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)" || exit 0
+    if [ "$COMMON_DIR" = "$GIT_DIR" ]; then
+        echo "gitnexus: no index in this checkout — run 'npm run gitnexus:refresh' to build one." >&2
+    fi
     exit 0
 fi
 
