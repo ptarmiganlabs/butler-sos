@@ -8,10 +8,11 @@
  *
  * `.pre-commit-config.yaml` is configuration, not a control. `pre-commit` runs nothing until
  * somebody has executed `pre-commit install` in their own clone, and nothing in a checkout says
- * whether that ever happened. In Butler SOS Plus it never had: a freshly generated private key was
- * staged and committed cleanly, with `detect-private-key` in the config the entire time. So the
- * install stops being a step in a README that a new clone can skip, and becomes a side-effect of
- * the `npm install` nobody skips. `.github/workflows/pre-commit.yaml` is the other half: it runs
+ * whether that ever happened. In Butler Sheet Icons Plus, where this script started, it never had:
+ * a freshly generated private key was staged and committed cleanly, with `detect-private-key` in
+ * the config the entire time. So the install stops being a step in a README that a new clone can
+ * skip, and becomes a side-effect of the `npm install` nobody skips.
+ * `.github/workflows/pre-commit.yaml` is the other half: it runs
  * the same hooks on every pull request, which catches both a clone without them and a
  * `git commit --no-verify`.
  *
