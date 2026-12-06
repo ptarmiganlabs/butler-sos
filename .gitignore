@@ -72,14 +72,12 @@ jspm_packages
 
 # Optional REPL history
 .node_repl_history
-.gitnexus
-CLAUDE.md
-.claude/skills/gitnexus/gitnexus-cli/SKILL.md
-.claude/skills/gitnexus/gitnexus-debugging/SKILL.md
-.claude/skills/gitnexus/gitnexus-exploring/SKILL.md
-.claude/skills/gitnexus/gitnexus-guide/SKILL.md
-.claude/skills/gitnexus/gitnexus-impact-analysis/SKILL.md
-.claude/skills/gitnexus/gitnexus-refactoring/SKILL.md
+
+# The GitNexus index (docs/README.gitnexus.md). It holds the full text of every indexed file, so it
+# is never committed. GitNexus writes a `*` .gitignore into it too; this line is the guard that does
+# not depend on GitNexus having done so.
+.gitnexus/
+
 crash_dumps/
 .env
 .llm-stack.pids

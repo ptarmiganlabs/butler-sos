@@ -7,8 +7,11 @@ import { ErrorTracker, setupErrorCounterReset } from '../error-tracker.js';
  * Initializes UDP servers, queue managers, and error tracking.
  *
  * @param {object} settings - The settings object to populate
+ * @param {object} [options] - Options.
+ * @param {boolean} [options.keepErrorTracker] - Keeps the error tracker there is, with the day's
+ *     counts, as a config reload does. Its daily reset is started again either way.
  */
-export function initUdp(settings) {
+export function initUdp(settings, { keepErrorTracker = false } = {}) {
     // ------------------------------------
     // User activity UDP server
     settings.udpServerUserActivity = {};
@@ -146,9 +149,65 @@ export function initUdp(settings) {
 
     // ------------------------------------
     // Track API error counts
-    settings.errorTracker = new ErrorTracker(settings.logger);
-    settings.logger.info('ERROR TRACKER: Initialized error tracking with daily UTC reset');
+    if (!keepErrorTracker || !settings.errorTracker) {
+        settings.errorTracker = new ErrorTracker(settings.logger);
+        settings.logger.info('ERROR TRACKER: Initialized error tracking with daily UTC reset');
+    }
 
     // Setup midnight UTC reset timer for error counters
     setupErrorCounterReset();
+}
+
+/**
+ * Closes a UDP socket. A socket that is already closed counts as closed.
+ *
+ * @param {object} [socket] - The socket, from `dgram.createSocket()`.
+ * @returns {Promise<void>} Resolves when the socket has closed.
+ */
+function closeSocket(socket) {
+    return new Promise((resolve) => {
+        if (!socket) {
+            resolve();
+            return;
+        }
+        try {
+            socket.close(() => resolve());
+        } catch {
+            // ERR_SOCKET_DGRAM_NOT_RUNNING: closed already.
+            resolve();
+        }
+    });
+}
+
+/**
+ * Closes the UDP servers for user events and log events, so that no new event comes in.
+ * Events that had arrived are still in their queues, and are processed there.
+ *
+ * @param {object} settings - The settings object, with the UDP servers on it.
+ * @returns {Promise<void>} Resolves when both servers have closed.
+ */
+export async function stopUdpServers(settings) {
+    await Promise.all([
+        closeSocket(settings.udpServerUserActivity?.socket),
+        closeSocket(settings.udpServerLogEvents?.socket),
+    ]);
+}
+
+/**
+ * Waits until the user event, log event and audit event queues have processed every event in
+ * them. Called once the UDP servers and the audit events API have stopped taking in events.
+ *
+ * @param {object} settings - The settings object, with the queue managers on it.
+ * @returns {Promise<void>} Resolves when every queue is empty.
+ */
+export async function drainEventQueues(settings) {
+    await Promise.all(
+        [
+            settings.udpQueueManagerUserActivity,
+            settings.udpQueueManagerLogEvents,
+            settings.auditEventsQueueManager,
+        ]
+            .filter((queueManager) => typeof queueManager?.drain === 'function')
+            .map((queueManager) => queueManager.drain())
+    );
 }

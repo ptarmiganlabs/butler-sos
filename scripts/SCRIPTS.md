@@ -351,6 +351,53 @@ Builds a Butler SOS insider binary for Windows (PowerShell script).
 
 ---
 
+## Git Hook Scripts
+
+All git hooks belong to pre-commit and are listed in `.pre-commit-config.yaml`. See
+`docs/README.git-hooks.md`.
+
+### install-git-hooks.mjs
+
+Installs the pre-commit hooks and checks that each one is in place. Run by `npm install`, as the
+`prepare` script. Removes `core.hooksPath` when it is exactly `.husky/_`, the value husky left in
+clones from before the hooks moved to pre-commit. Never fails the install: without pre-commit it
+prints a warning, and on a CI runner or outside a git checkout it does nothing.
+
+**Platform:** Cross-platform (macOS, Linux, Windows)
+
+**Usage:**
+
+```bash
+node scripts/install-git-hooks.mjs
+```
+
+### gitnexus.sh
+
+The one place GitNexus is run from, and the owner of its pinned version. Run through the
+`gitnexus:install`, `gitnexus:status`, `gitnexus:index` and `gitnexus:refresh` npm scripts, and by
+`gitnexus-reindex.sh`. Registers the main checkout's index as `butler-sos` and a worktree's as
+`butler-sos--<worktree>`, and never fetches a package except in `install`. See
+`docs/README.gitnexus.md`.
+
+**Platform:** macOS and Linux; on Windows, from Git Bash
+
+**Usage:**
+
+```bash
+npm run gitnexus:index
+```
+
+### gitnexus-reindex.sh
+
+Brings the GitNexus index of the checkout up to date, through `gitnexus.sh`. Run by the
+`gitnexus-reindex` pre-commit hook after a commit, merge, checkout or rewrite, and by the Claude Code
+SessionStart hook in `.claude/hooks/`. Exits 0 on every path, so it never fails a git operation. See
+`docs/README.gitnexus.md`.
+
+**Platform:** macOS, Linux, and Windows through Git for Windows' `sh`
+
+---
+
 ## Utility Scripts
 
 ### check-licenses.js

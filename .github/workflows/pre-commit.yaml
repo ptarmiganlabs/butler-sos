@@ -1,0 +1,61 @@
+name: pre-commit
+
+# The pre-commit hooks over every file, on every pull request.
+#
+# A hook installed in one clone protects that clone only, a clone without pre-commit has none, and
+# `git commit --no-verify` skips them. This runs the same .pre-commit-config.yaml where none of that
+# applies: above all `detect-private-key`, which keeps private keys out of the repository.
+#
+# From 2026-08-04 until this workflow came in, husky held core.hooksPath and no hook in
+# .pre-commit-config.yaml ran anywhere, with nothing to say so. This job is what makes that kind of
+# silence visible.
+#
+# Reads no secrets. ggshield is skipped because it needs a GitGuardian API key, and this job runs
+# code from the pull request. ggshield runs in the local hook, and the GitGuardian app checks every
+# pull request; neither needs a secret here. What is left needs nothing: detect-private-key scans
+# content, the rest are parsers, prettier and the extension-point allowlist.
+
+on:
+  pull_request:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pre-commit:
+    name: hooks over all files
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      SKIP: ggshield
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: 24
+          check-latest: true
+          cache: npm
+
+      # The prettier hook runs the project's own prettier, so it needs the installed
+      # devDependency. --ignore-scripts, as in every job here.
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+
+      - name: Run pre-commit hooks
+        run: uvx pre-commit@4.5.0 run --all-files --show-diff-on-failure

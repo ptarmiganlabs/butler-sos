@@ -27,8 +27,9 @@ let cacheStamp = null;
  * Certificates are re-read only when this changes, which keeps the cache honest about
  * rotation: replacing a certificate on disk changes its mtime, its size, or both, so the
  * next call sees a different stamp and reloads. Caching until restart would have been
- * faster still, but there is no config-reload path in Butler SOS to invalidate on, so a
- * rotated certificate would have gone unnoticed until the process was restarted.
+ * faster still, but a rotated certificate would then have gone unnoticed until the process
+ * was restarted. A config reload that names other certificate files changes the paths, and so
+ * the stamp, too.
  *
  * `statSync` is used rather than reading the files because it is dramatically cheaper: the
  * point is to stop pulling three certificate bodies off disk on every Sense API call, not

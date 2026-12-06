@@ -79,6 +79,35 @@ describe('prom-client', () => {
             expect(client.Gauge).toHaveBeenCalled();
         });
 
+        // #1546: a server's header values usually authenticate to Qlik Sense. The setup logs
+        // each server entry with its header names only.
+        test('logs each server entry without its header values (#1546)', async () => {
+            const originalServers = globals.serverList;
+            globals.serverList = [
+                {
+                    serverName: 'server1',
+                    host: 'host1.example.com',
+                    serverTags: { environment: 'production' },
+                    headers: { Authorization: 'Bearer SECRET-1546-AUTH' },
+                },
+            ];
+
+            try {
+                await setupPromClient(true, 9090, 'localhost');
+
+                const logged = JSON.stringify(
+                    Object.values(globals.logger).flatMap((method) => method.mock.calls)
+                );
+                expect(logged).not.toContain('SECRET-1546');
+                expect(globals.logger.debug).toHaveBeenCalledWith(
+                    expect.stringContaining('PROM: Server details: ')
+                );
+                expect(logged).toContain('Authorization');
+            } finally {
+                globals.serverList = originalServers;
+            }
+        });
+
         test('should handle errors gracefully', async () => {
             // Setup
             client.Gauge.mockImplementation(() => {

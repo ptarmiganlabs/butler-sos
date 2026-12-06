@@ -4995,7 +4995,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ## color-name 1.1.4
 
 - License: MIT
-- Source: git@github.com:colorjs/color-name
+- Source: https://github.com/colorjs/color-name
 
 LICENSE:
 
@@ -6845,7 +6845,7 @@ SOFTWARE.
 ## follow-redirects 1.16.3
 
 - License: MIT
-- Source: ssh://git@github.com/follow-redirects/follow-redirects
+- Source: https://github.com/follow-redirects/follow-redirects
 
 LICENSE:
 
@@ -7066,7 +7066,7 @@ SOFTWARE.
 ## glob 14.0.6
 
 - License: BlueOak-1.0.0
-- Source: git@github.com:isaacs/node-glob
+- Source: https://github.com/isaacs/node-glob
 
 LICENSE.md:
 
@@ -7837,7 +7837,7 @@ SOFTWARE.
 ## jsonfile 6.1.0
 
 - License: MIT
-- Source: git@github.com:jprichardson/node-jsonfile
+- Source: https://github.com/jprichardson/node-jsonfile
 
 LICENSE:
 
@@ -8302,7 +8302,7 @@ IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ## lru-cache 11.5.2
 
 - License: BlueOak-1.0.0
-- Source: ssh://git@github.com/isaacs/node-lru-cache
+- Source: https://github.com/isaacs/node-lru-cache
 
 LICENSE.md:
 
@@ -8607,10 +8607,10 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## minimatch 11.0.5
+## minimatch 11.0.9
 
 - License: BlueOak-1.0.0
-- Source: git@github.com:isaacs/minimatch
+- Source: https://github.com/isaacs/minimatch
 
 LICENSE.md:
 
@@ -8879,7 +8879,7 @@ SOFTWARE.
 ## neo-async 2.6.2
 
 - License: MIT
-- Source: git@github.com:suguru03/neo-async
+- Source: https://github.com/suguru03/neo-async
 
 LICENSE:
 
@@ -9200,7 +9200,7 @@ SOFTWARE.
 ## pino-std-serializers 7.0.0
 
 - License: MIT
-- Source: ssh://git@github.com/pinojs/pino-std-serializers
+- Source: https://github.com/pinojs/pino-std-serializers
 
 LICENSE:
 
@@ -9797,7 +9797,7 @@ SOFTWARE.
 ## prom-client 15.1.3
 
 - License: Apache-2.0
-- Source: git@github.com:siimon/prom-client
+- Source: https://github.com/siimon/prom-client
 
 LICENSE:
 
@@ -12372,7 +12372,7 @@ THE SOFTWARE.
 ## winston-daily-rotate-file 5.0.0
 
 - License: MIT
-- Source: git@github.com:winstonjs/winston-daily-rotate-file
+- Source: https://github.com/winstonjs/winston-daily-rotate-file
 
 LICENSE:
 
@@ -12403,7 +12403,7 @@ SOFTWARE.
 ## winston-transport 4.9.0
 
 - License: MIT
-- Source: git@github.com:winstonjs/winston-transport
+- Source: https://github.com/winstonjs/winston-transport
 
 LICENSE:
 
@@ -12633,7 +12633,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## ws 8.21.1
+## ws 8.23.1
 
 - License: MIT
 - Source: https://github.com/websockets/ws

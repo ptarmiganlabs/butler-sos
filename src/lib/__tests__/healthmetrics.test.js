@@ -53,8 +53,9 @@ const { postHealthToMQTT } = await import('../post-to-mqtt.js');
 
 jest.unstable_mockModule('../serverheaders.js', () => ({
     getServerHeaders: jest.fn(),
+    serverForLog: jest.fn(),
 }));
-const { getServerHeaders } = await import('../serverheaders.js');
+const { getServerHeaders, serverForLog } = await import('../serverheaders.js');
 
 jest.unstable_mockModule('../servertags.js', () => ({
     getServerTags: jest.fn(),
@@ -197,6 +198,42 @@ describe('healthmetrics', () => {
         expect(postHealthMetricsToNewRelic).toHaveBeenCalled();
         expect(postHealthToMQTT).toHaveBeenCalled();
         expect(saveHealthMetricsToPrometheus).toHaveBeenCalled();
+    });
+
+    // #1546: a server's custom headers usually authenticate to Qlik Sense. They are sent with the
+    // request, but only their names may reach the log.
+    test('logs header names, never header values (#1546)', async () => {
+        createCertificateOptions.mockReturnValue({ CertificatePassphrase: 'pass' });
+        getCertificates.mockReturnValue({ cert: 'CERT', key: 'KEY', ca: 'CA' });
+        globals.config.get.mockReturnValue(undefined);
+        axios.request = jest.fn().mockResolvedValue({ status: 200, data: { health: 'OK' } });
+
+        await getHealthStatsFromSense(
+            'server1',
+            'server1.example.com',
+            { host: 'server1' },
+            {
+                Authorization: 'Bearer SECRET-1546-AUTH',
+                'X-Qlik-User': 'UserDirectory=CORP; UserId=SECRET-1546-USER',
+            }
+        );
+
+        // The values are still sent to Qlik Sense.
+        expect(axios.request).toHaveBeenCalledWith(
+            expect.objectContaining({
+                headers: expect.objectContaining({
+                    Authorization: 'Bearer SECRET-1546-AUTH',
+                    'X-Qlik-User': 'UserDirectory=CORP; UserId=SECRET-1546-USER',
+                }),
+            })
+        );
+
+        const logged = JSON.stringify(
+            Object.values(globals.logger).flatMap((method) => method.mock.calls)
+        );
+        expect(logged).not.toContain('SECRET-1546');
+        expect(logged).toContain('Authorization');
+        expect(logged).toContain('X-Qlik-User');
     });
 
     test('should handle HTTP errors when getting health stats', async () => {
@@ -353,6 +390,47 @@ describe('healthmetrics', () => {
         expect(axios.request).toHaveBeenCalled();
     });
 
+    // #1546: the server entry holds the header values, which usually authenticate to Qlik Sense.
+    // Each health check logs the entry as serverForLog() returns it, with header names only.
+    test('logs each server entry without its header values (#1546)', async () => {
+        jest.useFakeTimers();
+        const { stopHealthMetricsTimer } = await import('../healthmetrics.js');
+
+        globals.config.get.mockImplementation((key) => {
+            if (key === 'Butler-SOS.serversToMonitor.pollingInterval') return 1000;
+            return undefined;
+        });
+        const server = {
+            serverName: 'server1',
+            host: 'host1',
+            headers: { Authorization: 'Bearer SECRET-1546-AUTH' },
+        };
+        const originalServers = globals.serverList;
+        globals.serverList = [server];
+        getServerTags.mockReturnValue({ host: 'host1' });
+        getServerHeaders.mockReturnValue(server.headers);
+        serverForLog.mockReturnValue({ serverName: 'server1', headers: ['Authorization'] });
+        axios.request = jest.fn().mockResolvedValue({ status: 200, data: {} });
+
+        try {
+            setupHealthMetricsTimer();
+            jest.advanceTimersByTime(1000);
+            await jest.runOnlyPendingTimersAsync();
+
+            expect(serverForLog).toHaveBeenCalledWith(server);
+            expect(globals.logger.debug).toHaveBeenCalledWith(
+                'HEALTH: Server details: {"serverName":"server1","headers":["Authorization"]}'
+            );
+            const logged = JSON.stringify(
+                Object.values(globals.logger).flatMap((method) => method.mock.calls)
+            );
+            expect(logged).not.toContain('SECRET-1546');
+        } finally {
+            await stopHealthMetricsTimer();
+            globals.serverList = originalServers;
+        }
+    });
+
     test('should skip collection if previous one is still in progress', async () => {
         jest.useFakeTimers();
 
@@ -413,6 +491,121 @@ describe('healthmetrics', () => {
         expect(globals.logger.verbose).toHaveBeenCalledWith(
             'HEALTH: Event started: Statistics collection'
         );
+    });
+
+    test('stopHealthMetricsTimer waits for a poll under way, and no new poll starts', async () => {
+        jest.useFakeTimers();
+        const { stopHealthMetricsTimer } = await import('../healthmetrics.js');
+
+        globals.config.get.mockImplementation((key) => {
+            if (key === 'Butler-SOS.serversToMonitor.pollingInterval') return 1000;
+            return undefined;
+        });
+        globals.serverList = [{ serverName: 'server1', host: 'host1' }];
+        getServerTags.mockReturnValue({ host: 'host1' });
+        getServerHeaders.mockReturnValue({});
+
+        let answer;
+        axios.request = jest.fn().mockReturnValue(
+            new Promise((resolve) => {
+                answer = resolve;
+            })
+        );
+
+        setupHealthMetricsTimer();
+        jest.advanceTimersByTime(1000);
+        await Promise.resolve();
+        expect(axios.request).toHaveBeenCalledTimes(1);
+
+        let stopped = false;
+        const stopping = stopHealthMetricsTimer().then(() => {
+            stopped = true;
+        });
+        await Promise.resolve();
+        expect(stopped).toBe(false);
+
+        answer({ status: 200, data: {} });
+        await stopping;
+        expect(stopped).toBe(true);
+
+        jest.advanceTimersByTime(5000);
+        await Promise.resolve();
+        expect(axios.request).toHaveBeenCalledTimes(1);
+    });
+
+    test('stopHealthMetricsTimer cancels a poll that takes too long, without counting an error', async () => {
+        jest.useFakeTimers();
+        const { stopHealthMetricsTimer } = await import('../healthmetrics.js');
+
+        globals.config.get.mockImplementation((key) => {
+            if (key === 'Butler-SOS.serversToMonitor.pollingInterval') return 1000;
+            return undefined;
+        });
+        globals.serverList = [
+            { serverName: 'server1', host: 'host1' },
+            { serverName: 'server2', host: 'host2' },
+        ];
+        getServerTags.mockReturnValue({ host: 'host1' });
+        getServerHeaders.mockReturnValue({});
+
+        // A Sense server that never answers, until the request is aborted. axios then rejects
+        // with a CanceledError, whose code is ERR_CANCELED.
+        axios.request = jest.fn(
+            (settings) =>
+                new Promise((_resolve, reject) => {
+                    settings.signal.addEventListener('abort', () =>
+                        reject(Object.assign(new Error('canceled'), { code: 'ERR_CANCELED' }))
+                    );
+                })
+        );
+
+        setupHealthMetricsTimer();
+        jest.advanceTimersByTime(1000);
+        await Promise.resolve();
+
+        const stopping = stopHealthMetricsTimer();
+        await jest.advanceTimersByTimeAsync(1000);
+        await stopping;
+
+        // The second server was skipped, and the cancelled request is no error.
+        expect(axios.request).toHaveBeenCalledTimes(1);
+        expect(globals.errorTracker.incrementError).not.toHaveBeenCalled();
+        expect(globals.logger.verbose).toHaveBeenCalledWith(
+            "HEALTH: Gave up on the health check of server 'server1' (host1): Butler SOS is stopping"
+        );
+    });
+
+    test('stopHealthMetricsTimer still counts an error that is not the cancellation', async () => {
+        jest.useFakeTimers();
+        const { stopHealthMetricsTimer } = await import('../healthmetrics.js');
+
+        globals.config.get.mockImplementation((key) => {
+            if (key === 'Butler-SOS.serversToMonitor.pollingInterval') return 1000;
+            return undefined;
+        });
+        globals.serverList = [{ serverName: 'server1', host: 'host1' }];
+        getServerTags.mockReturnValue({ host: 'host1' });
+        getServerHeaders.mockReturnValue({});
+
+        // The request fails on its own while Butler SOS is stopping.
+        axios.request = jest.fn(
+            (settings) =>
+                new Promise((_resolve, reject) => {
+                    settings.signal.addEventListener('abort', () =>
+                        reject(new Error('socket hang up'))
+                    );
+                })
+        );
+
+        setupHealthMetricsTimer();
+        jest.advanceTimersByTime(1000);
+        await Promise.resolve();
+
+        const stopping = stopHealthMetricsTimer();
+        await jest.advanceTimersByTimeAsync(1000);
+        await stopping;
+
+        expect(globals.errorTracker.incrementError).toHaveBeenCalledTimes(1);
     });
 
     test('should handle errors in the server loop', async () => {

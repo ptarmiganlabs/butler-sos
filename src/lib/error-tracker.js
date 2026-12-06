@@ -489,6 +489,16 @@ export class ErrorTracker {
     }
 }
 
+/** The timer for the next midnight reset of the error counters, if one is scheduled. */
+let errorCounterResetTimer = null;
+
+/**
+ * Which reset cycle is the current one. Starting or stopping the cycle moves it on, so that a
+ * reset that was already running when that happened does not schedule another: the old cycle
+ * ends, and only the current one goes on.
+ */
+let errorCounterResetGeneration = 0;
+
 /**
  * Sets up a timer that resets error counters at midnight UTC.
  *
@@ -498,6 +508,9 @@ export class ErrorTracker {
  * @returns {void}
  */
 export function setupErrorCounterReset() {
+    errorCounterResetGeneration += 1;
+    const generation = errorCounterResetGeneration;
+
     /**
      * Schedules the next reset at midnight UTC.
      */
@@ -513,7 +526,7 @@ export function setupErrorCounterReset() {
             `ERROR TRACKER: Scheduled next error counter reset at ${nextMidnight.toISOString()} (in ${Math.round(msUntilMidnight / 1000 / 60)} minutes)`
         );
 
-        setTimeout(async () => {
+        errorCounterResetTimer = setTimeout(async () => {
             globals.logger.info('ERROR TRACKER: Midnight UTC reached, resetting error counters');
 
             // Log final daily summary before reset
@@ -532,11 +545,28 @@ export function setupErrorCounterReset() {
                 release();
             }
 
-            // Schedule next reset
-            scheduleNextReset();
+            // Schedule next reset, unless the cycle was stopped or started anew while this ran
+            if (generation === errorCounterResetGeneration) {
+                scheduleNextReset();
+            }
         }, msUntilMidnight);
     };
 
+    // A reset cycle started twice must not leave the first one running unseen.
+    clearTimeout(errorCounterResetTimer);
+    errorCounterResetTimer = null;
+
     // Start the reset cycle
     scheduleNextReset();
+}
+
+/**
+ * Stops the midnight reset of the error counters. Does nothing when no reset is scheduled.
+ *
+ * @returns {void}
+ */
+export function stopErrorCounterReset() {
+    errorCounterResetGeneration += 1;
+    clearTimeout(errorCounterResetTimer);
+    errorCounterResetTimer = null;
 }
