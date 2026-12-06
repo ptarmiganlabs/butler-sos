@@ -8,6 +8,7 @@ import configFileSchema from '../config-file-schema.js';
 import { extensions } from '#extensions';
 import { applyConfigSchema } from '../extensions/apply.js';
 import { normalizeNullableArrays, applySchemaDefaults } from '../util/config-utils.js';
+import { fileFingerprint } from '../util/file-fingerprint.js';
 
 /**
  * The config Butler SOS holds when it has none it can use: nothing is set.
@@ -48,22 +49,11 @@ function fileProblem(message) {
 /**
  * Loads the config through node-config, from where the environment variables set earlier point.
  *
- * @param {object} settings - The settings object.
- * @returns {Promise<object|undefined>} The loaded config. Undefined in a packaged build where
- *     node-config could not load it, which is expected there.
- * @throws {Error} When node-config cannot load the config, outside a packaged build.
+ * @returns {Promise<object>} The loaded config.
+ * @throws {Error} When node-config cannot load the config.
  */
-async function loadNodeConfig(settings) {
-    // Set config strict mode if we're running in SEA mode
-    process.env.NODE_CONFIG_STRICT_MODE = settings.isSea ? 'true' : 'false';
-
-    try {
-        return (await import('config')).default;
-    } catch (err) {
-        // If SEA we expect this to fail, so just continue.
-        if (settings.isSea) return undefined;
-        throw err;
-    }
+async function loadNodeConfig() {
+    return (await import('config')).default;
 }
 
 /**
@@ -162,11 +152,10 @@ async function configNotValid(settings, errors, { tryLoad = false } = {}) {
     settings.configValid = false;
     settings.configErrors = errors;
 
-    // Loaded the same way as on a valid start, before the run location is set, because that
-    // sets settings.isSea, which loadNodeConfig reads.
+    // Loaded the same way as on a valid start.
     if (!settings.config && tryLoad) {
         try {
-            settings.config = await loadNodeConfig(settings);
+            settings.config = await loadNodeConfig();
         } catch {
             // Nothing more can be loaded. The problems are already reported.
         }
@@ -234,9 +223,25 @@ async function pointNodeConfigAtFile(settings) {
         return null;
     }
 
+    const problem = await parseConfigFileIntoEnv(settings.configFile);
+    if (!problem) {
+        console.log(`SEA: Loaded and parsed YAML config from ${settings.configFile}`);
+    }
+    return problem;
+}
+
+/**
+ * Reads and parses the config file, and hands it to node-config through `NODE_CONFIG`, as a
+ * packaged build does. node-config then looks for no file of its own.
+ *
+ * @param {string} configFile - The config file.
+ * @returns {Promise<import('../config-error-format.js').ConfigProblem|null>} The problem when the
+ *     file cannot be read or parsed, otherwise null. `NODE_CONFIG` is left as it was then.
+ */
+async function parseConfigFileIntoEnv(configFile) {
     let fileContent;
     try {
-        fileContent = fs.readFileSync(settings.configFile, 'utf8');
+        fileContent = fs.readFileSync(configFile, 'utf8');
     } catch (err) {
         return fileProblem(`The file could not be read: ${err.message}`);
     }
@@ -251,11 +256,187 @@ async function pointNodeConfigAtFile(settings) {
         // Prevent config package from looking for deployment config files
         process.env.NODE_ENV = '';
 
-        console.log(`SEA: Loaded and parsed YAML config from ${settings.configFile}`);
         return null;
     } catch (err) {
         return yamlSyntaxProblem(err, fileContent);
     }
+}
+
+/**
+ * New Relic accounts given on the command line, if every one of them is given in full.
+ *
+ * @param {object} [options] - The parsed command line.
+ * @returns {{accountName: string, accountId: string, insertApiKey: string}[]|undefined} The
+ *     accounts. Undefined when none are given, or when there are not as many names, IDs and
+ *     API keys.
+ */
+export function newRelicAccountsFromCommandLine(options) {
+    const names = options?.newRelicAccountName;
+    const keys = options?.newRelicApiKey;
+    const ids = options?.newRelicAccountId;
+    if (
+        !(names?.length > 0 && keys?.length > 0 && ids?.length > 0) ||
+        names.length !== keys.length ||
+        keys.length !== ids.length
+    ) {
+        return undefined;
+    }
+    return keys.map((insertApiKey, index) => ({
+        accountName: names[index],
+        accountId: ids[index],
+        insertApiKey,
+    }));
+}
+
+/**
+ * Puts what the command line sets in place of the config file's settings: the log level, and
+ * the New Relic accounts.
+ *
+ * @param {object} settings - The settings object, with the parsed command line.
+ * @param {object} config - The loaded config, changed in place.
+ * @returns {void}
+ */
+function applyCommandLineOverrides(settings, config) {
+    if (settings.options.loglevel && settings.options.loglevel.length > 0) {
+        config['Butler-SOS'].logLevel = settings.options.loglevel;
+    }
+
+    const newRelicAccounts = newRelicAccountsFromCommandLine(settings.options);
+    if (newRelicAccounts) {
+        config['Butler-SOS'].thirdPartyToolsCredentials ??= {};
+        config['Butler-SOS'].thirdPartyToolsCredentials.newRelic = newRelicAccounts;
+    }
+}
+
+/**
+ * Makes a loaded config ready to use, and checks it: turns its null lists into empty ones, fills
+ * in the schema's defaults, and runs the application checks.
+ *
+ * @param {object} settings - The settings object, with the parsed command line and the config
+ *     file's path.
+ * @param {object} config - The loaded config, changed in place.
+ * @param {{info: (message: string) => void, warn: (message: string) => void}} log - Where the
+ *     lines about what was changed go, and the application checks' warnings.
+ * @returns {Promise<import('../config-error-format.js').ConfigProblem[]>} What is wrong with the
+ *     config; empty when it is valid.
+ */
+async function finishLoadedConfig(settings, config, log) {
+    // Turn every null list into an empty list, once, before anything reads the config.
+    //
+    // The schema declares ~40 settings as ['array', 'null'], and the shipped template leaves
+    // many of them with all entries commented out — which YAML parses as null. Iterating one
+    // of those threw "X is not iterable" and stopped startup (issue #1450, and #276 twice
+    // before it). Normalising here means no read site anywhere can encounter null, so the
+    // problem class cannot come back through a read site somebody forgot to guard.
+    //
+    // Placement is load-bearing, but not for the reason it first appears: node-config's
+    // immutability is disabled here, because butler-sos.js sets ALLOW_CONFIG_MUTATIONS before
+    // importing globals.js. The real constraint is simply that any reader running earlier would
+    // see the un-normalised value. verifyAppConfig below is the first reader, so this must stay
+    // above it — and above the skipConfigVerification branch, so it runs in that mode too.
+    // Settings a variant build contributes through `#extensions` are normalised and defaulted with
+    // core's own. For a stock build this is the core schema itself.
+    const schema = applyConfigSchema(configFileSchema, extensions);
+    const normalizedPaths = normalizeNullableArrays(config, schema);
+    if (normalizedPaths.length > 0) {
+        log.info(
+            `MAIN: Treating ${normalizedPaths.length} empty config setting(s) as empty lists: ${normalizedPaths.join(', ')}`
+        );
+    }
+
+    // Fill in schema-declared defaults for the few settings whose absence or malformation would
+    // break a reader at runtime. Defaults, types and bounds all come from the schema itself, so
+    // there is nothing here to drift out of step with it. This covers values that file
+    // verification never sees: --skip-config-verification, node-config merge layers
+    // (local.yaml, NODE_CONFIG), and sections the conditional schema stops validating once
+    // their enable flag is false.
+    for (const { level, message } of applySchemaDefaults(config, schema)) {
+        if (level === 'warn') {
+            log.warn(`MAIN: ${message}`);
+        } else {
+            log.info(`MAIN: ${message}`);
+        }
+    }
+
+    // Verify application specific settings and relationships between settings
+    if (settings.options.skipConfigVerification) {
+        log.warn('MAIN: Skipping application specific config verification');
+        return [];
+    }
+    const appCheck = await verifyAppConfig(config, {
+        configFile: settings.configFile,
+        // A config check may run where the Qlik Sense host cannot be looked up, e.g. in CI.
+        unresolvedHostIsWarning: settings.options.checkConfig === true,
+        log,
+    });
+    return appCheck.valid ? [] : appCheck.errors;
+}
+
+/**
+ * Gives the config Butler SOS runs on the settings of a reloaded one, in place.
+ *
+ * The config object stays the same, so that every part holding it, as `globals.config` or
+ * through an extension's read-only view of it, reads the new settings from then on. Its `get`,
+ * `has` and `util` stay, as they are not settings.
+ *
+ * @param {object} current - The config Butler SOS runs on, changed in place.
+ * @param {object} next - The reloaded config.
+ * @returns {void}
+ */
+export function replaceConfigContents(current, next) {
+    for (const key of Object.keys(current)) {
+        delete current[key];
+    }
+    Object.assign(current, next);
+}
+
+/**
+ * Loads the config file again, while Butler SOS runs, and checks it as startup does: the file
+ * against the schema, then the application checks, with the schema's defaults filled in and the
+ * command line's settings put in place.
+ *
+ * Nothing Butler SOS runs on is changed: the config it holds stays as it is, whatever the
+ * outcome.
+ *
+ * @param {object} settings - The settings object, with the config it runs on in `settings.config`.
+ * @param {{info: (message: string) => void, warn: (message: string) => void}} log - Where the
+ *     lines about defaults go.
+ * @returns {Promise<{config?: object, problems: import('../config-error-format.js').ConfigProblem[]}>}
+ *     The new config, with node-config's `get` and `has`, when it is valid. Otherwise only its
+ *     problems.
+ */
+export async function loadConfigForReload(settings, log) {
+    if (sea.isSea() && settings.options.configfile) {
+        const readProblem = await parseConfigFileIntoEnv(settings.configFile);
+        if (readProblem) {
+            return { problems: [readProblem] };
+        }
+    }
+
+    if (!settings.options.skipConfigVerification) {
+        const fileCheck = await verifyConfigFileSchema(settings.configFile);
+        if (!fileCheck.valid) {
+            return { problems: fileCheck.errors };
+        }
+    }
+
+    let config;
+    try {
+        // A fresh load, from the same files and environment variables as at startup. The config
+        // Butler SOS runs on is left alone.
+        config = settings.config.util.loadFileConfigs();
+        settings.config.util.attachProtoDeep(config);
+    } catch (err) {
+        return { problems: [fileProblem(`The config could not be loaded: ${err.message}`)] };
+    }
+
+    const problems = await finishLoadedConfig(settings, config, log);
+    if (problems.length > 0) {
+        return { problems };
+    }
+
+    applyCommandLineOverrides(settings, config);
+    return { config, problems: [] };
 }
 
 /**
@@ -280,6 +461,10 @@ export async function initConfig(settings) {
         await configNotValid(settings, [locateProblem]);
         return;
     }
+
+    // The file as it is before it is read, for the config file watch: a change saved while
+    // Butler SOS starts then differs from it, and is reloaded once the services run.
+    settings.configFileFingerprint = fileFingerprint(settings.configFile);
 
     const readProblem = await pointNodeConfigAtFile(settings);
     if (readProblem) {
@@ -306,7 +491,7 @@ export async function initConfig(settings) {
 
     // Load config file
     try {
-        settings.config = await loadNodeConfig(settings);
+        settings.config = await loadNodeConfig();
     } catch (err) {
         await configNotValid(settings, [
             fileProblem(`The config could not be loaded: ${err.message}`),
@@ -314,57 +499,10 @@ export async function initConfig(settings) {
         return;
     }
 
-    // Turn every null list into an empty list, once, before anything reads the config.
-    //
-    // The schema declares ~40 settings as ['array', 'null'], and the shipped template leaves
-    // many of them with all entries commented out — which YAML parses as null. Iterating one
-    // of those threw "X is not iterable" and stopped startup (issue #1450, and #276 twice
-    // before it). Normalising here means no read site anywhere can encounter null, so the
-    // problem class cannot come back through a read site somebody forgot to guard.
-    //
-    // Placement is load-bearing, but not for the reason it first appears: node-config's
-    // immutability is disabled here, because butler-sos.js sets ALLOW_CONFIG_MUTATIONS before
-    // importing globals.js. The real constraint is simply that any reader running earlier would
-    // see the un-normalised value. verifyAppConfig below is the first reader, so this must stay
-    // above it — and above the skipConfigVerification branch, so it runs in that mode too.
-    // Settings a variant build contributes through `#extensions` are normalised and defaulted with
-    // core's own. For a stock build this is the core schema itself.
-    const schema = applyConfigSchema(configFileSchema, extensions);
-    const normalizedPaths = normalizeNullableArrays(settings.config, schema);
-    if (normalizedPaths.length > 0) {
-        console.info(
-            `MAIN: Treating ${normalizedPaths.length} empty config setting(s) as empty lists: ${normalizedPaths.join(', ')}`
-        );
-    }
-
-    // Fill in schema-declared defaults for the few settings whose absence or malformation would
-    // break a reader at runtime. Defaults, types and bounds all come from the schema itself, so
-    // there is nothing here to drift out of step with it. This covers values that file
-    // verification never sees: --skip-config-verification, node-config merge layers
-    // (local.yaml, NODE_CONFIG), and sections the conditional schema stops validating once
-    // their enable flag is false.
-    for (const { level, message } of applySchemaDefaults(settings.config, schema)) {
-        if (level === 'warn') {
-            console.warn(`MAIN: ${message}`);
-        } else {
-            console.info(`MAIN: ${message}`);
-        }
-    }
-
-    // Verify application specific settings and relationships between settings
-    if (settings.options.skipConfigVerification) {
-        console.warn('MAIN: Skipping application specific config verification');
-    } else {
-        const appCheck = await verifyAppConfig(settings.config, {
-            configFile: settings.configFile,
-            // A config check may run where the Qlik Sense host cannot be looked up, e.g. in CI.
-            unresolvedHostIsWarning: settings.options.checkConfig === true,
-        });
-
-        if (!appCheck.valid) {
-            await configNotValid(settings, appCheck.errors);
-            return;
-        }
+    const problems = await finishLoadedConfig(settings, settings.config, console);
+    if (problems.length > 0) {
+        await configNotValid(settings, problems);
+        return;
     }
 
     // --check-config: every check has passed, and nothing is to be started.
@@ -377,8 +515,6 @@ export async function initConfig(settings) {
     // Are we running as standalone app or not?
     setRunLocation(settings);
 
-    // Is there a log level file specified on the command line?
-    if (settings.options.loglevel && settings.options.loglevel.length > 0) {
-        settings.config['Butler-SOS'].logLevel = settings.options.loglevel;
-    }
+    // The log level and New Relic accounts given on the command line win over the config file.
+    applyCommandLineOverrides(settings, settings.config);
 }

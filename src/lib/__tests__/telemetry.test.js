@@ -44,7 +44,12 @@ jest.unstable_mockModule('../../globals.js', () => ({
 const globals = (await import('../../globals.js')).default;
 
 // Import the module under test
-const { setupAnonUsageReportTimer, callRemoteURL } = await import('../telemetry.js');
+const {
+    setupAnonUsageReportTimer,
+    callRemoteURL,
+    stopAnonUsageReportTimer,
+    anonUsageReportRunning,
+} = await import('../telemetry.js');
 
 describe('telemetry', () => {
     beforeEach(() => {
@@ -561,5 +566,54 @@ describe('telemetry', () => {
         expect(globals.logger.debug).toHaveBeenCalledWith(
             expect.stringContaining('TELEMETRY: Sent anonymous telemetry. ')
         );
+    });
+
+    describe('stopAnonUsageReportTimer', () => {
+        test('says the reports run from their setup until they are stopped', async () => {
+            PostHog.mockImplementationOnce(() => ({
+                capture: jest.fn(),
+                shutdown: jest.fn().mockResolvedValue(undefined),
+            }));
+            setupAnonUsageReportTimer(globals.logger, globals.hostInfo);
+            expect(anonUsageReportRunning()).toBe(true);
+
+            await stopAnonUsageReportTimer();
+
+            expect(anonUsageReportRunning()).toBe(false);
+        });
+
+        test('gives the telemetry client less time than the stop step has', async () => {
+            const mockPostHogInstance = {
+                capture: jest.fn(),
+                shutdown: jest.fn().mockResolvedValue(undefined),
+            };
+            PostHog.mockImplementationOnce(() => mockPostHogInstance);
+            setupAnonUsageReportTimer(globals.logger, globals.hostInfo);
+
+            await stopAnonUsageReportTimer();
+
+            expect(mockPostHogInstance.shutdown).toHaveBeenCalledWith(300);
+        });
+
+        test('logs a telemetry client that cannot finish in time at verbose, and resolves', async () => {
+            const mockPostHogInstance = {
+                capture: jest.fn(),
+                // posthog-node rejects with a string when its shutdown times out.
+                shutdown: jest
+                    .fn()
+                    .mockRejectedValue(
+                        'Timeout while shutting down PostHog. Some events may not have been sent.'
+                    ),
+            };
+            PostHog.mockImplementationOnce(() => mockPostHogInstance);
+            setupAnonUsageReportTimer(globals.logger, globals.hostInfo);
+
+            await expect(stopAnonUsageReportTimer()).resolves.toBeUndefined();
+
+            expect(globals.logger.verbose).toHaveBeenCalledWith(
+                'TELEMETRY: Could not send the last telemetry before stopping: Timeout while shutting down PostHog. Some events may not have been sent.'
+            );
+            expect(globals.logger.error).not.toHaveBeenCalled();
+        });
     });
 });

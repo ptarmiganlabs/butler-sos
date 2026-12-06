@@ -2,6 +2,9 @@ import later from '@breejs/later';
 import axios from 'axios';
 import globals from '../globals.js';
 
+/** The running heartbeat schedule, if there is one: `later.setInterval`'s handle. */
+let heartbeatSchedule = null;
+
 /**
  * Sends a heartbeat GET request to a remote URL.
  *
@@ -41,7 +44,11 @@ export function setupHeartbeatTimer(config, logger) {
         );
 
         const sched = later.parse.text(config.get('Butler-SOS.heartbeat.frequency'));
-        const t = later.setInterval(() => {
+
+        // A heartbeat started twice must not leave the first one running unseen.
+        stopHeartbeatTimer();
+
+        heartbeatSchedule = later.setInterval(() => {
             callRemoteURL(config.get('Butler-SOS.heartbeat.remoteURL'), logger);
         }, sched);
 
@@ -50,4 +57,17 @@ export function setupHeartbeatTimer(config, logger) {
     } catch (err) {
         logger.error(`HEARTBEAT: Error ${globals.getErrorMessage(err)}`);
     }
+}
+
+/**
+ * Stops sending heartbeats. Does nothing when no heartbeat is scheduled.
+ *
+ * A heartbeat request that is already on its way is left to finish: it only tells the remote
+ * end that Butler SOS was alive, and nothing waits for its answer.
+ *
+ * @returns {void}
+ */
+export function stopHeartbeatTimer() {
+    heartbeatSchedule?.clear();
+    heartbeatSchedule = null;
 }

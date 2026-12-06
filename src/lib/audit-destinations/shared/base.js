@@ -32,6 +32,8 @@ import { getAuditDestinationEnabled } from './helpers.js';
  * @param {CreateAuditDestinationOptions} options Factory options.
  * @returns {{
  *   bufferEvent: (envelope: unknown, extras?: object) => void,
+ *   stop: () => Promise<void>,
+ *   resume: () => void,
  *   _resetState: () => void,
  * }} Destination API.
  */
@@ -48,6 +50,12 @@ export function createAuditDestination({
     let flushTimer = null;
     let flushQueued = false;
     let flushPending = false;
+    /** @type {Promise<void>|null} The flush under way, if there is one. */
+    let flushRunning = null;
+    /** Whether the destination has been stopped, so that it takes no more events. */
+    let stopped = false;
+    /** How many events came in after the stop, and were lost. */
+    let lostAfterStop = 0;
 
     /**
      * Stop the interval-based flush timer.
@@ -97,15 +105,57 @@ export function createAuditDestination({
         }
 
         flushQueued = true;
-        try {
-            let flushReason = reason;
-            do {
-                flushPending = false;
-                await flushBuffer(flushReason);
-                flushReason = 'pending';
-            } while (flushPending && buffer.length > 0);
-        } finally {
-            flushQueued = false;
+        flushRunning = (async () => {
+            try {
+                let flushReason = reason;
+                do {
+                    flushPending = false;
+                    await flushBuffer(flushReason);
+                    flushReason = 'pending';
+                } while (flushPending && buffer.length > 0);
+            } finally {
+                flushQueued = false;
+                flushRunning = null;
+            }
+        })();
+        await flushRunning;
+    }
+
+    /**
+     * Stop the flush timer and write what the buffer holds, waiting for a flush that is already
+     * under way first. Used when Butler SOS stops: without it, the events buffered since the
+     * last flush would be lost.
+     *
+     * From then on the destination takes no more events: one that still comes in, from an event
+     * queue that was not done when its time ran out, is logged as lost.
+     *
+     * @returns {Promise<void>} Resolves when the buffer has been written.
+     * @throws {Error} When buffered events could not be written, so that the stop exits with 1.
+     */
+    async function stop() {
+        stopped = true;
+        stopFlushTimer();
+
+        // A full batch can start another flush while this one is waited for: wait for that too.
+        let running = flushRunning;
+        while (running !== null) {
+            await running;
+            running = flushRunning;
+        }
+
+        if (buffer.length > 0) {
+            globals.logger.info(
+                `AUDIT ${label}: Writing ${buffer.length} buffered events before stopping`
+            );
+            await requestFlush('stop');
+        }
+
+        if (buffer.length > 0) {
+            const lost = buffer.length;
+            globals.logger.error(
+                `AUDIT ${label}: ${lost} buffered events could not be written before stopping, and are lost`
+            );
+            throw new Error(`${name}: ${lost} buffered events lost`);
         }
     }
 
@@ -173,6 +223,22 @@ export function createAuditDestination({
      * @returns {void}
      */
     function bufferEvent(envelope, extras = {}) {
+        if (stopped) {
+            lostAfterStop += 1;
+            // The first one at error, the rest at verbose: a full queue would otherwise give a line
+            // at error for every event in it.
+            if (lostAfterStop === 1) {
+                globals.logger.error(
+                    `AUDIT ${label}: An audit event came in after the buffered events were written at stop, and is lost. Any more are logged at verbose.`
+                );
+            } else {
+                globals.logger.verbose(
+                    `AUDIT ${label}: An audit event came in after the buffered events were written at stop, and is lost (${lostAfterStop} so far)`
+                );
+            }
+            return;
+        }
+
         const cfg = getConfig();
 
         if (!cfg || typeof cfg !== 'object') {
@@ -200,6 +266,17 @@ export function createAuditDestination({
     }
 
     /**
+     * Lets the destination take events again after its stop, as when Butler SOS starts its
+     * services again for a reloaded config.
+     *
+     * @returns {void}
+     */
+    function resume() {
+        stopped = false;
+        lostAfterStop = 0;
+    }
+
+    /**
      * Reset the destination's internal state.
      * ONLY FOR TESTING PURPOSES.
      *
@@ -210,7 +287,9 @@ export function createAuditDestination({
         stopFlushTimer();
         flushQueued = false;
         flushPending = false;
+        stopped = false;
+        lostAfterStop = 0;
     }
 
-    return { bufferEvent, _resetState };
+    return { bufferEvent, stop, resume, _resetState };
 }

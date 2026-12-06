@@ -438,4 +438,108 @@ describe('InfluxDB Audit Buffer', () => {
             expect.stringContaining('No organization named "no-org" found')
         );
     });
+
+    describe('stopAuditInfluxBuffer', () => {
+        test('writes the buffered points, and stops the flush timer', async () => {
+            buffer.bufferAuditInfluxEvent({ id: 'e1' });
+            const { client } = mockClient.getAuditInfluxClient();
+
+            await buffer.stopAuditInfluxBuffer();
+
+            expect(client.writePoints).toHaveBeenCalledTimes(1);
+            expect(mockLogger.info).toHaveBeenCalledWith(
+                'AUDIT INFLUX BUFFER: Writing 1 buffered point(s) before stopping'
+            );
+
+            jest.advanceTimersByTime(20_000);
+            await Promise.resolve();
+            expect(client.writePoints).toHaveBeenCalledTimes(1);
+        });
+
+        test('waits for a flush that was queued before it, so it ends before the client closes', async () => {
+            let runQueued;
+            mockQueueManager.addToQueue.mockImplementationOnce((fn) => {
+                runQueued = fn;
+                return Promise.resolve(true);
+            });
+
+            // Three events fill a batch, which asks for a flush through the queue.
+            buffer.bufferAuditInfluxEvent({ id: 'e1' });
+            buffer.bufferAuditInfluxEvent({ id: 'e2' });
+            buffer.bufferAuditInfluxEvent({ id: 'e3' });
+            expect(runQueued).toBeDefined();
+
+            let stopped = false;
+            const stopping = buffer.stopAuditInfluxBuffer().then(() => {
+                stopped = true;
+            });
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(stopped).toBe(false);
+
+            await runQueued();
+            await stopping;
+            expect(stopped).toBe(true);
+        });
+
+        test('does not wait for a flush that a full queue dropped', async () => {
+            mockQueueManager.addToQueue.mockImplementationOnce(() => Promise.resolve(false));
+
+            buffer.bufferAuditInfluxEvent({ id: 'e1' });
+            buffer.bufferAuditInfluxEvent({ id: 'e2' });
+            buffer.bufferAuditInfluxEvent({ id: 'e3' });
+
+            await expect(buffer.stopAuditInfluxBuffer()).resolves.toBeUndefined();
+        });
+
+        test('waits for every flush under way, not only the newest one', async () => {
+            const queuedRuns = [];
+            const holdRun = (fn) => {
+                queuedRuns.push(fn);
+                return Promise.resolve(true);
+            };
+            mockQueueManager.addToQueue
+                .mockImplementationOnce(holdRun)
+                .mockImplementationOnce(holdRun);
+
+            // Two full batches ask for two flushes: the second once the first has been queued.
+            buffer.bufferAuditInfluxEvent({ id: 'e1' });
+            buffer.bufferAuditInfluxEvent({ id: 'e2' });
+            buffer.bufferAuditInfluxEvent({ id: 'e3' });
+            for (let i = 0; i < 5; i++) await Promise.resolve();
+            buffer.bufferAuditInfluxEvent({ id: 'e4' });
+            buffer.bufferAuditInfluxEvent({ id: 'e5' });
+            buffer.bufferAuditInfluxEvent({ id: 'e6' });
+            expect(queuedRuns).toHaveLength(2);
+
+            let stopped = false;
+            const stopping = buffer.stopAuditInfluxBuffer().then(() => {
+                stopped = true;
+            });
+
+            // The newer flush ends first; the older one is still under way.
+            await queuedRuns[1]();
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(stopped).toBe(false);
+
+            await queuedRuns[0]();
+            await stopping;
+            expect(stopped).toBe(true);
+        });
+
+        test('fails, so that the stop exits with 1, when buffered points are lost', async () => {
+            mockClient.getAuditInfluxClient.mockReturnValue({
+                client: { writePoints: jest.fn().mockRejectedValue(new Error('Influx Down')) },
+            });
+            buffer.bufferAuditInfluxEvent({ id: 'e1' });
+
+            await expect(buffer.stopAuditInfluxBuffer()).rejects.toThrow(
+                'audit InfluxDB: 1 buffered point(s) lost'
+            );
+            expect(mockLogger.error).toHaveBeenCalledWith(
+                'AUDIT INFLUX BUFFER: 1 buffered point(s) could not be written before stopping, and are lost'
+            );
+        });
+    });
 });

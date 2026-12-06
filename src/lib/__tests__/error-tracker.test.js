@@ -569,6 +569,42 @@ describe('setupErrorCounterReset', () => {
         );
     });
 
+    test('a reset that is under way when the cycle is stopped schedules no next one', async () => {
+        const { setupErrorCounterReset, stopErrorCounterReset } =
+            await import('../error-tracker.js');
+        const globals = (await import('../../globals.js')).default;
+        globals.errorTracker = new ErrorTracker(mockLogger);
+
+        // Hold the mutex, so that the midnight reset waits on it.
+        const release = await globals.errorTracker.errorMutex.acquire();
+
+        setupErrorCounterReset();
+        const now = new Date();
+        const nextMidnight = new Date(now);
+        nextMidnight.setUTCHours(24, 0, 0, 0);
+        await jest.advanceTimersByTimeAsync(nextMidnight - now);
+        expect(mockLogger.info).toHaveBeenCalledWith(
+            expect.stringContaining('Midnight UTC reached')
+        );
+
+        // Stopped, and started again, while the reset waits.
+        stopErrorCounterReset();
+        setupErrorCounterReset();
+        mockLogger.info.mockClear();
+        release();
+        await jest.advanceTimersByTimeAsync(0);
+
+        // Only the new cycle is scheduled: the old reset scheduled nothing more.
+        expect(
+            mockLogger.info.mock.calls.filter(([message]) =>
+                message.includes('Scheduled next error counter reset')
+            )
+        ).toHaveLength(0);
+        expect(jest.getTimerCount()).toBe(1);
+
+        stopErrorCounterReset();
+    });
+
     /**
      * Starts the midnight reset cycle with three errors counted, and runs it to midnight UTC.
      *

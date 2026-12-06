@@ -415,6 +415,121 @@ describe('healthmetrics', () => {
         );
     });
 
+    test('stopHealthMetricsTimer waits for a poll under way, and no new poll starts', async () => {
+        jest.useFakeTimers();
+        const { stopHealthMetricsTimer } = await import('../healthmetrics.js');
+
+        globals.config.get.mockImplementation((key) => {
+            if (key === 'Butler-SOS.serversToMonitor.pollingInterval') return 1000;
+            return undefined;
+        });
+        globals.serverList = [{ serverName: 'server1', host: 'host1' }];
+        getServerTags.mockReturnValue({ host: 'host1' });
+        getServerHeaders.mockReturnValue({});
+
+        let answer;
+        axios.request = jest.fn().mockReturnValue(
+            new Promise((resolve) => {
+                answer = resolve;
+            })
+        );
+
+        setupHealthMetricsTimer();
+        jest.advanceTimersByTime(1000);
+        await Promise.resolve();
+        expect(axios.request).toHaveBeenCalledTimes(1);
+
+        let stopped = false;
+        const stopping = stopHealthMetricsTimer().then(() => {
+            stopped = true;
+        });
+        await Promise.resolve();
+        expect(stopped).toBe(false);
+
+        answer({ status: 200, data: {} });
+        await stopping;
+        expect(stopped).toBe(true);
+
+        jest.advanceTimersByTime(5000);
+        await Promise.resolve();
+        expect(axios.request).toHaveBeenCalledTimes(1);
+    });
+
+    test('stopHealthMetricsTimer cancels a poll that takes too long, without counting an error', async () => {
+        jest.useFakeTimers();
+        const { stopHealthMetricsTimer } = await import('../healthmetrics.js');
+
+        globals.config.get.mockImplementation((key) => {
+            if (key === 'Butler-SOS.serversToMonitor.pollingInterval') return 1000;
+            return undefined;
+        });
+        globals.serverList = [
+            { serverName: 'server1', host: 'host1' },
+            { serverName: 'server2', host: 'host2' },
+        ];
+        getServerTags.mockReturnValue({ host: 'host1' });
+        getServerHeaders.mockReturnValue({});
+
+        // A Sense server that never answers, until the request is aborted. axios then rejects
+        // with a CanceledError, whose code is ERR_CANCELED.
+        axios.request = jest.fn(
+            (settings) =>
+                new Promise((_resolve, reject) => {
+                    settings.signal.addEventListener('abort', () =>
+                        reject(Object.assign(new Error('canceled'), { code: 'ERR_CANCELED' }))
+                    );
+                })
+        );
+
+        setupHealthMetricsTimer();
+        jest.advanceTimersByTime(1000);
+        await Promise.resolve();
+
+        const stopping = stopHealthMetricsTimer();
+        await jest.advanceTimersByTimeAsync(1000);
+        await stopping;
+
+        // The second server was skipped, and the cancelled request is no error.
+        expect(axios.request).toHaveBeenCalledTimes(1);
+        expect(globals.errorTracker.incrementError).not.toHaveBeenCalled();
+        expect(globals.logger.verbose).toHaveBeenCalledWith(
+            "HEALTH: Gave up on the health check of server 'server1' (host1): Butler SOS is stopping"
+        );
+    });
+
+    test('stopHealthMetricsTimer still counts an error that is not the cancellation', async () => {
+        jest.useFakeTimers();
+        const { stopHealthMetricsTimer } = await import('../healthmetrics.js');
+
+        globals.config.get.mockImplementation((key) => {
+            if (key === 'Butler-SOS.serversToMonitor.pollingInterval') return 1000;
+            return undefined;
+        });
+        globals.serverList = [{ serverName: 'server1', host: 'host1' }];
+        getServerTags.mockReturnValue({ host: 'host1' });
+        getServerHeaders.mockReturnValue({});
+
+        // The request fails on its own while Butler SOS is stopping.
+        axios.request = jest.fn(
+            (settings) =>
+                new Promise((_resolve, reject) => {
+                    settings.signal.addEventListener('abort', () =>
+                        reject(new Error('socket hang up'))
+                    );
+                })
+        );
+
+        setupHealthMetricsTimer();
+        jest.advanceTimersByTime(1000);
+        await Promise.resolve();
+
+        const stopping = stopHealthMetricsTimer();
+        await jest.advanceTimersByTimeAsync(1000);
+        await stopping;
+
+        expect(globals.errorTracker.incrementError).toHaveBeenCalledTimes(1);
+    });
+
     test('should handle errors in the server loop', async () => {
         jest.useFakeTimers();
 
