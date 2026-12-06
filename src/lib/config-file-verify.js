@@ -242,11 +242,10 @@ async function findConfigTextProblems(fileContent, { subject = 'file' } = {}) {
 
         // Validate the parsed YAML file against the conditional schema
         const validate = await compiledValidator(conditionalSchema);
-        const outcome = validate(parsedFileContent);
-        // A shared validator keeps the errors of its latest run, so they are taken before another
-        // check can run it.
+        // The schema is not `$async`, so this answers at once. A shared validator keeps the errors
+        // of its latest run, so they are taken before another check can run it.
+        const valid = validate(parsedFileContent);
         const errors = validate.errors;
-        const valid = await outcome;
 
         if (valid) {
             return { problems: [], parsed: parsedFileContent };
