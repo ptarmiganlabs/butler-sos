@@ -168,9 +168,22 @@ jest.unstable_mockModule('../lib/sea-wrapper.js', () => ({
     },
 }));
 
+const mockCheckConfigText = jest.fn().mockResolvedValue({ valid: true, errors: [], warnings: [] });
 jest.unstable_mockModule('../lib/config-file-verify.js', () => ({
     verifyConfigFileSchema: jest.fn().mockResolvedValue({ valid: true, errors: [] }),
     verifyAppConfig: jest.fn().mockResolvedValue({ valid: true, errors: [] }),
+    checkConfigText: mockCheckConfigText,
+}));
+
+// A build with a startup step that does nothing, so that what core hands it can be checked.
+const mockBeforeStart = jest.fn();
+jest.unstable_mockModule('#extensions', () => ({
+    extensions: {
+        seamVersion: 3,
+        options: [],
+        configSchema: {},
+        hooks: { beforeStart: mockBeforeStart },
+    },
 }));
 
 jest.unstable_mockModule('../lib/error-tracker.js', () => ({
@@ -327,6 +340,67 @@ describe('globals', () => {
             expect(settings.logger).toBeDefined();
         } finally {
             exitSpy.mockRestore();
+        }
+    });
+
+    test("init gives the build's startup step core's config check", async () => {
+        mockFsAccessSync.mockReturnValue(undefined);
+
+        const exitSpy = jest.spyOn(process, 'exit').mockImplementation(() => {});
+
+        try {
+            const settings = new Settings();
+            settings.config = config;
+
+            await settings.init();
+
+            expect(mockBeforeStart).toHaveBeenCalledTimes(1);
+            const [context] = mockBeforeStart.mock.calls[0];
+            expect(context.checkConfig).toBe(mockCheckConfigText);
+        } finally {
+            exitSpy.mockRestore();
+        }
+    });
+
+    test("on a config that is not valid, the startup step still gets core's config check", async () => {
+        // Under --on-invalid-config wait, a setup page needs the check most: the saved config
+        // is the one that is not valid.
+        mockFsAccessSync.mockReturnValue(undefined);
+        mockBeforeStart.mockClear();
+        const { verifyConfigFileSchema } = await import('../lib/config-file-verify.js');
+        verifyConfigFileSchema.mockResolvedValueOnce({
+            valid: false,
+            errors: [
+                { path: 'Butler-SOS.logLevel', line: 2, column: 13, message: 'is not valid.' },
+            ],
+        });
+
+        // Started with --on-invalid-config wait.
+        const { Command } = await import('commander');
+        const command = Command.getMockImplementation();
+        Command.mockImplementationOnce(() => ({
+            ...command(),
+            opts: jest.fn().mockReturnValue({ configfile: 'test.yaml', onInvalidConfig: 'wait' }),
+        }));
+
+        const exitSpy = jest.spyOn(process, 'exit').mockImplementation(() => {});
+        const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+        try {
+            const settings = new Settings();
+            settings.config = config;
+
+            await settings.init();
+
+            expect(exitSpy).not.toHaveBeenCalled();
+            expect(settings.configValid).toBe(false);
+            expect(mockBeforeStart).toHaveBeenCalledTimes(1);
+            const [context] = mockBeforeStart.mock.calls[0];
+            expect(context.configValid).toBe(false);
+            expect(context.checkConfig).toBe(mockCheckConfigText);
+        } finally {
+            exitSpy.mockRestore();
+            errorSpy.mockRestore();
         }
     });
 

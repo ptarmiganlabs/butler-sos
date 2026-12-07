@@ -138,6 +138,7 @@
  *     does not run on a config that is not valid.
  * @property {ConfigError[]} configErrors - As in {@link StartContext}. Always empty
  *     here.
+ * @property {CheckConfig|undefined} checkConfig - As in {@link StartContext}.
  * @property {{writePoints: (points: object[]) => Promise<void>}|undefined} influxdb - Writes points
  *     given as `{measurement, tags, fields, timestamp}` to the configured InfluxDB, whichever
  *     version, with core's batching and retries. See `src/lib/extension-writers.js`.
@@ -172,6 +173,28 @@
  *     `--on-invalid-config wait`, as otherwise Butler SOS exits on a config that is not valid.
  * @property {ConfigError[]} configErrors - What is wrong with the config, in the order of the
  *     file, frozen. Empty when `configValid` is true.
+ * @property {CheckConfig|undefined} checkConfig - Runs the config checks on settings that are not
+ *     saved yet, for example on a setup page before it saves them. It is there whether or not
+ *     `configValid` is true. Optional: added without a new seam version, so it is undefined in a
+ *     core that predates it, and an extension tests for it before calling it.
+ */
+
+/**
+ * Runs every check `--check-config` runs, on a config given as YAML text: the schema, including
+ * the settings this build contributes, then the application checks. Core's own config, and the
+ * file it was loaded from, are left as they are.
+ *
+ * It writes nothing to disk, prints and logs nothing, and never throws or exits: text that is not
+ * valid YAML comes back as a problem, with an excerpt of the text that leaves the values out. No
+ * secret's value appears in a problem or a warning. An app names host that cannot be looked up
+ * from here is a warning, not a problem, as under `--check-config`, and the lookup is given up on
+ * after 5 seconds.
+ *
+ * @callback CheckConfig
+ * @param {string} text - The whole config, as YAML text, as it would be saved.
+ * @returns {Promise<{valid: boolean, errors: ConfigError[], warnings: string[]}>} Whether the
+ *     config passes, every problem found in the order of the text (empty when `valid` is true),
+ *     and what `--check-config` would print as warnings, which do not make it invalid.
  */
 
 /**
@@ -183,6 +206,8 @@
  * @property {number|null} line - 1-based line in the config file, or null when not known.
  * @property {number|null} column - 1-based column in the config file, or null when not known.
  * @property {string} message - What is wrong and what is allowed.
+ * @property {string} [snippet] - From `checkConfig` only, for text that is not valid YAML: an
+ *     excerpt of the text around the problem, with the values left out.
  */
 
 /**
@@ -210,6 +235,7 @@ export const START_CONTEXT_KEYS = Object.freeze([
     'isSea',
     'configValid',
     'configErrors',
+    'checkConfig',
 ]);
 
 /**
@@ -357,10 +383,13 @@ export const readOnlyConfig = (config) =>
  * @param {object} settings - The globals singleton, part way through `init()`: config loaded,
  *     logging up, certificate paths resolved - or, on a config that is not valid, only the first
  *     two, with `configValid` false and `configErrors` set.
+ * @param {object} [services] - What core hands over beyond its settings. Passed in, because this
+ *     module imports nothing from the rest of Butler SOS.
+ * @param {CheckConfig} [services.checkConfig] - Core's config check on text.
  *
  * @returns {StartContext} The context, frozen.
  */
-export const createStartContext = (settings) =>
+export const createStartContext = (settings, { checkConfig } = {}) =>
     Object.freeze({
         config: readOnlyConfig(settings.config),
         certificates: Object.freeze({
@@ -378,6 +407,7 @@ export const createStartContext = (settings) =>
                 Object.freeze({ path, line, column, message })
             )
         ),
+        checkConfig: typeof checkConfig === 'function' ? checkConfig : undefined,
     });
 
 /**

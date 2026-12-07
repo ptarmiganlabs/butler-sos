@@ -4,7 +4,9 @@
  * Bumped only by a change that an existing description could not survive: a renamed property, a
  * changed signature, a property becoming required, or a hook core already calls gaining a new call
  * site. Adding an optional hook or an optional property costs nothing, because core ignores what it
- * does not recognise.
+ * does not recognise. The same goes for an optional property core adds to a hook's context, such
+ * as `checkConfig`: an extension written without it does not read it, and one that uses it tests
+ * for it, as a core of the same version may predate it.
  *
  * - 1: the first contract.
  * - 2: `beforeStart` is also called on a config that is not valid, under

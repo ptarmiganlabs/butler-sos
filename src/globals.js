@@ -23,6 +23,7 @@ import { initHostInfo } from './lib/globals/host-info.js';
 import { extensions } from '#extensions';
 import { createStartContext, isExpectedFailure, runBeforeStart } from './lib/extensions/apply.js';
 import { redactSensitivePatterns } from './lib/secret-patterns.js';
+import { checkConfigText } from './lib/config-file-verify.js';
 import { newRelicAccountsForLog } from './lib/util/new-relic-accounts.js';
 
 let instance = null;
@@ -148,7 +149,10 @@ export class Settings {
         // service, so a step that refuses to start stops Butler SOS before it touches anything.
         // The stock build has no step, and this does nothing.
         try {
-            await runBeforeStart(extensions, createStartContext(this));
+            await runBeforeStart(
+                extensions,
+                createStartContext(this, { checkConfig: checkConfigText })
+            );
         } catch (err) {
             if (isExpectedFailure(err)) {
                 // Redacted like every other fatal message: a step may fold an underlying error,
@@ -193,7 +197,10 @@ export class Settings {
         this.logger.info(`Using config file: ${this.configFile}`);
 
         try {
-            await runBeforeStart(extensions, createStartContext(this));
+            await runBeforeStart(
+                extensions,
+                createStartContext(this, { checkConfig: checkConfigText })
+            );
         } catch (err) {
             if (isExpectedFailure(err)) {
                 this.logger.error(redactSensitivePatterns(err.message ?? String(err)));
