@@ -6426,7 +6426,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## fastify-plugin 6.0.0
+## fastify-plugin 6.0.1
 
 - License: MIT
 - Source: https://github.com/fastify/fastify-plugin
