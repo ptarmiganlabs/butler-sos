@@ -7,13 +7,16 @@
 # Remove an entry once OSV-Scanner reports it as an unused ignore: the package has gone, been
 # fixed, or the advisory has been withdrawn.
 
-# deepmerge: prototype poisoning of the object mergeObject() returns (medium).
-# Every release from 4.2.0 is affected, up to 4.3.1, the latest, and no fix exists to move to.
-# Butler SOS has one copy, dev-only and not in the built binary:
-#   4.3.1 via jest -> @jest/core -> jest-config
-# It runs only as part of the test tooling, in CI and on developers' machines, merging the
-# repository's own Jest configuration.
+# glob: an absolute `ignore` pattern is silently dropped when the root or cwd path contains
+# braces, so a file meant to be excluded is returned (medium). Every release before 14.0.6 is
+# affected. The copy Butler SOS ships is 14.0.6. The two copies of 7.2.3 are dev-only and not in
+# the built binary:
+#   7.2.3 via @jest/transform -> babel-plugin-istanbul -> test-exclude (Jest's coverage)
+#   7.2.3 via jsdoc-to-markdown -> dmd -> file-set (`npm run build`, the source overview)
+# No release of test-exclude uses glob 14 yet (8.0.0, the latest, wants ^13.0.6), and Jest 30
+# still pulls in test-exclude 6. Both tools glob this repository's own files; the worst case is a
+# file left in a coverage report or the source overview.
 [[IgnoredVulns]]
-id = "GHSA-gcqx-w48m-w2h4"
-ignoreUntil = 2027-02-13
-reason = "deepmerge has no fixed release; the only copy is dev-only (jest-config) and not in the binary"
+id = "GHSA-c6wh-w8c3-cv3g"
+ignoreUntil = 2027-03-07
+reason = "glob before 14.0.6; the only copies (7.2.3) are dev-only (test-exclude, file-set) and not in the binary"
