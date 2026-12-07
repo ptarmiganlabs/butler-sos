@@ -1,5 +1,36 @@
 # Changelog
 
+## [15.7.0](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.6.1...butler-sos-v15.7.0) (2026-12-07)
+
+
+### Features
+
+* let an extension check config text before saving it ([95ae7ff](https://github.com/ptarmiganlabs/butler-sos/commit/95ae7ff8c64eeca463a60592f6beeaf37ae489b4)), closes [#1708](https://github.com/ptarmiganlabs/butler-sos/issues/1708)
+
+
+### Bug Fixes
+
+* hide credentials written in place of a section in the config report ([3d77f1e](https://github.com/ptarmiganlabs/butler-sos/commit/3d77f1ea115d57d4676b9192465598876b41c1fb))
+* tighten the config text check after review ([8805303](https://github.com/ptarmiganlabs/butler-sos/commit/8805303d168bc89eee45319d6ecd8d588ddbb050))
+
+
+### Miscellaneous
+
+* **deps:** bump actions/setup-node from 6.3.0 to 7.1.0 ([532cb36](https://github.com/ptarmiganlabs/butler-sos/commit/532cb366f66891c98c15b2be081b3c13800c9a53))
+* **deps:** bump minimatch from 11.0.9 to 11.0.10 ([90d3f4e](https://github.com/ptarmiganlabs/butler-sos/commit/90d3f4e833af21ea23ebeeb7be01aaada3cd7fd6))
+* regenerate third-party notices for minimatch 11.0.10 ([f7f9742](https://github.com/ptarmiganlabs/butler-sos/commit/f7f97429555cb718e1b25b653ddfbc290afb6681))
+
+
+### Refactoring
+
+* drop the await on the config schema validator ([0ac6c7f](https://github.com/ptarmiganlabs/butler-sos/commit/0ac6c7f71713f3609fdad28efb6905c5cb7b9342))
+
+
+### Documentation
+
+* say 15.6.0 still logs the secrets that 15.6.1 keeps out ([21da822](https://github.com/ptarmiganlabs/butler-sos/commit/21da8221d35dd7288c97c70d60ec90d997698bcb)), closes [#1546](https://github.com/ptarmiganlabs/butler-sos/issues/1546)
+* stage a note on credentials no longer shown in the config report ([3fc72ab](https://github.com/ptarmiganlabs/butler-sos/commit/3fc72abf2d1b82e0cb5ceef2b641ebf23916f102))
+
 ## [15.6.1](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.6.0...butler-sos-v15.6.1) (2026-12-06)
 
 
