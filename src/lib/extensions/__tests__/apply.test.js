@@ -227,6 +227,22 @@ describe('the start context', () => {
         expect(context.configErrors).toEqual([]);
     });
 
+    test("carries core's config check when core hands it over", () => {
+        const checkConfig = jest.fn();
+
+        expect(createStartContext(settings, { checkConfig }).checkConfig).toBe(checkConfig);
+    });
+
+    test('leaves the config check undefined, and keeps its key, when there is none', () => {
+        // Optional, so that an extension built for this seam version tests for it before calling.
+        for (const services of [undefined, {}, { checkConfig: 'not a function' }]) {
+            const context = createStartContext(settings, services);
+
+            expect(Object.keys(context)).toContain('checkConfig');
+            expect(context.checkConfig).toBeUndefined();
+        }
+    });
+
     test('says when the config is not valid, and carries its problems', () => {
         // Under --on-invalid-config wait the hook runs on a config it must not trust. It is told so,
         // and given the problems as the startup report prints them, without the file excerpt.
@@ -326,6 +342,7 @@ describe('the after-start context', () => {
         isSea: true,
         configValid: true,
         configErrors: Object.freeze([]),
+        checkConfig: undefined,
     });
 
     test('has the start context keys, then the writers, as the contract lists them', () => {
@@ -341,6 +358,13 @@ describe('the after-start context', () => {
         expect(context.config).toBe(start.config);
         expect(Object.isFrozen(context)).toBe(true);
         expect(Object.isFrozen(AFTER_START_CONTEXT_KEYS)).toBe(true);
+    });
+
+    test('carries the config check from the start context', () => {
+        const checkConfig = jest.fn();
+        const context = createAfterStartContext(Object.freeze({ ...start, checkConfig }), {});
+
+        expect(context.checkConfig).toBe(checkConfig);
     });
 
     test('leaves a writer undefined when its output is off, and keeps its key', () => {

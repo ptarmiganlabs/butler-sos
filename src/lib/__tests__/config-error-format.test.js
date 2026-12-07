@@ -52,6 +52,38 @@ const schema = {
                     type: 'object',
                     properties: { value: { type: 'string', enum: ['a', 'b'] } },
                 },
+                database: {
+                    type: 'object',
+                    properties: {
+                        name: { type: 'string' },
+                        auth: {
+                            type: 'object',
+                            properties: { password: { type: 'string' } },
+                        },
+                    },
+                },
+                pins: { type: 'array', items: { type: 'string', format: 'password' } },
+                store: {
+                    type: 'object',
+                    properties: {
+                        version: { type: 'number' },
+                        connection: {
+                            type: 'object',
+                            properties: { token: { type: 'string' } },
+                        },
+                    },
+                    // As the InfluxDB settings do: each version's branch says only that its
+                    // section is a section.
+                    allOf: [
+                        {
+                            if: { properties: { version: { const: 2 } } },
+                            then: {
+                                properties: { connection: { type: 'object' } },
+                                required: ['connection'],
+                            },
+                        },
+                    ],
+                },
                 serversToMonitor: {
                     type: 'object',
                     properties: {
@@ -134,6 +166,7 @@ function check(text, against = schema) {
     validate(data);
     return formatAjvErrors(validate.errors ?? [], {
         data,
+        schema: against,
         locate: createPositionLocator(text),
     });
 }
@@ -559,8 +592,103 @@ describe('config-error-format', () => {
             expect(problem.message).toBe('is a secret value (not shown), but must be text.');
         });
 
+        // A value written where a section or list of credentials belongs is likely to be one.
+        test.each([
+            [
+                "a server's headers",
+                ['  serversToMonitor:', '    servers:', '      - headers: Bearer 73519246'],
+                'Butler-SOS.serversToMonitor.servers[0].headers',
+            ],
+            ['a section with a credential in it', ['  database: 73519246'], 'Butler-SOS.database'],
+            [
+                'a section of credentials',
+                ['  database:', '    auth: admin:73519246'],
+                'Butler-SOS.database.auth',
+            ],
+            ['a list of credentials', ['  pins: 73519246'], 'Butler-SOS.pins'],
+            [
+                'a section a conditional defines without what is in it',
+                ['  store:', '    version: 2', '    connection: token 73519246'],
+                'Butler-SOS.store.connection',
+            ],
+        ])('a value given in place of %s is not shown', (_label, lines, setting) => {
+            const [problem] = check(yaml(...lines));
+            expect(problem.path).toBe(setting);
+            expect(problem.message).toMatch(/^is a secret value \(not shown\), but must be /);
+            expect(problem.message).not.toContain('73519246');
+        });
+
+        test('a section used under two settings is checked under each', () => {
+            // A contributed schema may reuse one section. Headers are credentials only under a
+            // server, so the copy under the other setting must not hide the one under a server.
+            const server = { type: 'object', properties: { headers: { type: 'object' } } };
+            const reused = {
+                type: 'object',
+                properties: {
+                    'Butler-SOS': {
+                        type: 'object',
+                        properties: {
+                            mirror: { type: 'object', properties: { entry: server } },
+                            serversToMonitor: {
+                                type: 'object',
+                                properties: { servers: { type: 'array', items: server } },
+                            },
+                        },
+                    },
+                },
+            };
+
+            const [problem] = check('Butler-SOS: Bearer 73519246\n', reused);
+            expect(problem.path).toBe('Butler-SOS');
+            expect(problem.message).toMatch(/^is a secret value \(not shown\), but must be /);
+        });
+
+        test('a setting named with digits is found where a conditional defines it', () => {
+            const byYear = {
+                type: 'object',
+                properties: {
+                    'Butler-SOS': {
+                        type: 'object',
+                        properties: {
+                            archive: {
+                                type: 'object',
+                                properties: {
+                                    version: { type: 'number' },
+                                    2024: {
+                                        type: 'object',
+                                        properties: { token: { type: 'string' } },
+                                    },
+                                },
+                                allOf: [
+                                    {
+                                        if: { properties: { version: { const: 2 } } },
+                                        then: {
+                                            properties: { 2024: { type: 'object' } },
+                                            required: ['2024'],
+                                        },
+                                    },
+                                ],
+                            },
+                        },
+                    },
+                },
+            };
+
+            const [problem] = check(
+                yaml('  archive:', '    version: 2', "    '2024': token 73519246"),
+                byYear
+            );
+            expect(problem.path).toBe('Butler-SOS.archive.2024');
+            expect(problem.message).toMatch(/^is a secret value \(not shown\), but must be /);
+            expect(problem.message).not.toContain('73519246');
+        });
+
         test('an ordinary setting still shows its value', () => {
             expect(check(yaml('  code: ab'))[0].message).toContain('"ab"');
+        });
+
+        test('a value in place of a section without credentials is still shown', () => {
+            expect(check(yaml('  heartbeat: on-the-hour'))[0].message).toContain('"on-the-hour"');
         });
     });
 

@@ -25,8 +25,8 @@ All three of these must be true:
    appeared in the console output, which a Windows service wrapper, Docker or a log collector may
    have captured.
 
-Affected versions: Butler SOS **9.10.0 to 15.5.1**, the versions that have custom headers. The fix
-is in the first release after 15.5.1.
+Affected versions: Butler SOS **9.10.0 to 15.6.0**, the versions that have custom headers. The fix
+is in 15.6.1.
 
 At `debug` level these lines are written on every health check of every server, so a debug log
 from a busy installation can hold the values thousands of times.

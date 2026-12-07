@@ -445,7 +445,7 @@ describe('config-file-verify', () => {
 
             const result = await verifyAppConfig(mockCfg);
             expect(result.valid).toBe(true);
-            expect(mockVerifyHost).toHaveBeenCalledWith('127.0.0.1', 4242);
+            expect(mockVerifyHost).toHaveBeenCalledWith('127.0.0.1', 4242, undefined, {});
             // Scoped to the appNames warning this test is about. A blanket "no warnings at
             // all" assertion also covered every unrelated warning verifyAppConfig may emit —
             // this config has an empty servers list, which is now reported separately.
@@ -511,7 +511,7 @@ describe('config-file-verify', () => {
 
             const result = await verifyAppConfig(mockCfg);
             expect(result.valid).toBe(true);
-            expect(mockVerifyHost).toHaveBeenCalledWith('127.0.0.1', 4242);
+            expect(mockVerifyHost).toHaveBeenCalledWith('127.0.0.1', 4242, undefined, {});
             expect(mockConsoleWarn).toHaveBeenCalledWith(
                 expect.stringContaining('could not reach 127.0.0.1:4242 during startup')
             );

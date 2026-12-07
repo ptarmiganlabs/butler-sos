@@ -32,16 +32,8 @@ import { setupUdpEventsStorage } from './udp-event.js';
 import { setupUdpQueueMetricsStorage } from './influxdb/index.js';
 import { logError } from './log-error.js';
 import { versionStampLine } from './util/version-report.js';
-import { extensions } from '#extensions';
-import {
-    createAfterStartContext,
-    createStartContext,
-    hasAfterStart,
-    runAfterStart,
-} from './extensions/apply.js';
-import { createExtensionWriters } from './extension-writers.js';
-import { redactSensitivePatterns } from './secret-patterns.js';
 import { startConfigFileWatch } from './config-reload.js';
+import { runExtensionAfterStart } from './extension-after-start.js';
 
 /**
  * Creates the HTTP servers Butler SOS sets up itself: Prometheus, Prometheus's Node.js metrics,
@@ -424,20 +416,5 @@ export async function startServices(globals, { reload } = {}) {
     // is up, and gets core's InfluxDB and MQTT outputs to write through. Butler SOS is running by
     // now, so a failure is reported and does not stop it. The stock build has no step, and builds
     // nothing for one. After a config reload it runs again, told what changed.
-    if (hasAfterStart(extensions)) {
-        await runAfterStart(
-            extensions,
-            createAfterStartContext(
-                createStartContext(globals),
-                createExtensionWriters(globals),
-                reload
-            ),
-            (err) =>
-                globals.logger.error(
-                    `EXTENSIONS: The step after startup failed, and Butler SOS carries on without it: ${redactSensitivePatterns(
-                        globals.getErrorMessage(err)
-                    )}`
-                )
-        );
-    }
+    await runExtensionAfterStart(globals, reload);
 }
