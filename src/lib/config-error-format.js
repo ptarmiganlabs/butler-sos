@@ -13,7 +13,7 @@
  *
  * The report goes to the console and from there into service and container logs, so it never
  * shows the value of a setting that holds a credential, and never shows the values in an excerpt
- * of the file: see {@link holdsSecret} and {@link yamlSyntaxProblem}.
+ * of the file: see {@link containsSecret} and {@link yamlSyntaxProblem}.
  */
 
 import { parseDocument, LineCounter, isMap, isSeq, isAlias, isScalar } from 'yaml';
@@ -177,6 +177,93 @@ export function toDottedPath(segments, data) {
  */
 function holdsSecret(path, schema) {
     return schema?.format === 'password' || schema?.writeOnly === true || isSecretConfigPath(path);
+}
+
+/** Schema keywords whose subschemas describe the same value. */
+const SAME_VALUE_KEYWORDS = ['allOf', 'anyOf', 'oneOf', 'then', 'else'];
+
+/**
+ * Tells whether a setting, or anything that belongs under it, holds a credential.
+ *
+ * A value written where a section or list belongs is shown in the report, and for a section of
+ * credentials it is likely to be one: a server's custom headers written as
+ * `headers: "Authorization: Bearer ..."`, or an InfluxDB `v2Config` given its token. So the
+ * value of such a setting is left out too.
+ *
+ * @param {string|null} path - The setting's dotted path.
+ * @param {object} [schema] - The setting's schema.
+ * @param {Set<object>} [ancestors] - The schemas on the way down to this one, guarding against a
+ *     cyclic schema. Only ancestors count: a schema used under two settings is looked at under
+ *     each, as a credential may be recognised by where it is.
+ * @returns {boolean} True when the value must not be shown.
+ */
+function containsSecret(path, schema, ancestors = new Set()) {
+    if (holdsSecret(path, schema)) return true;
+    // A section whose entries are credentials whatever they are called.
+    if (path && isSecretConfigPath(`${path}.x`)) return true;
+    if (!schema || typeof schema !== 'object' || ancestors.has(schema)) return false;
+    ancestors.add(schema);
+    try {
+        const sameValue = SAME_VALUE_KEYWORDS.flatMap((keyword) => schema[keyword] ?? []);
+        if (sameValue.some((branch) => containsSecret(path, branch, ancestors))) return true;
+
+        const children = Object.entries(schema.properties ?? {});
+        if (children.some(([key, child]) => containsSecret(`${path}.${key}`, child, ancestors))) {
+            return true;
+        }
+        return (
+            schema.items !== null &&
+            typeof schema.items === 'object' &&
+            containsSecret(`${path}[0]`, schema.items, ancestors)
+        );
+    } finally {
+        ancestors.delete(schema);
+    }
+}
+
+/**
+ * A schema node and every subschema that describes the same value: its `allOf`, `anyOf`,
+ * `oneOf`, `then` and `else` branches, and theirs.
+ *
+ * @param {object} node - The schema node.
+ * @param {Set<object>} seen - Nodes already listed, guarding against a cyclic schema.
+ * @returns {object[]} The node and its branches.
+ */
+function withBranches(node, seen) {
+    if (!node || typeof node !== 'object' || seen.has(node)) return [];
+    seen.add(node);
+    return [
+        node,
+        ...SAME_VALUE_KEYWORDS.flatMap((keyword) =>
+            [node[keyword] ?? []].flat().flatMap((branch) => withBranches(branch, seen))
+        ),
+    ];
+}
+
+/**
+ * Every place a schema defines the value at a position in the config.
+ *
+ * A setting can be defined more than once: a conditional's `then` may say only that it is a
+ * section, while the setting's own definition lists what is in it. An error reports the one that
+ * failed, so whether the setting holds a credential is decided from all of them.
+ *
+ * @param {object} [root] - The schema the config was checked against.
+ * @param {string[]} segments - The position, as from {@link pointerToSegments}.
+ * @returns {object[]} The definitions; none when the schema is not known.
+ */
+function definitionsAt(root, segments) {
+    let nodes = withBranches(root, new Set());
+    for (const segment of segments) {
+        const seen = new Set();
+        nodes = nodes.flatMap((node) => {
+            // A segment of digits is a list index, or the name of a setting spelled with digits.
+            const children = /^\d+$/.test(segment)
+                ? [node.items, node.properties?.[segment]]
+                : [node.properties?.[segment]];
+            return children.flatMap((child) => withBranches(child, seen));
+        });
+    }
+    return nodes;
 }
 
 /**
@@ -631,12 +718,13 @@ function alternativesMessage(error, found, branches) {
  * @param {object} error - An AJV error object.
  * @param {object} context - What the message is written from.
  * @param {unknown} context.data - The parsed config.
+ * @param {object} [context.schema] - The schema the config was checked against.
  * @param {Map<object, object[]>} context.branchErrors - From {@link foldBranches}.
  * @param {Map<object, object>} context.suggestions - From {@link findMisspellings}.
  * @returns {{segments: string[], path: string|null, message: string, found: string|null}} The
  *     setting the message is about, the message, and the value found in words, if it was used.
  */
-function messageFor(error, { data, branchErrors, suggestions }) {
+function messageFor(error, { data, schema, branchErrors, suggestions }) {
     const section = pointerToSegments(error.instancePath);
 
     if (error.keyword === 'additionalProperties') {
@@ -655,7 +743,9 @@ function messageFor(error, { data, branchErrors, suggestions }) {
     }
 
     const path = toDottedPath(section, data);
-    const secret = holdsSecret(path, error.parentSchema);
+    const secret =
+        containsSecret(path, error.parentSchema) ||
+        definitionsAt(schema, section).some((definition) => containsSecret(path, definition));
     const found = describeValue(error.data, secret);
     const message =
         error.keyword === 'anyOf' || error.keyword === 'oneOf'
@@ -680,10 +770,12 @@ function messageFor(error, { data, branchErrors, suggestions }) {
  * @param {object[]} errors - AJV's `validate.errors`, from a validator compiled with `verbose: true`.
  * @param {object} [options] - Options.
  * @param {unknown} [options.data] - The parsed config that was validated.
+ * @param {object} [options.schema] - The schema it was validated against, so that a setting
+ *     holding a credential is recognised wherever the schema defines it.
  * @param {Locator} [options.locate] - Position lookup, from {@link createPositionLocator}.
  * @returns {ConfigProblem[]} The problems, sorted by line.
  */
-export function formatAjvErrors(errors, { data, locate = () => null } = {}) {
+export function formatAjvErrors(errors, { data, schema, locate = () => null } = {}) {
     const { remaining, branchErrors } = foldBranches(
         (errors ?? []).filter((error) => error.keyword !== 'if')
     );
@@ -692,7 +784,7 @@ export function formatAjvErrors(errors, { data, locate = () => null } = {}) {
 
     const entries = distinct
         .filter((error) => !merged.has(error))
-        .map((error) => messageFor(error, { data, branchErrors, suggestions }));
+        .map((error) => messageFor(error, { data, schema, branchErrors, suggestions }));
 
     return groupBySetting(entries, locate);
 }
@@ -877,15 +969,22 @@ function excerpt(text, line, column) {
  * @param {Error & {reason?: string, mark?: {line: number, column: number}}} err - The error
  *     js-yaml threw.
  * @param {string} [text] - The file's contents, for the excerpt.
+ * @param {string} [subject] - What the config is called in the message: `file`, or `config` for
+ *     text that is not in a file.
  * @returns {ConfigProblem} The problem.
  */
-export function yamlSyntaxProblem(err, text) {
+export function yamlSyntaxProblem(err, text, subject = 'file') {
     const mark = err?.mark;
     const reason = err?.reason ?? err?.message ?? String(err);
     const line = typeof mark?.line === 'number' ? mark.line + 1 : null;
     const column = typeof mark?.column === 'number' ? mark.column + 1 : null;
 
-    const problem = { path: null, line, column, message: `The file is not valid YAML: ${reason}.` };
+    const problem = {
+        path: null,
+        line,
+        column,
+        message: `The ${subject} is not valid YAML: ${reason}.`,
+    };
     if (line !== null && typeof text === 'string') problem.snippet = excerpt(text, line, column);
     return problem;
 }
