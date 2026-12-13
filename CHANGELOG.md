@@ -1,5 +1,14 @@
 # Changelog
 
+## [15.7.1](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.7.0...butler-sos-v15.7.1) (2026-12-07)
+
+
+### Miscellaneous
+
+* **deps:** bump fastify-plugin from 6.0.0 to 6.0.1 ([17afbc4](https://github.com/ptarmiganlabs/butler-sos/commit/17afbc400495f8e9f747d41855eb891e7734b4dc))
+* regenerate third-party notices for fastify-plugin 6.0.1 ([1216e6a](https://github.com/ptarmiganlabs/butler-sos/commit/1216e6ad144a5b3d29caf6c0f858dbc5fcc0e685))
+* run the OSV scanner action at v2.7.1, like its reporter ([5a1f28f](https://github.com/ptarmiganlabs/butler-sos/commit/5a1f28f4950dc4b4fcedbbe61bf9ced321932a8d))
+
 ## [15.7.0](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.6.1...butler-sos-v15.7.0) (2026-12-07)
 
 
