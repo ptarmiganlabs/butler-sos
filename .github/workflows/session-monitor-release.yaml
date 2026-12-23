@@ -109,6 +109,8 @@ jobs:
     # The same environment, and so the same Entra federated credential, as ci.yaml's sign-win64:
     # its subject is the repository plus this environment name, not a workflow file.
     environment: release-signing
+    # Nothing a cache holds may reach this job: a cache is written by jobs that run npm code.
+    cache-mode: none
     permissions:
       id-token: write # the OIDC token azure/login exchanges for the signing credential
     steps:
@@ -176,6 +178,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 45
     environment: release-signing
+    cache-mode: none # as in sign-windows
     permissions:
       contents: read # the entitlements file, and nothing else, from the repository
     steps:
