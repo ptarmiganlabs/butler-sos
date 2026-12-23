@@ -26,6 +26,9 @@ const BUILD_SCRIPTS = readdirSync(scriptsDir).filter((name) =>
     /^(build-binary|insider-build|release)-.*\.(sh|ps1)$/.test(name)
 );
 
+// Stamps the insiders version, and leaves the build to release-macos.sh.
+const HANDS_OVER = 'insider-build-mac.sh';
+
 describe('the bundle options', () => {
     test('are the flags every build script passed before bundle.mjs existed', () => {
         expect(BUNDLE_OPTIONS).toEqual({
@@ -116,11 +119,20 @@ describe('the build scripts', () => {
         ]);
     });
 
-    test.each(BUILD_SCRIPTS)('%s bundles and injects through bundle.mjs', (name) => {
-        const source = readFileSync(join(scriptsDir, name), 'utf8');
+    test.each(BUILD_SCRIPTS.filter((name) => name !== HANDS_OVER))(
+        '%s bundles and injects through bundle.mjs',
+        (name) => {
+            const source = readFileSync(join(scriptsDir, name), 'utf8');
 
-        expect(source).toContain('node scripts/bundle.mjs bundle');
-        expect(source).toMatch(/node scripts\/bundle\.mjs inject /);
+            expect(source).toContain('node scripts/bundle.mjs bundle');
+            expect(source).toMatch(/node scripts\/bundle\.mjs inject /);
+        }
+    );
+
+    test(`${HANDS_OVER} builds with the release script`, () => {
+        const source = readFileSync(join(scriptsDir, HANDS_OVER), 'utf8');
+
+        expect(source.trimEnd()).toMatch(/\nexec bash scripts\/release-macos\.sh$/);
     });
 
     test.each(BUILD_SCRIPTS)('%s runs neither esbuild nor postject itself', (name) => {

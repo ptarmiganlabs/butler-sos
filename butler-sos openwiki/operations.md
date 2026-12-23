@@ -72,13 +72,15 @@ Release builds use separate scripts in `scripts/` with three tiers:
 
 ### macOS Signing
 
-macOS CI scripts (`insider-build-mac.sh`, `release-macos.sh`) perform:
+The macOS scripts (`insider-build-mac.sh`, `release-macos.sh`) only build. `.github/workflows/sign-macos.yaml`, which `ci.yaml` and `insiders-build.yaml` both call, does the rest in two jobs. Its `sign` job holds the Apple credentials and runs no repository code:
 
-1. **Keychain setup** — Create temporary keychain, import `.p12` certificate from `$MACOS_CERTIFICATE`
-2. **Codesign** — Uses `release-config/butler-sos.entitlements` with runtime options, deep/strict verification
-3. **Notarization** — Submit via `xcrun notarytool submit --wait`
+1. **Keychain setup** — Create a temporary keychain, import the `.p12` certificate and Apple's own certificates
+2. **Codesign** — Hardened runtime, timestamp and the entitlements written out in the workflow, then a check of the signature
+3. **Notarization** — Submit via `xcrun notarytool submit --wait`, and read Apple's verdict from the result
 
-The entitlements file (`release-config/butler-sos.entitlements`) grants permissions required for Node.js V8 JIT (`allow-jit`, `allow-unsigned-executable-memory`, `disable-executable-page-protection`).
+Its `package` job holds no credential. It zips the signed binary with the files that ship beside it, and runs the binary once, out of the zip.
+
+The entitlements include what Node.js needs for V8's JIT (`allow-jit`, `allow-unsigned-executable-memory`, `disable-executable-page-protection`).
 
 ### Windows Signing
 
@@ -104,4 +106,4 @@ Automated release PRs and changelog generation are configured via `release-pleas
 | `src/sea-config.json` | Static asset paths must match `static/` directory structure |
 | `src/bundle.js` | esbuild output is `build.cjs`; any changes should keep it as a minimal entry point |
 | Build scripts | All three platforms must be updated consistently |
-| `release-config/butler-sos.entitlements` | Entitlement changes require re-signing for all macOS builds |
+| `.github/workflows/sign-macos.yaml` | Its `sign` job must never check out the repository or run its code; entitlement changes need a signing rehearsal |

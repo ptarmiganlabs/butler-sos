@@ -223,7 +223,7 @@ jobs:
           security unlock-keychain -p "$MACOS_CI_KEYCHAIN_PWD" "$keychain"
           security import "$cert" -k "$keychain" -P "$MACOS_CERTIFICATE_PWD" -T /usr/bin/codesign
           # The Developer ID intermediate and Apple's root, so codesign can build the chain, as
-          # scripts/release-macos.sh does for Butler SOS.
+          # sign-macos.yaml does for Butler SOS.
           curl --proto '=https' -fsSL -o "$RUNNER_TEMP/DeveloperIDG2CA.cer" https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
           security import "$RUNNER_TEMP/DeveloperIDG2CA.cer" -k "$keychain"
           curl --proto '=https' -fsSL -o "$RUNNER_TEMP/AppleIncRootCertificate.cer" https://www.apple.com/appleca/AppleIncRootCertificate.cer
