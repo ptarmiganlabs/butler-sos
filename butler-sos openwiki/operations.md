@@ -68,7 +68,7 @@ Release builds use separate scripts in `scripts/` with three tiers:
 |---|---|---|---|
 | **Local dev** | `build-binary-*` | `butler-sos--local--DATE--SHA` | Ad-hoc (macOS only) |
 | **Insider (CI)** | `insider-build-*` | `butler-sos--platform--GITHUB_SHA.zip` | Full (macOS: codesign + notarize) |
-| **Release (CI)** | `release-*` | `butler-sos-VERSION-platform.zip` | Full (macOS: codesign + notarize) |
+| **Release (CI)** | `release-*` | `butler-sos-VERSION-platform.zip` | Full (macOS: codesign + notarize; Windows: Azure Artifact Signing) |
 
 ### macOS Signing
 
@@ -84,7 +84,15 @@ The entitlements include what Node.js needs for V8's JIT (`allow-jit`, `allow-un
 
 ### Windows Signing
 
-Windows CI scripts use `signtool.exe` to remove the Authenticode signature from the copied `node.exe` before SEA blob injection. The signing commands are currently commented out, with a TODO noting the dual-signing sequence (SHA-1 then SHA-256) no longer matches current signtool behavior.
+Windows CI scripts use `signtool.exe` to remove the Authenticode signature from the copied `node.exe` before SEA blob injection. They sign nothing themselves, and an insiders build ships unsigned. A release is signed in three jobs in `.github/workflows/ci.yaml`:
+
+1. **`build-win64`** — Runs `release-win.ps1`. It runs npm code and holds no credential
+2. **`sign-win64`** — Signs the binary through Azure Artifact Signing, checks the signature and reports the SHA-256 of what it signed. It runs no repository code
+3. **`publish-win64`** — Zips the signed binary with the files that ship beside it, and attaches the zip to the release only if it holds the binary that was signed
+
+### Linux
+
+The Linux binary is not signed. `build-linux-x64` runs `release-linux.sh` and can only read the repository. `publish-linux-x64` runs none of its code, and attaches the zip to the release only if it is the one the first job made.
 
 ### Release-Please
 
@@ -107,3 +115,4 @@ Automated release PRs and changelog generation are configured via `release-pleas
 | `src/bundle.js` | esbuild output is `build.cjs`; any changes should keep it as a minimal entry point |
 | Build scripts | All three platforms must be updated consistently |
 | `.github/workflows/sign-macos.yaml` | Its `sign` job must never check out the repository or run its code; entitlement changes need a signing rehearsal |
+| `.github/workflows/ci.yaml` | Its `sign-*` and `publish-*` jobs must never check out the repository or run its code; changes to the build and signing jobs need a signing rehearsal |

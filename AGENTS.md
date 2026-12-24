@@ -107,8 +107,9 @@ still miss the point.
 - **The Windows binary is signed through Azure Artifact Signing**, in three ci jobs on
   GitHub-hosted runners: `build-win64` builds it unsigned, `sign-win64` signs it and holds the
   only credential (the `release-signing` environment, which admits `master` alone), and
-  `publish-win64` zips and attaches it. Never add a checkout, npm or `./scripts` step to
-  `sign-win64`. To prove signing works without releasing anything:
+  `publish-win64` zips it, checks that the zip holds the binary that was signed, and attaches it.
+  Never add a checkout, npm or `./scripts` step to `sign-win64`. To prove signing works without
+  releasing anything:
   `gh workflow run ci.yaml --ref master -f rehearse_signing=true`.
 - **The macOS binary is signed the same way**, in ci's `build-macos-arm64`, `sign-macos-arm64`
   and `publish-macos-arm64`. The middle one calls `sign-macos.yaml`, which insiders-build calls
@@ -116,13 +117,19 @@ still miss the point.
   in the same `release-signing` environment. The same rule holds for it: no checkout, no npm, no
   `./scripts`. What it needs, the entitlements included, is written out in the workflow.
   `scripts/release-macos.sh` only builds. The rehearsal above covers macOS as well.
+- **The Linux binary is not signed**, and is still built and attached by two ci jobs.
+  `build-linux-x64` runs npm code and can only read. `publish-linux-x64` can change the release, and
+  attaches the zip only if it is the one the first job made. The rehearsal runs the first of them.
+- **No `publish-*` job may check out the repository, or run npm or `./scripts`.** They can write to
+  the repository, and a rehearsal skips them: `scripts/__tests__/release-jobs.test.js` and
+  `macos-signing.test.js` run their shell instead.
 - **Every signing job runs on a GitHub-hosted runner.** Do not move one to a self-hosted runner:
   the runner groups do not admit public repositories, and the job waits until one is opened by
   hand.
 - **If a release job fails, use "Re-run failed jobs", within 30 days.** "Re-run all jobs" builds
   nothing: release-please finds the release already made and reports no new one, so every job
-  that waits for it is skipped. The Windows and macOS artifacts are kept 30 days on release runs
-  so that the signing and publishing jobs can still be re-run on their own.
+  that waits for it is skipped. The build artifacts are kept 30 days on release runs so that the
+  signing and publishing jobs can still be re-run on their own.
 - **Never re-run a release job after the release is published** unless its upload step sets
   `omitDraftDuringUpdate: true`. One that sets only `draft: true` turns the release back into a
   draft.
