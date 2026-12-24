@@ -89,9 +89,9 @@ still miss the point.
 
 - **Releases are drafts, tagged as they are made** (`"draft": true` and
   `"force-tag-creation": true` in `release-please-config.json`). Merging the release pull
-  request creates the draft and the tag `butler-sos-vX.Y.Z` together, and ci's build jobs
-  attach the SBOM and the Linux, macOS and Windows zips. So a tag does not mean a release is
-  out; ask the release: `gh release view butler-sos-vX.Y.Z --json isDraft`.
+  request creates the draft and the tag `butler-sos-vX.Y.Z` together, and ci's `publish-*`
+  jobs attach the SBOM and the Linux, macOS and Windows zips. So a tag does not mean a release
+  is out; ask the release: `gh release view butler-sos-vX.Y.Z --json isDraft`.
 - **Publishing the draft is what ships it.** `docker-image-build.yaml` (Docker Hub, including
   `latest`) and `virus-scan.yaml` run on `release: published`. Keep them there: moved to a tag
   push, they would run for a draft nobody has published.
@@ -120,9 +120,14 @@ still miss the point.
 - **The Linux binary is not signed**, and is still built and attached by two ci jobs.
   `build-linux-x64` runs npm code and can only read. `publish-linux-x64` can change the release, and
   attaches the zip only if it is the one the first job made. The rehearsal runs the first of them.
-- **No `publish-*` job may check out the repository, or run npm or `./scripts`.** They can write to
-  the repository, and a rehearsal skips them: `scripts/__tests__/release-jobs.test.js` and
-  `macos-signing.test.js` run their shell instead.
+- **The SBOM is made and attached the same way**, by `build-sbom` and `publish-sbom`. The first runs
+  Microsoft's `sbom-tool` in the one version that `ci.yaml` pins, and only if the download has the
+  hash written there. To move to another version, change `SBOM_TOOL_VERSION` and `SBOM_TOOL_SHA256`
+  together, and run the rehearsal.
+- **No `publish-*` job may check out the repository, run npm or `./scripts`, or download a tool, and
+  a job that does check it out may only read.** The publishing jobs can write to the repository, and
+  a rehearsal skips them: `scripts/__tests__/release-jobs.test.js` and `macos-signing.test.js` run
+  their shell instead.
 - **Every signing job runs on a GitHub-hosted runner.** Do not move one to a self-hosted runner:
   the runner groups do not admit public repositories, and the job waits until one is opened by
   hand.

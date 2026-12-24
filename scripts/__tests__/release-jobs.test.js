@@ -17,12 +17,12 @@ import { fileURLToPath } from 'node:url';
 import { load } from 'js-yaml';
 
 /**
- * Guards how a release's zips get from the jobs that build them to the release: no job both runs npm
+ * Guards how a release's files get from the jobs that build them to the release: no job both runs npm
  * code and can change a release, and what is attached is what was built or signed.
  *
  * The wiring is read from the workflow. The steps' own shell is taken out of it and run in a
- * temporary directory. macOS has its own tests, in macos-signing.test.js, and where the platforms
- * do the same thing these compare with macOS rather than spell it out again.
+ * temporary directory. macOS has its own tests, in macos-signing.test.js, and where the others do the
+ * same thing these compare with macOS rather than spell it out again.
  *
  * A signing rehearsal does not run the publishing jobs. Without these tests, a release would be the
  * first run to show a mistake in them.
@@ -36,7 +36,9 @@ const { jobs } = readWorkflow('ci.yaml');
 const stepOf = (id, stepName) => jobs[id].steps.find(({ name }) => name === stepName);
 const stepsOf = (id) => jobs[id].steps.map(({ name, uses }) => [name, uses?.split('@')[0]]);
 const usesOf = (id, action) =>
-    jobs[id].steps.filter(({ uses }) => uses?.startsWith(`${action}@`)).map((step) => step.with);
+    (jobs[id].steps ?? [])
+        .filter(({ uses }) => uses?.startsWith(`${action}@`))
+        .map((step) => step.with);
 
 const sha256 = (content) => createHash('sha256').update(content).digest('hex');
 const describePosix = process.platform === 'win32' ? describe.skip : describe;
@@ -51,34 +53,52 @@ test('an insiders build gives its scripts no token', () => {
     ]);
 });
 
-// The platform as its jobs name it, the end of its zip's name, and the job its publishing waits for.
-const PLATFORMS = [
-    { platform: 'linux-x64', zip: 'linux-x64', before: 'build-linux-x64' },
-    { platform: 'win64', zip: 'win', before: 'sign-win64' },
+// npm packages run in these jobs, so what the job can do is what any of them can do.
+const checkingOut = Object.keys(jobs).filter((id) => usesOf(id, 'actions/checkout').length > 0);
+
+test.each(checkingOut)('%s runs repository code: it can only read, and has no secret', (id) => {
+    expect(jobs[id].permissions).toEqual({ contents: 'read' });
+    expect(JSON.stringify(jobs[id])).not.toMatch(/\bsecrets\b|github\.token/);
+});
+
+const VERSION = '${{ needs.release-please.outputs.release_version }}';
+const zipNamed = (end) => ({
+    install: 'npm ci --ignore-scripts',
+    env: { ZIP_NAME: `butler-sos-${VERSION}-${end}.zip` },
+    file: './${{ env.ZIP_NAME }}',
+});
+
+// What a release holds besides the macOS zip, by the name its jobs have for it, and the job that its
+// publishing waits for.
+const ASSETS = [
+    { asset: 'linux-x64', before: 'build-linux-x64', ...zipNamed('linux-x64') },
+    { asset: 'win64', before: 'sign-win64', ...zipNamed('win') },
+    {
+        asset: 'sbom',
+        before: 'build-sbom',
+        install: 'npm ci --omit=dev --ignore-scripts',
+        env: undefined,
+        file: './manifest.spdx.json',
+    },
 ];
 
-describe.each(PLATFORMS)('$platform', ({ platform, zip, before }) => {
-    const build = `build-${platform}`;
-    const publish = `publish-${platform}`;
-
-    test('is built by a job that can only read', () => {
-        expect(jobs[build].permissions).toEqual({ contents: 'read' });
-        expect(JSON.stringify(jobs[build])).not.toMatch(/\bsecrets\b|github\.token/);
-    });
+describe.each(ASSETS)('$asset', ({ asset, before, install, env, file }) => {
+    const build = `build-${asset}`;
+    const publish = `publish-${asset}`;
 
     test('is built when the macOS binary is, from the same commit, with no cache', () => {
         expect(jobs[build].if).toBe(jobs['build-macos-arm64'].if);
         for (const action of ['actions/checkout', 'actions/setup-node']) {
             expect(usesOf(build, action)).toEqual(usesOf('build-macos-arm64', action));
         }
-        expect(stepOf(build, 'Install dependencies').run).toBe('npm ci --ignore-scripts');
+        expect(stepOf(build, 'Install dependencies').run).toBe(install);
     });
 
-    test('is published by a job that runs no repository code', () => {
+    test('is published by a job that runs neither repository code nor a download', () => {
         expect(jobs[publish].permissions.contents).toBe('write');
         for (const { run = '', uses = '' } of jobs[publish].steps) {
             expect(uses).not.toMatch(/^actions\/(checkout|setup-node)@|^\.\//);
-            expect(run).not.toMatch(/\b(npm|npx|node)\b|\bscripts\//);
+            expect(run).not.toMatch(/\b(npm|npx|node|curl)\b|\bscripts\//);
         }
     });
 
@@ -93,12 +113,10 @@ describe.each(PLATFORMS)('$platform', ({ platform, zip, before }) => {
     });
 
     test('is attached under its own name, the way the macOS zip is', () => {
-        const release = 'needs.release-please.outputs.release_version';
+        const [macOs] = usesOf('publish-macos-arm64', 'ncipollo/release-action');
 
-        expect(jobs[publish].env).toEqual({ ZIP_NAME: `butler-sos-\${{ ${release} }}-${zip}.zip` });
-        expect(usesOf(publish, 'ncipollo/release-action')).toEqual(
-            usesOf('publish-macos-arm64', 'ncipollo/release-action')
-        );
+        expect(jobs[publish].env).toEqual(env);
+        expect(usesOf(publish, 'ncipollo/release-action')).toEqual([{ ...macOs, artifacts: file }]);
     });
 
     test('has jobs that end in the end, and at an upload that finds nothing', () => {
@@ -110,50 +128,82 @@ describe.each(PLATFORMS)('$platform', ({ platform, zip, before }) => {
     });
 });
 
-describe('the Linux zip', () => {
+// What gets no signature is built by one job and published by the next. The artifact takes it there,
+// and file and given are what the second job then has, on disk and in its environment, for 1.2.3.
+const UNSIGNED = [
+    {
+        asset: 'linux-x64',
+        what: 'zip',
+        artifact: {
+            name: 'butler-sos-${{ env.RELEASE_VERSION }}-linux-x64.zip',
+            path: 'butler-sos-${{ env.RELEASE_VERSION }}-linux-x64.zip',
+        },
+        download: '${{ env.ZIP_NAME }}',
+        file: 'butler-sos-1.2.3-linux-x64.zip',
+        given: { ZIP_NAME: 'butler-sos-1.2.3-linux-x64.zip' },
+    },
+    {
+        asset: 'sbom',
+        what: 'SBOM',
+        artifact: {
+            name: 'sbom-${{ env.RELEASE_VERSION }}',
+            path: 'build/_manifest/spdx_2.2/manifest.spdx.json',
+        },
+        download: `sbom-${VERSION}`,
+        file: 'manifest.spdx.json',
+        given: {},
+    },
+];
+
+describe.each(UNSIGNED)('$asset, unsigned', ({ asset, what, artifact, download }) => {
+    const build = `build-${asset}`;
+    const publish = `publish-${asset}`;
+
     test('is built and published in these steps and no others', () => {
-        expect(stepsOf('build-linux-x64')).toEqual([
+        expect(stepsOf(build)).toEqual([
             ['Checkout the commit being built', 'actions/checkout'],
             ['Setup Node.js', 'actions/setup-node'],
             ['Verify the checkout is the version being released', undefined],
             ['Install dependencies', undefined],
-            ['Build the zip', undefined],
-            ['Upload the zip', 'actions/upload-artifact'],
+            [`Build the ${what}`, undefined],
+            [`Upload the ${what}`, 'actions/upload-artifact'],
         ]);
-        expect(stepsOf('publish-linux-x64')).toEqual([
-            ['Download the zip', 'actions/download-artifact'],
-            ['Verify the zip is the one the build job made', undefined],
+        expect(stepsOf(publish)).toEqual([
+            [`Download the ${what}`, 'actions/download-artifact'],
+            [`Verify the ${what} is the one the build job made`, undefined],
             ['Attach to the release', 'ncipollo/release-action'],
         ]);
-        for (const step of jobs['publish-linux-x64'].steps) {
+        for (const step of jobs[publish].steps) {
             expect(step).not.toHaveProperty('if');
             expect(step).not.toHaveProperty('continue-on-error');
         }
     });
 
     test('is compared with the one the build job reported', () => {
-        expect(jobs['build-linux-x64'].outputs).toEqual({
-            sha256: '${{ steps.build.outputs.sha256 }}',
+        expect(jobs[build].outputs).toEqual({ sha256: '${{ steps.build.outputs.sha256 }}' });
+        expect(stepOf(build, `Build the ${what}`).id).toBe('build');
+        expect(stepOf(publish, `Verify the ${what} is the one the build job made`).env).toEqual({
+            BUILT: `\${{ needs.${build}.outputs.sha256 }}`,
         });
-        expect(stepOf('build-linux-x64', 'Build the zip').id).toBe('build');
-        expect(
-            stepOf('publish-linux-x64', 'Verify the zip is the one the build job made').env
-        ).toEqual({ BUILT: '${{ needs.build-linux-x64.outputs.sha256 }}' });
     });
 
     test('has the version of the release in its name, and in a rehearsal the commit', () => {
         const version = "release_version || format('rehearsal-{0}', github.sha)";
-        const name = 'butler-sos-${{ env.RELEASE_VERSION }}-linux-x64.zip';
 
-        expect(jobs['build-linux-x64'].env).toEqual({
+        expect(jobs[build].env).toEqual({
             RELEASE_VERSION: `\${{ needs.release-please.outputs.${version} }}`,
         });
-        expect(usesOf('build-linux-x64', 'actions/upload-artifact')).toEqual([
-            expect.objectContaining({ name, path: name }),
+        expect(usesOf(build, 'actions/upload-artifact')).toEqual([
+            expect.objectContaining(artifact),
         ]);
-        expect(usesOf('publish-linux-x64', 'actions/download-artifact')).toEqual([
-            { name: '${{ env.ZIP_NAME }}' },
-        ]);
+        expect(usesOf(publish, 'actions/download-artifact')).toEqual([{ name: download }]);
+    });
+});
+
+test('the SBOM is made by one version of sbom-tool, known by its hash', () => {
+    expect(stepOf('build-sbom', 'Build the SBOM').env).toEqual({
+        SBOM_TOOL_VERSION: expect.stringMatching(/^v\d+\.\d+\.\d+$/),
+        SBOM_TOOL_SHA256: expect.stringMatching(/^[0-9a-f]{64}$/),
     });
 });
 
@@ -203,6 +253,7 @@ describePosix("the steps' own shell", () => {
 
     beforeEach(() => {
         dir = mkdtempSync(join(tmpdir(), 'butler-sos-release-'));
+        mkdirSync(join(dir, 'temp'));
         lay({
             // Only where there is no sha256sum, as on an older Mac: it comes last on the PATH.
             'bin/sha256sum': '#!/bin/bash\nexec shasum -a 256 "$@"\n',
@@ -242,6 +293,7 @@ describePosix("the steps' own shell", () => {
                 HOME: dir,
                 GITHUB_OUTPUT: join(dir, 'output'),
                 GITHUB_STEP_SUMMARY: join(dir, 'summary'),
+                RUNNER_TEMP: join(dir, 'temp'),
                 ...env,
             },
         });
@@ -312,40 +364,116 @@ describePosix("the steps' own shell", () => {
             expect(build('1.2.3').status).not.toBe(0);
             expect(reported()).toBe('');
         });
+    });
+
+    describe('building the SBOM', () => {
+        // Stands in for sbom-tool: makes the SBOM where the real one does, below the folder that it is
+        // given and that has to be there, and writes in it what it was asked.
+        const TOOL = [
+            '#!/bin/bash',
+            '[[ "$1 $2" == "generate -b" && -d "$3" ]] || exit 1',
+            'mkdir -p "$3/_manifest/spdx_2.2"',
+            'echo "$*" > "$3/_manifest/spdx_2.2/manifest.spdx.json"',
+            '',
+        ].join('\n');
+
+        /**
+         * Builds the SBOM of a version with a tool that is pinned as v4.5.6.
+         *
+         * @param {string} served - What the download gives.
+         * @param {object} [options] - What else to change.
+         * @param {string} [options.version] - The version, or what a rehearsal has in its place.
+         * @param {string} [options.pinned] - The tool whose hash is the pinned one.
+         * @returns {{status: number, output: string}} How it ended, and what it said.
+         */
+        function build(served, { version = '1.2.3', pinned = TOOL } = {}) {
+            lay({
+                served,
+                // Instead of the network. The address comes last, and the file to write after -o.
+                'first/curl': [
+                    '#!/bin/bash',
+                    'echo "${!#}" > address',
+                    'while [[ "$1" != -o ]]; do shift; done',
+                    '[[ -s served ]] && cp served "$2" && chmod -x "$2"',
+                    '',
+                ].join('\n'),
+            });
+            return runStep('build-sbom', 'Build the SBOM', {
+                RELEASE_VERSION: version,
+                SBOM_TOOL_VERSION: 'v4.5.6',
+                SBOM_TOOL_SHA256: sha256(pinned),
+            });
+        }
+
+        test.each(['1.2.3', 'rehearsal-d879090'])(
+            'reports the SBOM that the pinned tool makes for %s, and uploads that one',
+            (version) => {
+                const [{ path }] = usesOf('build-sbom', 'actions/upload-artifact');
+
+                expect(build(TOOL, { version })).toMatchObject({ status: 0 });
+                expect(readFileSync(join(dir, 'address'), 'utf8')).toBe(
+                    'https://github.com/microsoft/sbom-tool/releases/download/v4.5.6/sbom-tool-linux-x64\n'
+                );
+                const sbom = readFileSync(join(dir, path), 'utf8');
+                expect(sbom).toContain(` -bc . -pn butler-sos -pv ${version} -ps Ptarmigan Labs `);
+                expect(reported()).toBe(`sha256=${sha256(sbom)}\n`);
+            }
+        );
+
+        test('does not run a download that is not the pinned tool', () => {
+            expect(build(`${TOOL}# changed\n`)).toMatchObject({
+                status: 1,
+                output: expect.stringContaining('Refusing to run'),
+            });
+            expect(existsSync(join(dir, 'build'))).toBe(false);
+            expect(reported()).toBe('');
+        });
+
+        test('stops when there is nothing to download', () => {
+            expect(build('').status).not.toBe(0);
+            expect(reported()).toBe('');
+        });
 
         test.each([
-            ['builds the version being released', '1.2.3', 0],
-            ['refuses to build another', '1.2.4', 1],
+            ['fails', `${TOOL}exit 3\n`],
+            ['leaves no SBOM', '#!/bin/bash\n'],
+        ])('stops when the tool %s', (_, tool) => {
+            expect(build(tool, { pinned: tool }).status).not.toBe(0);
+            expect(reported()).toBe('');
+        });
+    });
+
+    describe.each(UNSIGNED)('the jobs of $asset', ({ asset, what, file, given }) => {
+        const verify = (built) =>
+            runStep(`publish-${asset}`, `Verify the ${what} is the one the build job made`, {
+                ...given,
+                BUILT: built,
+            });
+
+        test.each([
+            ['build the version being released', '1.2.3', 0],
+            ['refuse to build another', '1.2.4', 1],
         ])('%s', (_, version, status) => {
             lay({ 'package.json': JSON.stringify({ version }) });
 
             expect(
-                runStep('build-linux-x64', 'Verify the checkout is the version being released', {
+                runStep(`build-${asset}`, 'Verify the checkout is the version being released', {
                     RELEASE_VERSION: '1.2.3',
                 })
             ).toMatchObject({ status });
         });
-    });
 
-    describe('publishing the Linux zip', () => {
-        const ZIP_NAME = 'butler-sos-1.2.3-linux-x64.zip';
-        const verify = (built) =>
-            runStep('publish-linux-x64', 'Verify the zip is the one the build job made', {
-                ZIP_NAME,
-                BUILT: built,
-            });
+        test('publish what was built', () => {
+            lay({ [file]: what });
 
-        test('goes on with the zip that was built', () => {
-            lay({ [ZIP_NAME]: 'the zip' });
-
-            expect(verify(sha256('the zip'))).toMatchObject({ status: 0 });
+            expect(verify(sha256(what))).toMatchObject({ status: 0 });
         });
 
         test.each([
-            ['another zip', sha256('another')],
-            ['any zip when the build job reported nothing', ''],
-        ])('refuses %s', (_, built) => {
-            lay({ [ZIP_NAME]: 'the zip' });
+            ['anything else', sha256('another')],
+            ['anything when the build job reported nothing', ''],
+        ])('refuse to publish %s', (_, built) => {
+            lay({ [file]: what });
 
             expect(verify(built)).toMatchObject({
                 status: 1,
@@ -353,7 +481,7 @@ describePosix("the steps' own shell", () => {
             });
         });
 
-        test('stops when there is no zip', () => {
+        test('stop when there is nothing to publish', () => {
             expect(verify('').status).not.toBe(0);
             expect(verify(sha256('')).status).not.toBe(0);
         });
