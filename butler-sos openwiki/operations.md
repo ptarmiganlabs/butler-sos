@@ -94,6 +94,10 @@ Windows CI scripts use `signtool.exe` to remove the Authenticode signature from 
 
 The Linux binary is not signed. `build-linux-x64` runs `release-linux.sh` and can only read the repository. `publish-linux-x64` runs none of its code, and attaches the zip to the release only if it is the one the first job made.
 
+### SBOM
+
+`build-sbom` makes `manifest.spdx.json` with one pinned version of Microsoft's `sbom-tool`, whose hash it checks before running it, and can only read the repository. `publish-sbom` attaches it to the release only if it is the one the first job made.
+
 ### Release-Please
 
 Automated release PRs and changelog generation are configured via `release-please-config.json`:

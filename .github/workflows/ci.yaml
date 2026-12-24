@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       rehearse_signing:
-        description: Build the release binaries from this commit, sign the Windows and macOS ones, and release nothing
+        description: Build the release binaries and the SBOM from this commit, sign the Windows and macOS binaries, and release nothing
         type: boolean
         default: false
   push:
@@ -14,7 +14,7 @@ jobs:
   release-please:
     # A signing rehearsal must not cut a release on the way. Skipping release-please also skips
     # every job that waits for its releases_created output, so a rehearsal runs only the jobs that
-    # build and sign the binaries, which say so explicitly.
+    # build and sign, which say so explicitly.
     if: ${{ !inputs.rehearse_signing }}
     permissions: {}
     runs-on: ubuntu-latest
@@ -67,73 +67,150 @@ jobs:
       #     echo "patch           : ${{ steps.release.outputs['patch'] }}"
       #     echo "sha             : ${{ steps.release.outputs['sha'] }}"
 
-  sbom-build:
-    permissions:
-      contents: write
+  # ------------------------------------------------------------------
+  # The SBOM, in two jobs:
+  #
+  #   build-sbom    the npm packages and a downloaded tool, and only read access  -> the SBOM
+  #   publish-sbom  neither, and the write access                                 -> attached to the release
+  #
+  # The Linux zip is split the same way, below, and for the same reason. A signing rehearsal runs the
+  # first of the two.
+  # ------------------------------------------------------------------
+  build-sbom:
     needs: release-please
+    # !cancelled() for the reason build-win64 gives.
+    if: >-
+      !cancelled()
+      && (needs.release-please.outputs.releases_created == 'true'
+          || (github.event_name == 'workflow_dispatch' && inputs.rehearse_signing))
     runs-on: ubuntu-latest
-
-    if: needs.release-please.outputs.releases_created == 'true'
+    timeout-minutes: 15
+    permissions:
+      contents: read # checkout only
+    outputs:
+      sha256: ${{ steps.build.outputs.sha256 }}
     env:
-      DIST_FILE_NAME: butler-sos
-
+      # A rehearsal has no version, so its SBOM is named for the commit.
+      RELEASE_VERSION: ${{ needs.release-please.outputs.release_version || format('rehearsal-{0}', github.sha) }}
     steps:
-      - name: Checkout the released commit
+      # A release builds the released commit, never github.sha, so that every asset of a release
+      # is built from the same commit. A rehearsal has no release, so it builds the commit it was
+      # started on.
+      - name: Checkout the commit being built
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          # The commit release-please released, not github.sha, so that every asset of a release
-          # is built from the same commit as the Windows binary is.
-          ref: ${{ needs.release-please.outputs.release_sha }}
+          ref: ${{ needs.release-please.outputs.releases_created == 'true' && needs.release-please.outputs.release_sha || github.sha }}
           persist-credentials: false
 
+      # No npm cache, as in build-linux-x64.
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
           # The newest 24.x, not whichever one this runner has cached.
           check-latest: true
-          cache: npm
+
+      - name: Verify the checkout is the version being released
+        if: needs.release-please.outputs.releases_created == 'true'
+        run: |
+          actual=$(node -p "require('./package.json').version")
+          echo "release-please : $RELEASE_VERSION"
+          echo "package.json   : $actual"
+          if [ "$actual" != "$RELEASE_VERSION" ]; then
+            echo "::error::Refusing to build: package.json says $actual, but the release is $RELEASE_VERSION."
+            exit 1
+          fi
 
       - name: Install dependencies
+        run: npm ci --omit=dev --ignore-scripts
+
+      # sbom-tool is pinned, and checked before it runs, instead of being whatever releases/latest
+      # serves on the day. Change the two values together. The digest is the one GitHub reports:
+      #
+      #   gh api repos/microsoft/sbom-tool/releases/tags/<version> \
+      #     --jq '.assets[] | select(.name == "sbom-tool-linux-x64").digest'
+      #
+      # The digest of the SBOM is how publish-sbom knows that the one it gets is this one.
+      - name: Build the SBOM
+        id: build
+        shell: bash
+        env:
+          SBOM_TOOL_VERSION: v4.1.5
+          SBOM_TOOL_SHA256: bf5d4f99bc98c119d549d08fc02ae92598a7a42772f17317c01031a92632e05b
         run: |
-          npm ci --omit=dev --ignore-scripts
+          tool="$RUNNER_TEMP/sbom-tool"
+          curl --proto-redir '=https' -fsSL -o "$tool" \
+            "https://github.com/microsoft/sbom-tool/releases/download/$SBOM_TOOL_VERSION/sbom-tool-linux-x64"
+          actual=$(sha256sum "$tool" | cut -d ' ' -f 1)
+          echo "pinned    : $SBOM_TOOL_SHA256"
+          echo "downloaded: $actual"
+          if [ "$actual" != "$SBOM_TOOL_SHA256" ]; then
+            echo "::error::Refusing to run sbom-tool $SBOM_TOOL_VERSION: the download is not the pinned one."
+            exit 1
+          fi
+          chmod +x "$tool"
 
-      - name: Generate SBOM
+          mkdir -p build
+          "$tool" generate -b ./build -bc . -pn butler-sos -pv "$RELEASE_VERSION" -ps "Ptarmigan Labs" -nsb https://sbom.ptarmiganlabs.com -V verbose
+
+          sha256=$(sha256sum build/_manifest/spdx_2.2/manifest.spdx.json | cut -d ' ' -f 1)
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+          echo "SBOM, SHA-256: \`$sha256\`" >> "$GITHUB_STEP_SUMMARY"
+
+      # Kept as long as build-win64's artifacts, for the reason it gives.
+      - name: Upload the SBOM
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: sbom-${{ env.RELEASE_VERSION }}
+          path: build/_manifest/spdx_2.2/manifest.spdx.json
+          retention-days: ${{ inputs.rehearse_signing && 3 || 30 }}
+          if-no-files-found: error
+
+  publish-sbom:
+    needs: [release-please, build-sbom]
+    # Never on a rehearsal, which has no release to attach to.
+    if: >-
+      !cancelled()
+      && needs.release-please.outputs.releases_created == 'true'
+      && needs.build-sbom.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # attaches the SBOM to the release
+    steps:
+      - name: Download the SBOM
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom-${{ needs.release-please.outputs.release_version }}
+
+      # Compared with what the build job reported. A job's outputs cannot change after it ends, so
+      # nothing that ran since can have swapped the SBOM.
+      - name: Verify the SBOM is the one the build job made
+        env:
+          BUILT: ${{ needs.build-sbom.outputs.sha256 }}
         run: |
-          curl --proto-redir '=https' -fsSL -o "$RUNNER_TEMP/sbom-tool" https://github.com/microsoft/sbom-tool/releases/latest/download/sbom-tool-linux-x64
-          chmod +x $RUNNER_TEMP/sbom-tool
+          set -euo pipefail
+          actual=$(sha256sum manifest.spdx.json | cut -d ' ' -f 1)
+          echo "built     : $BUILT"
+          echo "to publish: $actual"
+          if [ -z "$BUILT" ] || [ "$actual" != "$BUILT" ]; then
+            echo "::error::Refusing to publish: manifest.spdx.json is not the SBOM the build job made."
+            exit 1
+          fi
 
-          mkdir -p ./build
-
-          $RUNNER_TEMP/sbom-tool generate -b ./build -bc . -pn ${DIST_FILE_NAME} -pv ${{ needs.release-please.outputs.release_version }} -ps "Ptarmigan Labs" -nsb https://sbom.ptarmiganlabs.com -V verbose
-
-      - name: List generated SBOM files (debug)
-        run: |
-          echo "=== Build directory structure ==="
-          find ./build -type f -name "*.json" -o -name "*.spdx*" | head -20
-          echo "=== File sizes ==="
-          find ./build -type f -name "*.json" -o -name "*.spdx*" -exec ls -la {} \;
-
-      - name: Upload SBOM to Release
+      - name: Attach to the release
         uses: ncipollo/release-action@b7eabc95ff50cbeeedec83973935c8f306dfcd0b # v1.20.0
         with:
           allowUpdates: true
           omitBodyDuringUpdate: true
           omitNameDuringUpdate: true
-          # artifactContentType: raw
+          # Leaves the draft state alone on update, as in publish-win64.
           draft: true
-          # Leaves the draft state alone on update, so a re-run after publishing keeps it published.
           omitDraftDuringUpdate: true
-          artifacts: './build/**/*.spdx.json'
-          token: ${{ github.token }}
+          artifactContentType: raw
           tag: ${{ needs.release-please.outputs.release_tag_name }}
-
-      - name: Upload SBOM as Workflow Artifact (backup)
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
-        with:
-          name: sbom-${{ needs.release-please.outputs.release_version }}
-          path: './build/'
-          retention-days: 3
+          artifacts: ./manifest.spdx.json
+          token: ${{ github.token }}
 
   # ------------------------------------------------------------------
   # macOS, in three parts, for the reason Windows is in three jobs below: nothing both runs
@@ -301,15 +378,15 @@ jobs:
   # All three run on GitHub-hosted runners. butler-sos is public, so they cost nothing, and the
   # self-hosted runner groups do not admit public repositories.
   #
-  # Rehearsable, macOS and Linux included, which is how to prove the signing credentials before a
-  # release depends on them:
+  # Rehearsable, together with macOS, Linux and the SBOM, which is how to prove the signing
+  # credentials before a release depends on them:
   #
   #   gh workflow run ci.yaml --ref master -f rehearse_signing=true
   #
-  # builds master's HEAD for all three platforms, signs the Windows and macOS binaries, verifies the
-  # signatures and stops. Nothing is released; what it built is kept as workflow artifacts for three
-  # days. It has to be master: signing runs in the release-signing environment, which admits no
-  # other branch.
+  # builds master's HEAD for all three platforms, makes the SBOM, signs the Windows and macOS
+  # binaries, verifies the signatures and stops. Nothing is released; what it built is kept as
+  # workflow artifacts for three days. It has to be master: signing runs in the release-signing
+  # environment, which admits no other branch.
   # ------------------------------------------------------------------
   build-win64:
     needs: release-please
