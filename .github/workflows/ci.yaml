@@ -28,7 +28,6 @@ jobs:
       release_sha: ${{ steps.release.outputs['sha'] }}
     env:
       GITHUB_REF: ${{ github.ref }}
-      GITHUB_TOKEN: ${{ secrets.PAT }}
       DIST_FILE_NAME: butler-sos
     steps:
       - name: Show github.ref

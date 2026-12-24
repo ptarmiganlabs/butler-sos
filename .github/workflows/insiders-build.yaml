@@ -85,14 +85,12 @@ jobs:
               if: matrix.os == 'windows-latest'
               env:
                   DIST_FILE_NAME: butler-sos
-                  GITHUB_TOKEN: ${{ secrets.PAT }}
               run: ./scripts/insider-build-win.ps1
 
             - name: Create binaries (Linux)
               if: matrix.os == 'ubuntu-latest'
               env:
                   DIST_FILE_NAME: butler-sos
-                  GITHUB_TOKEN: ${{ secrets.PAT }}
               run: bash ./scripts/insider-build-linux.sh
 
             - name: Upload insider build artifacts to GitHub

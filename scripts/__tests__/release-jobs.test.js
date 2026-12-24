@@ -29,8 +29,10 @@ import { load } from 'js-yaml';
  */
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const readWorkflow = (name) =>
+    load(readFileSync(join(REPO_ROOT, '.github', 'workflows', name), 'utf8'));
 
-const { jobs } = load(readFileSync(join(REPO_ROOT, '.github', 'workflows', 'ci.yaml'), 'utf8'));
+const { jobs } = readWorkflow('ci.yaml');
 const stepOf = (id, stepName) => jobs[id].steps.find(({ name }) => name === stepName);
 const stepsOf = (id) => jobs[id].steps.map(({ name, uses }) => [name, uses?.split('@')[0]]);
 const usesOf = (id, action) =>
@@ -38,6 +40,16 @@ const usesOf = (id, action) =>
 
 const sha256 = (content) => createHash('sha256').update(content).digest('hex');
 const describePosix = process.platform === 'win32' ? describe.skip : describe;
+
+test('an insiders build gives its scripts no token', () => {
+    const { steps } = readWorkflow('insiders-build.yaml').jobs['insiders-build'];
+    const builds = steps.filter(({ run }) => run?.includes('./scripts/insider-build-'));
+
+    expect(builds.map(({ env }) => env)).toEqual([
+        { DIST_FILE_NAME: 'butler-sos' },
+        { DIST_FILE_NAME: 'butler-sos' },
+    ]);
+});
 
 // The platform as its jobs name it, the end of its zip's name, and the job its publishing waits for.
 const PLATFORMS = [
