@@ -245,20 +245,32 @@ Builds a standalone Butler SOS binary for Windows (PowerShell script).
 
 ### release-macos.sh
 
-Builds, signs, and notarizes a Butler SOS binary for macOS release distribution.
+Builds the macOS release binary, not yet signed for distribution. In CI it is the build step of
+the macOS release; signing, notarizing and packaging happen in later CI jobs that run none of this
+code.
 
 **Platform:** macOS only
 
 **Usage:**
 
 ```bash
-./scripts/release-macos.sh
+bash scripts/release-macos.sh
 ```
+
+**Output:**
+
+- `butler-sos` in the repository root.
+- `macos-arm64-extras/`: the files that ship beside the executable in the release zip
+  (`config/log_appender_xml/`, `config/production_template.yaml`, `THIRD-PARTY-NOTICES.md`).
+  The script is the one place that layout is defined.
 
 **Notes:**
 
-- Requires macOS signing certificates and notarization credentials (set as environment variables).
-- Intended for CI/CD use.
+- Fails unless the binary runs and reports the version in `package.json`.
+- Gives the binary an ad-hoc signature, because Apple silicon runs nothing unsigned. It needs no
+  certificate and touches no keychain, so it is safe to run on your own Mac.
+- In a release, CI's `sign-macos.yaml` signs and notarizes the binary and zips it with
+  `macos-arm64-extras/`, and `publish-macos-arm64` attaches the zip to the release.
 
 ### release-linux.sh
 
@@ -309,7 +321,8 @@ the Windows release; signing and packaging happen in later CI jobs that run none
 
 ### insider-build-mac.sh
 
-Builds, signs, and notarizes a Butler SOS insider (pre-release) binary for macOS.
+Builds a Butler SOS insider (pre-release) binary for macOS: `release-macos.sh`, with the git SHA
+and the date added to the version it reports. The output is the same, and CI signs it the same way.
 
 **Platform:** macOS only
 
@@ -321,8 +334,7 @@ Builds, signs, and notarizes a Butler SOS insider (pre-release) binary for macOS
 
 **Notes:**
 
-- Injects git SHA and date into the version string.
-- Requires macOS signing certificates and notarization credentials.
+- Injects git SHA and date into the version string, which changes `package.json`.
 - Intended for CI/CD use.
 
 ### insider-build-linux.sh

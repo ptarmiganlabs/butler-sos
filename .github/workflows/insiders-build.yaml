@@ -102,10 +102,9 @@ jobs:
                   path: ${{ matrix.artifact_insider }}
                   retention-days: 7
 
-    # macOS is a job of its own so that it alone runs in the release-signing environment, which
-    # admits master alone. It is the only insiders build that uses the Apple signing secrets; the
-    # Windows and Linux legs have no reason to be in the environment. Why the environment matters,
-    # and why a GitHub-hosted runner: see release-macos-arm64 in ci.yaml.
+    # macOS is a job of its own because its binary is signed, which the Windows and Linux ones are
+    # not. This job builds it, runs npm code and holds no credential. insiders-sign-macos does the
+    # rest with the same workflow a release uses, so a merge that breaks signing shows here first.
     insiders-build-macos:
         # The same condition as insiders-build: no insiders build for a release commit.
         if: |
@@ -124,7 +123,8 @@ jobs:
             cancel-in-progress: false
         runs-on: macos-15
         timeout-minutes: 30
-        environment: release-signing
+        outputs:
+            sha256: ${{ steps.build.outputs.sha256 }}
         steps:
             - name: Checkout repository
               uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -137,28 +137,49 @@ jobs:
                   node-version: 24
                   # The newest 24.x, not whichever one this runner has cached.
                   check-latest: true
-                  cache: npm
+                  # No npm cache: what this job builds gets signed, as in ci.yaml.
 
             - name: Install dependencies
               run: |
                   npm ci --ignore-scripts
 
-            - name: Create binaries (macOS)
-              env:
-                  DIST_FILE_NAME: butler-sos
-                  GITHUB_TOKEN: ${{ secrets.PAT }}
-                  MACOS_CERTIFICATE: ${{ secrets.PROD_MACOS_CERTIFICATE_BASE64_CODESIGN }}
-                  MACOS_CERTIFICATE_PWD: ${{ secrets.PROD_MACOS_CERTIFICATE_CODESIGN_PWD }}
-                  MACOS_CERTIFICATE_NAME: ${{ secrets.PROD_MACOS_CERTIFICATE_CODESIGN_NAME }}
-                  MACOS_CI_KEYCHAIN_PWD: ${{ secrets.PROD_MACOS_CI_KEYCHAIN_PWD }}
-                  PROD_MACOS_NOTARIZATION_APPLE_ID: ${{ secrets.PROD_MACOS_NOTARIZATION_APPLE_ID }}
-                  PROD_MACOS_NOTARIZATION_TEAM_ID: ${{ secrets.PROD_MACOS_NOTARIZATION_TEAM_ID }}
-                  PROD_MACOS_NOTARIZATION_PWD: ${{ secrets.PROD_MACOS_NOTARIZATION_PWD }}
-              run: bash ./scripts/insider-build-mac.sh
+            # The digest is how the signing job knows that the binary it gets is this one.
+            - name: Create the binary (macOS), not yet signed
+              id: build
+              shell: bash
+              run: |
+                  bash ./scripts/insider-build-mac.sh
+                  sha256=$(shasum -a 256 butler-sos | cut -d ' ' -f 1)
+                  echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
 
-            - name: Upload insider build artifacts to GitHub
+            # The two artifacts sign-macos.yaml takes. What a tester downloads is the zip it makes.
+            - name: Upload the unsigned binary
               uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
               with:
-                  name: butler-sos--macos-arm64--${{ github.sha }}.zip
-                  path: butler-sos--macos-arm64--${{ github.sha }}.zip
+                  name: macos-arm64-unsigned
+                  path: butler-sos
                   retention-days: 7
+                  if-no-files-found: error
+
+            - name: Upload the files that ship beside it
+              uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+              with:
+                  name: macos-arm64-extras
+                  path: macos-arm64-extras/
+                  retention-days: 7
+                  if-no-files-found: error
+
+    insiders-sign-macos:
+        needs: insiders-build-macos
+        permissions: {}
+        uses: ./.github/workflows/sign-macos.yaml # zizmor: ignore[self-repository]
+        secrets:
+            PROD_MACOS_CERTIFICATE_BASE64_CODESIGN: ${{ secrets.PROD_MACOS_CERTIFICATE_BASE64_CODESIGN }}
+            PROD_MACOS_CERTIFICATE_CODESIGN_PWD: ${{ secrets.PROD_MACOS_CERTIFICATE_CODESIGN_PWD }}
+            PROD_MACOS_NOTARIZATION_APPLE_ID: ${{ secrets.PROD_MACOS_NOTARIZATION_APPLE_ID }}
+            PROD_MACOS_NOTARIZATION_TEAM_ID: ${{ secrets.PROD_MACOS_NOTARIZATION_TEAM_ID }}
+            PROD_MACOS_NOTARIZATION_PWD: ${{ secrets.PROD_MACOS_NOTARIZATION_PWD }}
+        with:
+            sha256: ${{ needs.insiders-build-macos.outputs.sha256 }}
+            zip: butler-sos--macos-arm64--${{ github.sha }}.zip
+            retention-days: 7

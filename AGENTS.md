@@ -110,16 +110,19 @@ still miss the point.
   `publish-win64` zips and attaches it. Never add a checkout, npm or `./scripts` step to
   `sign-win64`. To prove signing works without releasing anything:
   `gh workflow run ci.yaml --ref master -f rehearse_signing=true`.
-- **The macOS binary is signed and notarized by `scripts/release-macos.sh`** in ci's
-  `release-macos-arm64`, on a GitHub-hosted `macos-15` runner; `insiders-build-macos` signs the
-  insiders build the same way. Both run in the `release-signing` environment: keep it on them,
-  because once the Apple secrets live in that environment, a job that does not name it cannot read
-  them. Do not move them back to a self-hosted runner: the runner groups do not admit public
-  repositories, and the job waits until one is opened by hand.
+- **The macOS binary is signed the same way**, in ci's `build-macos-arm64`, `sign-macos-arm64`
+  and `publish-macos-arm64`. The middle one calls `sign-macos.yaml`, which insiders-build calls
+  for every insiders build too. Its `sign` job signs and notarizes with the Apple credentials,
+  in the same `release-signing` environment. The same rule holds for it: no checkout, no npm, no
+  `./scripts`. What it needs, the entitlements included, is written out in the workflow.
+  `scripts/release-macos.sh` only builds. The rehearsal above covers macOS as well.
+- **Every signing job runs on a GitHub-hosted runner.** Do not move one to a self-hosted runner:
+  the runner groups do not admit public repositories, and the job waits until one is opened by
+  hand.
 - **If a release job fails, use "Re-run failed jobs", within 30 days.** "Re-run all jobs" builds
   nothing: release-please finds the release already made and reports no new one, so every job
-  that waits for it is skipped. The Windows artifacts are kept 30 days on release runs so that
-  `sign-win64` and `publish-win64` can still be re-run on their own.
+  that waits for it is skipped. The Windows and macOS artifacts are kept 30 days on release runs
+  so that the signing and publishing jobs can still be re-run on their own.
 - **Never re-run a release job after the release is published** unless its upload step sets
   `omitDraftDuringUpdate: true`. One that sets only `draft: true` turns the release back into a
   draft.
