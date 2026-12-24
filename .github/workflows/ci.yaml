@@ -220,8 +220,8 @@ jobs:
   #   sign-macos-arm64     the Apple credentials, no repository code  -> signed, notarized, zipped
   #   publish-macos-arm64  neither                                    -> zip attached to the release
   #
-  # The middle one is sign-macos.yaml, which insiders-build.yaml calls too. Everything runs on
-  # GitHub-hosted runners, and a signing rehearsal, described below, covers it like Windows.
+  # The middle one is sign-macos.yaml. Everything runs on GitHub-hosted runners, and a signing
+  # rehearsal, described below, covers it like Windows.
   # ------------------------------------------------------------------
   build-macos-arm64:
     needs: release-please

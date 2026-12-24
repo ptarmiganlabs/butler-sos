@@ -337,8 +337,8 @@ the Windows release; signing and packaging happen in later CI jobs that run none
 
 ### insider-build-mac.sh
 
-Builds a Butler SOS insider (pre-release) binary for macOS: `release-macos.sh`, with the git SHA
-and the date added to the version it reports. The output is the same, and CI signs it the same way.
+Builds a Butler SOS insider (pre-release) binary for macOS and zips it: `release-macos.sh`, with the
+git SHA and the date added to the version the binary reports.
 
 **Platform:** macOS only
 
@@ -348,9 +348,16 @@ and the date added to the version it reports. The output is the same, and CI sig
 ./scripts/insider-build-mac.sh
 ```
 
+**Output:**
+
+- What `release-macos.sh` leaves behind, and `butler-sos--macos-arm64--<commit>.zip` with all of it, laid
+  out as in a release.
+
 **Notes:**
 
 - Injects git SHA and date into the version string, which changes `package.json`.
+- The binary has an ad-hoc signature only, so Gatekeeper stops a downloaded one until
+  `xattr -d com.apple.quarantine butler-sos` has been run on it.
 - Intended for CI/CD use.
 
 ### insider-build-linux.sh

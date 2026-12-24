@@ -26,7 +26,7 @@ const BUILD_SCRIPTS = readdirSync(scriptsDir).filter((name) =>
     /^(build-binary|insider-build|release)-.*\.(sh|ps1)$/.test(name)
 );
 
-// Stamps the insiders version, and leaves the build to release-macos.sh.
+// Stamps the insiders version, and leaves the build to release-macos.sh. All it adds is the zip.
 const HANDS_OVER = 'insider-build-mac.sh';
 
 describe('the bundle options', () => {
@@ -132,7 +132,7 @@ describe('the build scripts', () => {
     test(`${HANDS_OVER} builds with the release script`, () => {
         const source = readFileSync(join(scriptsDir, HANDS_OVER), 'utf8');
 
-        expect(source.trimEnd()).toMatch(/\nexec bash scripts\/release-macos\.sh$/);
+        expect(source).toMatch(/\nbash scripts\/release-macos\.sh\n/);
     });
 
     test.each(BUILD_SCRIPTS)('%s runs neither esbuild nor postject itself', (name) => {
