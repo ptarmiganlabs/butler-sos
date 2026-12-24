@@ -420,6 +420,8 @@ jobs:
     permissions:
       id-token: write # the OIDC token azure/login exchanges for the signing credential
       contents: read # nothing is checked out; downloading this run's artifact needs no more
+    outputs:
+      sha256: ${{ steps.verify.outputs.sha256 }}
     steps:
       - name: Download the unsigned binary
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -464,7 +466,11 @@ jobs:
       # shipping something unsigned. Two readings of the same signature (signtool's chain and
       # timestamp check, and the one Windows itself makes), plus a check that the signer is
       # Ptarmigan Labs AB, so that a misconfigured certificate profile cannot sign as anyone else.
+      #
+      # The digest comes last, so that it only ever names a binary that passed. It is how
+      # publish-win64 knows that the binary it publishes is this one.
       - name: Verify the signature
+        id: verify
         shell: pwsh
         run: |
           $st = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
@@ -481,9 +487,12 @@ jobs:
           if ($signer -cne 'Ptarmigan Labs AB') {
             throw "Signed by an unexpected certificate: '$signer' ($($sig.SignerCertificate.Subject))"
           }
+          $hash = (Get-FileHash -LiteralPath to-sign\butler-sos.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "sha256=$hash"
           Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value @(
             "Signed by: ``$($sig.SignerCertificate.Subject)``",
-            "Timestamped by: ``$($sig.TimeStamperCertificate.Subject)``"
+            "Timestamped by: ``$($sig.TimeStamperCertificate.Subject)``",
+            "Signed Windows binary, SHA-256: ``$hash``"
           )
 
       - name: Upload the signed binary
@@ -510,18 +519,48 @@ jobs:
       contents: write # attaches the zip to the release
       id-token: write # for the provenance attestation only
       attestations: write # stores the provenance attestation
+    env:
+      ZIP_NAME: butler-sos-${{ needs.release-please.outputs.release_version }}-win.zip
     steps:
+      # The binary comes second, so that nothing among the other files can take its place.
+      - name: Download the files that ship beside the binary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: win64-extras
+          path: package
+
       - name: Download the signed binary
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: win64-signed
           path: package
 
-      - name: Download the files that ship beside it
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: win64-extras
-          path: package
+      # The signed executable at the top, and everything scripts/release-win.ps1 staged beside
+      # it, as it staged it. The layout is the script's to define, not this step's.
+      - name: Zip it
+        run: |
+          set -euo pipefail
+          cd package
+          test -f butler-sos.exe || { echo "::error::butler-sos.exe is missing from what sign-win64 produced"; exit 1; }
+          zip -r -9 "../$ZIP_NAME" .
+          cd ..
+          unzip -l "$ZIP_NAME"
+
+      # Read back out of the finished zip, and compared with what the signing job reported. A job's
+      # outputs cannot change after it ends, so nothing that ran since can have swapped the binary.
+      # Before the provenance, which would otherwise vouch for whatever is there.
+      - name: Verify the zip holds the binary that was signed
+        env:
+          SIGNED: ${{ needs.sign-win64.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          zipped=$(unzip -p "$ZIP_NAME" butler-sos.exe | sha256sum | cut -d ' ' -f 1)
+          echo "signed: $SIGNED"
+          echo "zipped: $zipped"
+          if [ -z "$SIGNED" ] || [ "$zipped" != "$SIGNED" ]; then
+            echo "::error::Refusing to publish: $ZIP_NAME does not hold the binary that was signed."
+            exit 1
+          fi
 
       # Lets anyone check, with `gh attestation verify`, that a given copy of the signed binary came
       # out of this workflow at this commit. Available because the repository is public.
@@ -544,19 +583,6 @@ jobs:
         run: |
           echo "::warning::No build provenance attestation for the Windows binary: this run started at $RUN_SHA, but the release and its binary are from $RELEASE_SHA, and the attestation would name the wrong commit."
 
-      # The signed executable at the top, and everything scripts/release-win.ps1 staged beside
-      # it, as it staged it. The layout is the script's to define, not this step's.
-      - name: Zip it
-        env:
-          ZIP_NAME: butler-sos-${{ needs.release-please.outputs.release_version }}-win.zip
-        run: |
-          set -euo pipefail
-          cd package
-          test -f butler-sos.exe || { echo "::error::butler-sos.exe is missing from what sign-win64 produced"; exit 1; }
-          zip -r -9 "../$ZIP_NAME" .
-          cd ..
-          unzip -l "$ZIP_NAME"
-
       - name: Attach to the release
         uses: ncipollo/release-action@b7eabc95ff50cbeeedec83973935c8f306dfcd0b # v1.20.0
         with:
@@ -570,7 +596,7 @@ jobs:
           omitDraftDuringUpdate: true
           artifactContentType: raw
           tag: ${{ needs.release-please.outputs.release_tag_name }}
-          artifacts: ./butler-sos-${{ needs.release-please.outputs.release_version }}-win.zip
+          artifacts: ./${{ env.ZIP_NAME }}
           token: ${{ github.token }}
 
   # ------------------------------------------------------------------

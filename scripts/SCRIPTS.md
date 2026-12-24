@@ -327,8 +327,9 @@ the Windows release; signing and packaging happen in later CI jobs that run none
   before the app is injected. It is found by search, so any installed SDK version works.
 - Fails unless the binary runs, reports the version in `package.json`, and carries no signature.
 - Signs nothing. In a release, CI's `sign-win64` job signs the binary through Azure Artifact
-  Signing, and `publish-win64` zips the signed binary with `win64-extras/`. A zip made with
-  `-Zip` is for local use only: a release must ship the signed binary.
+  Signing, and `publish-win64` zips the signed binary with `win64-extras/`. It attaches the zip only
+  if the binary in it is the one that was signed. A zip made with `-Zip` is for local use only: a
+  release must ship the signed binary.
 
 ---
 

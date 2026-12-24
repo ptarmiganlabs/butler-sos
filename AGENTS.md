@@ -107,8 +107,9 @@ still miss the point.
 - **The Windows binary is signed through Azure Artifact Signing**, in three ci jobs on
   GitHub-hosted runners: `build-win64` builds it unsigned, `sign-win64` signs it and holds the
   only credential (the `release-signing` environment, which admits `master` alone), and
-  `publish-win64` zips and attaches it. Never add a checkout, npm or `./scripts` step to
-  `sign-win64`. To prove signing works without releasing anything:
+  `publish-win64` zips it, checks that the zip holds the binary that was signed, and attaches it.
+  Never add a checkout, npm or `./scripts` step to `sign-win64`. To prove signing works without
+  releasing anything:
   `gh workflow run ci.yaml --ref master -f rehearse_signing=true`.
 - **The macOS binary is signed the same way**, in ci's `build-macos-arm64`, `sign-macos-arm64`
   and `publish-macos-arm64`. The middle one calls `sign-macos.yaml`, which insiders-build calls

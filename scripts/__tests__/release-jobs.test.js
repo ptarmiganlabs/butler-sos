@@ -1,7 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from '@jest/globals';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+    cpSync,
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    rmSync,
+    writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,7 +40,10 @@ const sha256 = (content) => createHash('sha256').update(content).digest('hex');
 const describePosix = process.platform === 'win32' ? describe.skip : describe;
 
 // The platform as its jobs name it, the end of its zip's name, and the job its publishing waits for.
-const PLATFORMS = [{ platform: 'linux-x64', zip: 'linux-x64', before: 'build-linux-x64' }];
+const PLATFORMS = [
+    { platform: 'linux-x64', zip: 'linux-x64', before: 'build-linux-x64' },
+    { platform: 'win64', zip: 'win', before: 'sign-win64' },
+];
 
 describe.each(PLATFORMS)('$platform', ({ platform, zip, before }) => {
     const build = `build-${platform}`;
@@ -131,6 +142,47 @@ describe('the Linux zip', () => {
         expect(usesOf('publish-linux-x64', 'actions/download-artifact')).toEqual([
             { name: '${{ env.ZIP_NAME }}' },
         ]);
+    });
+});
+
+describe('the Windows zip', () => {
+    test('is published in these steps and no others', () => {
+        const skippable = jobs['publish-win64'].steps.filter((step) => 'if' in step);
+
+        expect(stepsOf('publish-win64')).toEqual([
+            ['Download the files that ship beside the binary', 'actions/download-artifact'],
+            ['Download the signed binary', 'actions/download-artifact'],
+            ['Zip it', undefined],
+            ['Verify the zip holds the binary that was signed', undefined],
+            ['Generate build provenance', 'actions/attest-build-provenance'],
+            ['Say why there is no build provenance', undefined],
+            ['Attach to the release', 'ncipollo/release-action'],
+        ]);
+        // One or the other of these runs, and nothing else can be left out.
+        expect(skippable.map(({ name }) => name)).toEqual([
+            'Generate build provenance',
+            'Say why there is no build provenance',
+        ]);
+        for (const step of jobs['publish-win64'].steps) {
+            expect(step).not.toHaveProperty('continue-on-error');
+        }
+    });
+
+    test('is compared with the binary that sign-win64 found correctly signed', () => {
+        const { id, run } = stepOf('sign-win64', 'Verify the signature');
+
+        expect(jobs['sign-win64'].outputs).toEqual({
+            sha256: '${{ steps.verify.outputs.sha256 }}',
+        });
+        expect(id).toBe('verify');
+        // Every check that can refuse the binary comes before the hash is reported.
+        expect(run.indexOf('$env:GITHUB_OUTPUT')).toBeGreaterThan(run.lastIndexOf('throw '));
+        expect(usesOf('sign-win64', 'actions/upload-artifact')).toEqual([
+            expect.objectContaining({ name: 'win64-signed', path: 'to-sign/butler-sos.exe' }),
+        ]);
+        expect(
+            stepOf('publish-win64', 'Verify the zip holds the binary that was signed').env
+        ).toEqual({ SIGNED: '${{ needs.sign-win64.outputs.sha256 }}' });
     });
 });
 
@@ -292,6 +344,97 @@ describePosix("the steps' own shell", () => {
         test('stops when there is no zip', () => {
             expect(verify('').status).not.toBe(0);
             expect(verify(sha256('')).status).not.toBe(0);
+        });
+    });
+
+    describe('publishing the Windows zip', () => {
+        const ZIP_NAME = 'butler-sos-1.2.3-win.zip';
+        const SIGNED = 'the signed binary';
+        const EXTRAS = { 'THIRD-PARTY-NOTICES.md': 'notices', 'config/template.yaml': 'config' };
+
+        /**
+         * Downloads what the job downloads, in the order it does, and zips it.
+         *
+         * @param {Record<string, Record<string, string>>} artifacts - The files in each artifact.
+         * @returns {{status: number, output: string}} How the zipping ended, and what it said.
+         */
+        function zipIt(artifacts) {
+            for (const { name, path } of usesOf('publish-win64', 'actions/download-artifact')) {
+                for (const [file, content] of Object.entries(artifacts[name])) {
+                    lay({ [join(path, file)]: content });
+                }
+            }
+            return runStep('publish-win64', 'Zip it', { ZIP_NAME });
+        }
+
+        const verify = (signed) =>
+            runStep('publish-win64', 'Verify the zip holds the binary that was signed', {
+                ZIP_NAME,
+                SIGNED: signed,
+            });
+
+        test.each([
+            ['', EXTRAS],
+            [
+                ', even when they include one of the same name',
+                { ...EXTRAS, 'butler-sos.exe': 'not signed' },
+            ],
+        ])('puts the signed binary beside the other files%s', (_, extras) => {
+            const artifacts = {
+                'win64-extras': extras,
+                'win64-signed': { 'butler-sos.exe': SIGNED },
+            };
+
+            expect(zipIt(artifacts)).toMatchObject({ status: 0 });
+            expect(verify(sha256(SIGNED))).toMatchObject({ status: 0 });
+            expect(run(['unzip', '-p', ZIP_NAME, 'butler-sos.exe']).output).toBe(SIGNED);
+            expect(listed(ZIP_NAME)).toEqual([
+                'THIRD-PARTY-NOTICES.md',
+                'butler-sos.exe',
+                'config/',
+                'config/template.yaml',
+            ]);
+        });
+
+        test.each([
+            ['another binary than the one signed', sha256('another')],
+            ['any binary when the signing job reported nothing', ''],
+        ])('refuses %s', (_, signed) => {
+            zipIt({ 'win64-extras': EXTRAS, 'win64-signed': { 'butler-sos.exe': SIGNED } });
+
+            expect(verify(signed)).toMatchObject({
+                status: 1,
+                output: expect.stringContaining('Refusing to publish'),
+            });
+        });
+
+        test('stops when there is no binary', () => {
+            expect(zipIt({ 'win64-extras': EXTRAS, 'win64-signed': {} }).status).not.toBe(0);
+
+            zipIt({ 'win64-extras': EXTRAS, 'win64-signed': { 'butler-sos.exe': SIGNED } });
+            run(['zip', '-q', '-d', ZIP_NAME, 'butler-sos.exe']);
+            expect(verify(sha256(SIGNED)).status).not.toBe(0);
+            expect(verify(sha256('')).status).not.toBe(0);
+        });
+
+        // GitHub's Linux runner has PowerShell. A computer without it leaves this one out.
+        const hasPowerShell = process.env.PATH.split(delimiter).some((folder) =>
+            existsSync(join(folder, 'pwsh'))
+        );
+        (hasPowerShell ? test : test.skip)('takes the hash as PowerShell writes it', () => {
+            const { run: script } = stepOf('sign-win64', 'Verify the signature');
+            lay({
+                'to-sign/butler-sos.exe': SIGNED,
+                // What comes after the checks of the signature, which only Windows can make.
+                'report.ps1': script.slice(script.indexOf('$hash = ')),
+            });
+
+            expect(
+                run(['pwsh', '-NoProfile', '-File', 'report.ps1'], {
+                    POWERSHELL_TELEMETRY_OPTOUT: '1',
+                })
+            ).toEqual({ status: 0, output: '' });
+            expect(reported()).toBe(`sha256=${sha256(SIGNED)}\n`);
         });
     });
 });

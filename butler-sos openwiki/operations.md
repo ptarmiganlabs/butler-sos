@@ -68,7 +68,7 @@ Release builds use separate scripts in `scripts/` with three tiers:
 |---|---|---|---|
 | **Local dev** | `build-binary-*` | `butler-sos--local--DATE--SHA` | Ad-hoc (macOS only) |
 | **Insider (CI)** | `insider-build-*` | `butler-sos--platform--GITHUB_SHA.zip` | Full (macOS: codesign + notarize) |
-| **Release (CI)** | `release-*` | `butler-sos-VERSION-platform.zip` | Full (macOS: codesign + notarize) |
+| **Release (CI)** | `release-*` | `butler-sos-VERSION-platform.zip` | Full (macOS: codesign + notarize; Windows: Azure Artifact Signing) |
 
 ### macOS Signing
 
@@ -84,7 +84,11 @@ The entitlements include what Node.js needs for V8's JIT (`allow-jit`, `allow-un
 
 ### Windows Signing
 
-Windows CI scripts use `signtool.exe` to remove the Authenticode signature from the copied `node.exe` before SEA blob injection. The signing commands are currently commented out, with a TODO noting the dual-signing sequence (SHA-1 then SHA-256) no longer matches current signtool behavior.
+Windows CI scripts use `signtool.exe` to remove the Authenticode signature from the copied `node.exe` before SEA blob injection. They sign nothing themselves, and an insiders build ships unsigned. A release is signed in three jobs in `.github/workflows/ci.yaml`:
+
+1. **`build-win64`** — Runs `release-win.ps1`. It runs npm code and holds no credential
+2. **`sign-win64`** — Signs the binary through Azure Artifact Signing, checks the signature and reports the SHA-256 of what it signed. It runs no repository code
+3. **`publish-win64`** — Zips the signed binary with the files that ship beside it, and attaches the zip to the release only if it holds the binary that was signed
 
 ### Linux
 
