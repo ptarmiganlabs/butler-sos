@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # Platform: Linux only
-# Requires: Node.js, the npm dependencies (npm ci)
+# Requires: Node.js, the npm dependencies (npm ci), DIST_FILE_NAME and RELEASE_VERSION
+#
+# Builds the Linux binary and zips it with what ships beside it, into
+# <DIST_FILE_NAME>-<RELEASE_VERSION>-linux-x64.zip in the repository root.
+#
+# In a release, ci.yaml's build-linux-x64 job runs this script, and publish-linux-x64 attaches the
+# zip to the release. The first of them only has read access, because it runs this and npm code.
 set -e
 
 node scripts/bundle.mjs bundle
@@ -30,6 +36,5 @@ zip -9 -u -r "../${DIST_FILE_NAME}-${RELEASE_VERSION}-linux-x64.zip" "./config/p
 
 ls -la
 
-# Return to repository root. Build artifacts are kept here so the workflow's
-# later cleanup step can remove them without failing on already-missing files.
+# Return to repository root, where the workflow picks up the zip.
 cd ..

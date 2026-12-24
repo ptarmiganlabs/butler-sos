@@ -274,15 +274,30 @@ bash scripts/release-macos.sh
 
 ### release-linux.sh
 
-Builds a Butler SOS binary for Linux release distribution.
+Builds the Linux release binary and zips it in the release layout. In CI it is the build step of the
+Linux release; a later CI job, which runs none of this code, attaches the zip.
 
 **Platform:** Linux only
 
 **Usage:**
 
 ```bash
-./scripts/release-linux.sh
+DIST_FILE_NAME=butler-sos RELEASE_VERSION=15.7.0 ./scripts/release-linux.sh
 ```
+
+**Output:**
+
+- `butler-sos-<version>-linux-x64.zip` in the repository root: the binary, `THIRD-PARTY-NOTICES.md`,
+  `config/production_template.yaml` and `config/log_appender_xml/`. The script is the one place that
+  layout is defined.
+
+**Notes:**
+
+- The version is only used in the zip's name. The binary reports the one in `package.json`, and a
+  release checks that the two agree before it runs the script.
+- Signs nothing: the Linux binary ships unsigned.
+- In a release, CI's `build-linux-x64` runs the script, and `publish-linux-x64` attaches the zip to
+  the release if its SHA-256 is the one that job reported.
 
 ### release-win.ps1
 

@@ -86,6 +86,10 @@ The entitlements include what Node.js needs for V8's JIT (`allow-jit`, `allow-un
 
 Windows CI scripts use `signtool.exe` to remove the Authenticode signature from the copied `node.exe` before SEA blob injection. The signing commands are currently commented out, with a TODO noting the dual-signing sequence (SHA-1 then SHA-256) no longer matches current signtool behavior.
 
+### Linux
+
+The Linux binary is not signed. `build-linux-x64` runs `release-linux.sh` and can only read the repository. `publish-linux-x64` runs none of its code, and attaches the zip to the release only if it is the one the first job made.
+
 ### Release-Please
 
 Automated release PRs and changelog generation are configured via `release-please-config.json`:
@@ -107,3 +111,4 @@ Automated release PRs and changelog generation are configured via `release-pleas
 | `src/bundle.js` | esbuild output is `build.cjs`; any changes should keep it as a minimal entry point |
 | Build scripts | All three platforms must be updated consistently |
 | `.github/workflows/sign-macos.yaml` | Its `sign` job must never check out the repository or run its code; entitlement changes need a signing rehearsal |
+| `.github/workflows/ci.yaml` | Its `sign-*` and `publish-*` jobs must never check out the repository or run its code; changes to the build and signing jobs need a signing rehearsal |
