@@ -135,10 +135,11 @@ still miss the point.
 - **Every signing job runs on a GitHub-hosted runner.** Do not move one to a self-hosted runner:
   the runner groups do not admit public repositories, and the job waits until one is opened by
   hand.
-- **If a release job fails, use "Re-run failed jobs", within 30 days.** "Re-run all jobs" builds
-  nothing: release-please finds the release already made and reports no new one, so every job
-  that waits for it is skipped. The build artifacts are kept 30 days on release runs so that the
-  signing and publishing jobs can still be re-run on their own.
+- **If a release job fails, use "Re-run failed jobs", within three days.** After that GitHub has
+  deleted the run and its artifacts, and the signing and publishing jobs cannot be re-run without
+  them. The repository's retention setting is three days, and a longer `retention-days` in a
+  workflow is cut down to it. "Re-run all jobs" builds nothing: release-please finds the release
+  already made and reports no new one, so every job that waits for it is skipped.
 - **Never re-run a release job after the release is published** unless its upload step sets
   `omitDraftDuringUpdate: true`. One that sets only `draft: true` turns the release back into a
   draft.
