@@ -10005,7 +10005,7 @@ Apache License
    limitations under the License.
 ```
 
-## protobufjs 7.6.5
+## protobufjs 7.6.6
 
 - License: BSD-3-Clause
 - Source: https://github.com/protobufjs/protobuf.js
