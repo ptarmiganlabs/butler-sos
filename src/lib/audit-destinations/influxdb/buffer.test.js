@@ -36,8 +36,8 @@ function createConfigStub(initial = {}) {
  *
  * @returns {Promise<void>} Resolves after letting the event loop progress.
  */
-function flushPromises() {
-    return Promise.resolve();
+async function flushPromises() {
+    for (let i = 0; i < 50; i++) await Promise.resolve();
 }
 
 describe('audit influx buffer', () => {
@@ -161,15 +161,6 @@ describe('audit influx buffer', () => {
             const getAuditInfluxClient = () => ({ version: 1, client: { writePoints } });
             return { getAuditInfluxClient };
         });
-        jest.unstable_mockModule('../../influxdb/shared/utils.js', () => ({
-            /**
-             * Invoke write function without retries.
-             *
-             * @param {() => Promise<unknown>} fn Write function.
-             * @returns {Promise<unknown>} Result.
-             */
-            writeToInfluxWithRetry: async (fn) => fn(),
-        }));
 
         const { bufferAuditInfluxEvent } = await import('./buffer.js');
 
@@ -312,15 +303,6 @@ describe('audit influx buffer', () => {
             const getAuditInfluxClient = () => ({ version: 1, client: { writePoints } });
             return { getAuditInfluxClient };
         });
-        jest.unstable_mockModule('../../influxdb/shared/utils.js', () => ({
-            /**
-             * Invoke write function without retries.
-             *
-             * @param {() => Promise<unknown>} fn Write function.
-             * @returns {Promise<unknown>} Result.
-             */
-            writeToInfluxWithRetry: async (fn) => fn(),
-        }));
 
         const { bufferAuditInfluxEvent } = await import('./buffer.js');
 

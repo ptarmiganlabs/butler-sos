@@ -2,7 +2,12 @@ import { HttpError } from '@influxdata/influxdb-client';
 import { OrgsAPI, BucketsAPI } from '@influxdata/influxdb-client-apis';
 
 import globals from '../../../globals.js';
-import { writeToInfluxWithRetry } from '../../influxdb/shared/utils.js';
+import {
+    partialWriteSummary,
+    v1PartialWrite,
+    writeInProgressiveBatches,
+    writePointsToInfluxV2,
+} from '../../influxdb/shared/utils.js';
 
 import { getAuditInfluxClient } from './shared/client.js';
 import { buildAuditInfluxPoint, buildAuditInfluxPointModel } from './shared/mapping.js';
@@ -111,25 +116,6 @@ async function ensureAuditInfluxBucketV2(cfg, client) {
             `Failed to ensure audit InfluxDB v2 bucket: ${globals.getErrorMessage(err)}`
         );
     }
-}
-
-/**
- * Split an array into chunks.
- *
- * @template T
- * @param {T[]} arr Array to chunk.
- * @param {number} chunkSize Max items per chunk.
- * @returns {T[][]} Chunked arrays.
- */
-function chunkArray(arr, chunkSize) {
-    if (!Array.isArray(arr) || arr.length === 0) return [];
-    if (!chunkSize || chunkSize <= 0) return [arr];
-
-    const chunks = [];
-    for (let i = 0; i < arr.length; i += chunkSize) {
-        chunks.push(arr.slice(i, i + chunkSize));
-    }
-    return chunks;
 }
 
 /**
@@ -271,237 +257,164 @@ function requestFlush(_reason) {
 }
 
 /**
- * Write datapoints to InfluxDB v1 using progressive batch sizes.
+ * Reads the HTTP status that InfluxDB answered a write with. The v1 client keeps it on the
+ * response, the v2 and v3 clients on the error.
  *
- * @param {Array} datapoints Datapoints to write.
- * @param {unknown} client Influx v1 client.
- * @param {string} context Log context.
- * @param {string} errorCategory Error category.
- * @param {number} maxBatchSize Maximum batch size.
- * @returns {Promise<void>}
+ * @param {Error} err - The error a write failed with.
+ * @returns {number|undefined} The status, or undefined when there was no answer.
  */
-async function writeBatchV1(datapoints, client, context, errorCategory, maxBatchSize) {
-    if (!Array.isArray(datapoints) || datapoints.length === 0) return;
-
-    const progressiveSizes = [maxBatchSize, 500, 250, 100, 10, 1].filter((s) => s <= maxBatchSize);
-
-    for (const batchSize of progressiveSizes) {
-        const chunks = chunkArray(datapoints, batchSize);
-        let allSucceeded = true;
-        let failedChunks = 0;
-
-        for (let i = 0; i < chunks.length; i++) {
-            const chunk = chunks[i];
-            const startIdx = i * batchSize;
-            const endIdx = Math.min(startIdx + chunk.length - 1, datapoints.length - 1);
-
-            try {
-                await writeToInfluxWithRetry(
-                    async () => await client.writePoints(chunk),
-                    `${context} (chunk ${i + 1}/${chunks.length}, points ${startIdx}-${endIdx})`,
-                    'v1',
-                    errorCategory
-                );
-            } catch (err) {
-                allSucceeded = false;
-                failedChunks++;
-                globals.logger.error(
-                    `AUDIT INFLUX V1 BATCH: ${context} - Chunk ${i + 1}/${chunks.length} failed: ${globals.getErrorMessage(err)}`
-                );
-            }
-        }
-
-        if (allSucceeded) return;
-
-        if (batchSize !== progressiveSizes[progressiveSizes.length - 1]) {
-            globals.logger.warn(
-                `AUDIT INFLUX V1 BATCH: ${context} - ${failedChunks} chunk(s) failed with batch size ${batchSize}, retrying with smaller batches`
-            );
-        } else {
-            throw new Error('Failed to write audit batch after trying all progressive sizes');
-        }
-    }
+function httpStatus(err) {
+    return err?.statusCode ?? err?.res?.statusCode;
 }
 
 /**
- * Write points to InfluxDB v2 using progressive batch sizes.
+ * Checks whether InfluxDB refused what it was sent: it was reached and let Butler SOS in, but
+ * will not take the data. Sending the same data again gets the same answer.
  *
- * @param {Array} points Points to write.
- * @param {unknown} client Influx v2 client.
- * @param {string} org Influx org.
- * @param {string} bucket Influx bucket.
- * @param {string} context Log context.
- * @param {string} errorCategory Error category.
- * @param {number} maxBatchSize Maximum batch size.
- * @returns {Promise<void>}
+ * @param {Error} err - The error a write failed with.
+ * @returns {boolean} True when InfluxDB refused the data.
  */
-async function writeBatchV2(points, client, org, bucket, context, errorCategory, maxBatchSize) {
-    if (!Array.isArray(points) || points.length === 0) return;
-
-    const progressiveSizes = [maxBatchSize, 500, 250, 100, 10, 1].filter((s) => s <= maxBatchSize);
-
-    for (const batchSize of progressiveSizes) {
-        const chunks = chunkArray(points, batchSize);
-        let allSucceeded = true;
-        let failedChunks = 0;
-
-        for (let i = 0; i < chunks.length; i++) {
-            const chunk = chunks[i];
-            const startIdx = i * batchSize;
-            const endIdx = Math.min(startIdx + chunk.length - 1, points.length - 1);
-
-            try {
-                await writeToInfluxWithRetry(
-                    async () => {
-                        const writeApi = client.getWriteApi(org, bucket, 'ns', {
-                            flushInterval: 5000,
-                            maxRetries: 0,
-                        });
-
-                        try {
-                            await writeApi.writePoints(chunk);
-                            await writeApi.close();
-                        } catch (err) {
-                            try {
-                                await writeApi.close();
-                            } catch (closeErr) {
-                                // ignore
-                            }
-                            throw err;
-                        }
-                    },
-                    `${context} (chunk ${i + 1}/${chunks.length}, points ${startIdx}-${endIdx})`,
-                    'v2',
-                    errorCategory
-                );
-            } catch (err) {
-                allSucceeded = false;
-                failedChunks++;
-                globals.logger.error(
-                    `AUDIT INFLUX V2 BATCH: ${context} - Chunk ${i + 1}/${chunks.length} failed: ${globals.getErrorMessage(err)}`
-                );
-            }
-        }
-
-        if (allSucceeded) return;
-
-        if (batchSize !== progressiveSizes[progressiveSizes.length - 1]) {
-            globals.logger.warn(
-                `AUDIT INFLUX V2 BATCH: ${context} - ${failedChunks} chunk(s) failed with batch size ${batchSize}, retrying with smaller batches`
-            );
-        } else {
-            throw new Error('Failed to write audit batch after trying all progressive sizes');
-        }
-    }
+function isRefusedWrite(err) {
+    return [400, 413, 422].includes(httpStatus(err));
 }
 
 /**
- * Write points to InfluxDB v3 using progressive batch sizes.
+ * Checks whether InfluxDB v1 dropped points because the database is full of tag values or series,
+ * by the limits in InfluxDB's own config. It takes such points again once a limit has been raised
+ * or old data has gone.
  *
- * @param {Array} points Points to write.
- * @param {unknown} client Influx v3 client.
- * @param {string} database Influx v3 database.
- * @param {string} context Log context.
- * @param {string} errorCategory Error category.
- * @param {number} maxBatchSize Maximum batch size.
- * @returns {Promise<void>}
+ * @param {{ reason: string }|null} partial - What v1PartialWrite() read from the error.
+ * @returns {boolean} True when a limit is the reason.
  */
-async function writeBatchV3(points, client, database, context, errorCategory, maxBatchSize) {
-    if (!Array.isArray(points) || points.length === 0) return;
+function isLimitReached(partial) {
+    return /^max-(values-per-tag|series-per-database) limit exceeded/.test(partial?.reason ?? '');
+}
 
-    const progressiveSizes = [maxBatchSize, 500, 250, 100, 10, 1].filter((s) => s <= maxBatchSize);
+/**
+ * Checks whether a write failed for a reason that has nothing to do with the points in it, so
+ * that every other write would fail the same way: InfluxDB does not know the user or token, has no
+ * such database, or has reached a limit.
+ *
+ * HTTP 403 is not among them. A proxy in front of InfluxDB can answer it because of what one event
+ * contains, and that event must not hold up the others.
+ *
+ * @param {Error} err - The error a write failed with.
+ * @returns {boolean} True when no write can succeed for now.
+ */
+function isRefusedForAll(err) {
+    return [401, 404].includes(httpStatus(err)) || isLimitReached(v1PartialWrite(err));
+}
 
-    for (const batchSize of progressiveSizes) {
-        const chunks = chunkArray(points, batchSize);
-        let allSucceeded = true;
-        let failedChunks = 0;
+/**
+ * Creates the function that sends points to the audit InfluxDB in one request.
+ *
+ * @param {object} cfg Influx destination config.
+ * @param {Array<{ dropped: number|null, reason: string }>} partialWrites Is given what InfluxDB v1
+ *   dropped from the writes it otherwise stored.
+ * @returns {Promise<(chunk: Array) => Promise<void>>} Sends the points it is given. Fails when
+ *   InfluxDB did not store them, and might store them later.
+ */
+async function createSender(cfg, partialWrites) {
+    const { client, org, bucket, database } = getAuditInfluxClient() ?? {};
+    if (!client) throw new Error('No client for the audit InfluxDB');
 
-        for (let i = 0; i < chunks.length; i++) {
-            const chunk = chunks[i];
-            const startIdx = i * batchSize;
-            const endIdx = Math.min(startIdx + chunk.length - 1, points.length - 1);
-
+    if (cfg.version === 1) {
+        return async (chunk) => {
             try {
-                const lineProtocol = chunk.map((p) => p.toLineProtocol()).join('\n');
-
-                await writeToInfluxWithRetry(
-                    async () => await client.write(lineProtocol, database),
-                    `${context} (chunk ${i + 1}/${chunks.length}, points ${startIdx}-${endIdx})`,
-                    'v3',
-                    errorCategory
-                );
+                await client.writePoints(chunk);
             } catch (err) {
-                allSucceeded = false;
-                failedChunks++;
-                globals.logger.error(
-                    `AUDIT INFLUX V3 BATCH: ${context} - Chunk ${i + 1}/${chunks.length} failed: ${globals.getErrorMessage(err)}`
-                );
+                // Apart from a limit, a partial write has stored all that InfluxDB will ever
+                // store of these points
+                const partial = v1PartialWrite(err);
+                if (!partial || isLimitReached(partial)) throw err;
+                partialWrites.push(partial);
             }
-        }
-
-        if (allSucceeded) return;
-
-        if (batchSize !== progressiveSizes[progressiveSizes.length - 1]) {
-            globals.logger.warn(
-                `AUDIT INFLUX V3 BATCH: ${context} - ${failedChunks} chunk(s) failed with batch size ${batchSize}, retrying with smaller batches`
-            );
-        } else {
-            throw new Error('Failed to write audit batch after trying all progressive sizes');
-        }
+        };
     }
+
+    if (cfg.version === 2) {
+        await ensureAuditInfluxBucketV2(cfg, client);
+        return (chunk) => writePointsToInfluxV2(client, org, bucket, chunk);
+    }
+
+    if (cfg.version === 3) {
+        return (chunk) => client.write(chunk.map((p) => p.toLineProtocol()).join('\n'), database);
+    }
+
+    throw new Error(`Unsupported InfluxDB version v${cfg.version}`);
 }
 
 /**
  * Write buffered points according to the configured InfluxDB version.
  *
- * @param {Array} pointsToWrite Points to write.
+ * @param {Array} points Points to write.
  * @param {object} cfg Influx destination config.
+ * @param {object} outcome Is filled in as InfluxDB answers, so that it is right also when this fails.
+ * @param {Set<object>} outcome.written Points that InfluxDB has taken.
+ * @param {Map<object, Error>} outcome.refused Points that InfluxDB refused when each was sent on its
+ *   own, with the error it gave.
  * @returns {Promise<void>}
+ * @throws {Error} When some of the points were not written.
  */
-async function writeBufferedPoints(pointsToWrite, cfg) {
-    const maxBatchSize = cfg?.maxBatchSize ?? 1000;
+async function writeBufferedPoints(points, cfg, { written, refused }) {
+    const partialWrites = [];
+    const send = await createSender(cfg, partialWrites);
 
-    const clientInfo = getAuditInfluxClient();
-    if (!clientInfo?.client) return;
+    // Ends the flush at once. The batch writer would go on to smaller batches, which cannot help
+    // when InfluxDB refuses everything.
+    let endFlush;
+    const ended = new Promise((_resolve, reject) => {
+        endFlush = reject;
+    });
 
-    if (cfg.version === 1) {
-        await writeBatchV1(
-            pointsToWrite,
-            clientInfo.client,
-            'Audit events',
-            'audit-events',
-            maxBatchSize
-        );
-        return;
+    /**
+     * Sends one chunk, and notes what became of its points. Is called again for each retry.
+     *
+     * @param {Array} chunk The points.
+     * @returns {Promise<void>}
+     */
+    const writeChunk = async (chunk) => {
+        try {
+            await send(chunk);
+        } catch (err) {
+            if (isRefusedForAll(err)) {
+                endFlush(err);
+                // Never settles, so the batch writer neither sends nor logs anything more
+                return new Promise(() => {});
+            }
+            if (!isRefusedWrite(err)) throw err;
+
+            if (chunk.length === 1) refused.set(chunk[0], err);
+            // InfluxDB's answer can quote the event, and the batch writer looks for network
+            // errors in the message: text in an event must not be taken for one
+            throw new Error(`InfluxDB refused the data (HTTP ${httpStatus(err)})`, { cause: err });
+        }
+        for (const point of chunk) written.add(point);
+        return undefined;
+    };
+
+    let failure;
+    try {
+        await Promise.race([
+            ended,
+            writeInProgressiveBatches(points, writeChunk, {
+                version: `v${cfg.version}`,
+                context: 'Audit events',
+                maxBatchSize: cfg.maxBatchSize ?? 1000,
+            }),
+        ]);
+    } catch (err) {
+        failure = err;
     }
 
-    if (cfg.version === 2) {
-        await ensureAuditInfluxBucketV2(cfg, clientInfo.client);
-        await writeBatchV2(
-            pointsToWrite,
-            clientInfo.client,
-            clientInfo.org,
-            clientInfo.bucket,
-            'Audit events',
-            'audit-events',
-            maxBatchSize
+    // Also when other chunks failed outright: what InfluxDB dropped is said either way
+    if (partialWrites.length > 0) {
+        globals.logger.warn(
+            `AUDIT INFLUX BUFFER: ${partialWriteSummary(partialWrites, points.length)}`
         );
-        return;
     }
 
-    if (cfg.version === 3) {
-        await writeBatchV3(
-            pointsToWrite,
-            clientInfo.client,
-            clientInfo.database,
-            'Audit events',
-            'audit-events',
-            maxBatchSize
-        );
-        return;
-    }
-
-    globals.logger.warn(`AUDIT INFLUX BUFFER: Unsupported InfluxDB version v${cfg.version}`);
+    if (failure) throw failure;
 }
 
 /**
@@ -540,6 +453,15 @@ export function bufferAuditInfluxEvent(envelope, extras = {}) {
 
     const model = buildAuditInfluxPointModel(envelope, extras);
     if (!model) return;
+
+    // InfluxDB stores no point without a field, whatever its version. The v2 and v3 clients leave
+    // such a point out of what they send without a word.
+    if (Object.keys(model.fields).length === 0) {
+        globals.logger.warn(
+            `AUDIT INFLUX BUFFER: Audit event ${model.tags.eventId ?? '(no ID)'} has no values that InfluxDB can store, and is not written to InfluxDB`
+        );
+        return;
+    }
 
     const point = buildAuditInfluxPoint(model, cfg.version);
     if (!point) {
@@ -580,6 +502,13 @@ export function _resetState() {
 
 /**
  * Flush buffered audit points to InfluxDB now.
+ *
+ * Points that were not written are put back, to be written by a later flush. The exception is a
+ * point that InfluxDB refuses on its own while it takes others: it would be refused every time,
+ * so it is dropped. When InfluxDB takes no point at all, the reason may lie with InfluxDB or its
+ * settings rather than with the points, so then all of them are kept.
+ *
+ * @returns {Promise<void>} Resolves when the flush has ended, also when it failed.
  */
 export async function flushNow() {
     if (!getAuditDestinationEnabled()) return;
@@ -589,18 +518,44 @@ export async function flushNow() {
 
     if (auditInfluxBuffer.length === 0) return;
 
-    const pointsToWrite = auditInfluxBuffer.splice(0, auditInfluxBuffer.length);
+    const points = auditInfluxBuffer;
+    auditInfluxBuffer = [];
+
+    const written = new Set();
+    const refused = new Map();
 
     try {
-        await writeBufferedPoints(pointsToWrite, cfg);
+        await writeBufferedPoints(points, cfg, { written, refused });
         globals.logger.verbose(
-            `AUDIT INFLUX BUFFER: Flushed ${pointsToWrite.length} point(s) to InfluxDB`
+            `AUDIT INFLUX BUFFER: Flushed ${points.length} point(s) to InfluxDB`
         );
     } catch (err) {
-        // Put points back to retry later.
-        auditInfluxBuffer.unshift(...pointsToWrite);
-        globals.logger.error(
-            `AUDIT INFLUX BUFFER: Flush failed; will retry later: ${globals.getErrorMessage(err)}`
+        const dropped = written.size > 0 ? refused : new Map();
+        const kept = points.filter((point) => !written.has(point) && !dropped.has(point));
+        auditInfluxBuffer = [...kept, ...auditInfluxBuffer];
+
+        // Cut short, as InfluxDB can quote the whole event
+        const answer = [...refused.values()].at(-1)?.message.slice(0, 300);
+        if (dropped.size > 0) {
+            globals.logger.warn(
+                `AUDIT INFLUX BUFFER: InfluxDB refused ${dropped.size} of ${points.length} point(s), and would refuse them every time. They are dropped, and are not in InfluxDB. InfluxDB's answer: ${answer}`
+            );
+        }
+        if (kept.length > 0) {
+            const reason =
+                refused.size === points.length
+                    ? `InfluxDB refused all of them. Its answer: ${answer}`
+                    : globals.getErrorMessage(err);
+            globals.logger.error(
+                `AUDIT INFLUX BUFFER: Flush failed; will retry ${kept.length} of ${points.length} point(s) later: ${reason}`
+            );
+        }
+
+        await globals.errorTracker.incrementError(
+            `INFLUXDB_V${cfg.version}_WRITE`,
+            'audit-events',
+            { module: 'AUDIT_EVENTS' },
+            err
         );
     }
 }

@@ -2,6 +2,7 @@ import { jest } from '@jest/globals';
 import path from 'path';
 
 const mockLogger = {
+    debug: jest.fn(),
     verbose: jest.fn(),
     info: jest.fn(),
     warn: jest.fn(),
@@ -13,9 +14,7 @@ const mockConfig = {
     get: jest.fn(),
 };
 
-const mockSharedUtils = {
-    writeToInfluxWithRetry: jest.fn((fn) => fn()),
-};
+const mockErrorTracker = { incrementError: jest.fn() };
 
 const mockMapping = {
     buildAuditInfluxPointModel: jest.fn((envelope) => {
@@ -65,7 +64,6 @@ const mockQueueManager = {
 
 // Use absolute paths for ESM mocking
 const globalsPath = path.resolve('src/globals.js');
-const sharedUtilsPath = path.resolve('src/lib/influxdb/shared/utils.js');
 const mappingPath = path.resolve('src/lib/audit-destinations/influxdb/shared/mapping.js');
 const clientPath = path.resolve('src/lib/audit-destinations/influxdb/shared/client.js');
 
@@ -75,10 +73,10 @@ jest.unstable_mockModule(globalsPath, () => ({
         config: mockConfig,
         getErrorMessage: (err) => err.message,
         auditEventsQueueManager: mockQueueManager,
+        errorTracker: mockErrorTracker,
     },
 }));
 
-jest.unstable_mockModule(sharedUtilsPath, () => mockSharedUtils);
 jest.unstable_mockModule(mappingPath, () => mockMapping);
 jest.unstable_mockModule(clientPath, () => mockClient);
 
@@ -176,7 +174,7 @@ describe('InfluxDB Audit Buffer', () => {
         }
 
         expect(mockLogger.error).toHaveBeenCalledWith(
-            expect.stringContaining('Flush failed; will retry later')
+            expect.stringContaining('Flush failed; will retry 3 of 3 point(s) later')
         );
 
         mockClient.getAuditInfluxClient.mockReturnValue({
@@ -241,7 +239,7 @@ describe('InfluxDB Audit Buffer', () => {
                 return {
                     version: 3,
                     maxBatchSize: 10,
-                    writeFrequency: 0,
+                    writeFrequency: 5000,
                     v3Config: { database: 'my-db' },
                 };
             }
@@ -256,7 +254,7 @@ describe('InfluxDB Audit Buffer', () => {
             database: 'my-db',
         });
 
-        buffer.bufferAuditInfluxEvent({ id: 'v3-fail' });
+        for (let i = 0; i < 10; i++) buffer.bufferAuditInfluxEvent({ id: `v3-fail-${i}` });
 
         await jest.runOnlyPendingTimersAsync();
         for (let i = 0; i < 10; i++) {
@@ -265,8 +263,36 @@ describe('InfluxDB Audit Buffer', () => {
         }
 
         expect(mockLogger.warn).toHaveBeenCalledWith(
-            expect.stringContaining('retrying with smaller batches')
+            expect.stringContaining(
+                'Writing 10 point(s) from failed chunks again, with batch size 1'
+            )
         );
+    });
+
+    test.each([
+        ['cannot be reached', Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })],
+        ['answers 503', Object.assign(new Error('unavailable'), { statusCode: 503 })],
+    ])('gives up after the retries when InfluxDB %s, and keeps the events', async (_how, error) => {
+        const writePoints = jest.fn().mockRejectedValue(error);
+        mockClient.getAuditInfluxClient.mockReturnValue({ client: { writePoints } });
+        mockQueueManager.addToQueue.mockImplementationOnce(() => Promise.resolve(false));
+        for (let i = 0; i < 3; i++) buffer.bufferAuditInfluxEvent({ id: `e${i}` });
+
+        const flushing = buffer.flushNow();
+        await jest.advanceTimersByTimeAsync(8_000);
+        await flushing;
+
+        // Four attempts at the whole batch, and none at smaller ones
+        expect(writePoints.mock.calls.map(([points]) => points.length)).toEqual([3, 3, 3, 3]);
+        expect(mockErrorTracker.incrementError).toHaveBeenCalledTimes(1);
+
+        writePoints.mockResolvedValue(undefined);
+        await buffer.flushNow();
+        expect(writePoints.mock.calls.at(-1)[0].map((point) => point.tags.id)).toEqual([
+            'e0',
+            'e1',
+            'e2',
+        ]);
     });
 
     test('should handle unsupported InfluxDB version', async () => {
@@ -285,6 +311,16 @@ describe('InfluxDB Audit Buffer', () => {
 
         expect(mockLogger.warn).toHaveBeenCalledWith(
             expect.stringContaining('Unsupported InfluxDB version v99')
+        );
+    });
+
+    test('keeps the events when there is no client to write with', async () => {
+        mockClient.getAuditInfluxClient.mockReturnValue({ version: 1, client: null });
+        for (const id of ['a', 'b']) buffer.bufferAuditInfluxEvent({ id });
+        await buffer.flushNow();
+
+        expect(mockLogger.error).toHaveBeenCalledWith(
+            'AUDIT INFLUX BUFFER: Flush failed; will retry 2 of 2 point(s) later: No client for the audit InfluxDB'
         );
     });
 
