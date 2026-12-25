@@ -245,32 +245,59 @@ Builds a standalone Butler SOS binary for Windows (PowerShell script).
 
 ### release-macos.sh
 
-Builds, signs, and notarizes a Butler SOS binary for macOS release distribution.
+Builds the macOS release binary, not yet signed for distribution. In CI it is the build step of
+the macOS release; signing, notarizing and packaging happen in later CI jobs that run none of this
+code.
 
 **Platform:** macOS only
 
 **Usage:**
 
 ```bash
-./scripts/release-macos.sh
+bash scripts/release-macos.sh
 ```
+
+**Output:**
+
+- `butler-sos` in the repository root.
+- `macos-arm64-extras/`: the files that ship beside the executable in the release zip
+  (`config/log_appender_xml/`, `config/production_template.yaml`, `THIRD-PARTY-NOTICES.md`).
+  The script is the one place that layout is defined.
 
 **Notes:**
 
-- Requires macOS signing certificates and notarization credentials (set as environment variables).
-- Intended for CI/CD use.
+- Fails unless the binary runs and reports the version in `package.json`.
+- Gives the binary an ad-hoc signature, because Apple silicon runs nothing unsigned. It needs no
+  certificate and touches no keychain, so it is safe to run on your own Mac.
+- In a release, CI's `sign-macos.yaml` signs and notarizes the binary and zips it with
+  `macos-arm64-extras/`, and `publish-macos-arm64` attaches the zip to the release.
 
 ### release-linux.sh
 
-Builds a Butler SOS binary for Linux release distribution.
+Builds the Linux release binary and zips it in the release layout. In CI it is the build step of the
+Linux release; a later CI job, which runs none of this code, attaches the zip.
 
 **Platform:** Linux only
 
 **Usage:**
 
 ```bash
-./scripts/release-linux.sh
+DIST_FILE_NAME=butler-sos RELEASE_VERSION=15.7.0 ./scripts/release-linux.sh
 ```
+
+**Output:**
+
+- `butler-sos-<version>-linux-x64.zip` in the repository root: the binary, `THIRD-PARTY-NOTICES.md`,
+  `config/production_template.yaml` and `config/log_appender_xml/`. The script is the one place that
+  layout is defined.
+
+**Notes:**
+
+- The version is only used in the zip's name. The binary reports the one in `package.json`, and a
+  release checks that the two agree before it runs the script.
+- Signs nothing: the Linux binary ships unsigned.
+- In a release, CI's `build-linux-x64` runs the script, and `publish-linux-x64` attaches the zip to
+  the release if its SHA-256 is the one that job reported.
 
 ### release-win.ps1
 
@@ -300,8 +327,9 @@ the Windows release; signing and packaging happen in later CI jobs that run none
   before the app is injected. It is found by search, so any installed SDK version works.
 - Fails unless the binary runs, reports the version in `package.json`, and carries no signature.
 - Signs nothing. In a release, CI's `sign-win64` job signs the binary through Azure Artifact
-  Signing, and `publish-win64` zips the signed binary with `win64-extras/`. A zip made with
-  `-Zip` is for local use only: a release must ship the signed binary.
+  Signing, and `publish-win64` zips the signed binary with `win64-extras/`. It attaches the zip only
+  if the binary in it is the one that was signed. A zip made with `-Zip` is for local use only: a
+  release must ship the signed binary.
 
 ---
 
@@ -309,7 +337,8 @@ the Windows release; signing and packaging happen in later CI jobs that run none
 
 ### insider-build-mac.sh
 
-Builds, signs, and notarizes a Butler SOS insider (pre-release) binary for macOS.
+Builds a Butler SOS insider (pre-release) binary for macOS and zips it: `release-macos.sh`, with the
+git SHA and the date added to the version the binary reports.
 
 **Platform:** macOS only
 
@@ -319,10 +348,16 @@ Builds, signs, and notarizes a Butler SOS insider (pre-release) binary for macOS
 ./scripts/insider-build-mac.sh
 ```
 
+**Output:**
+
+- What `release-macos.sh` leaves behind, and `butler-sos--macos-arm64--<commit>.zip` with all of it, laid
+  out as in a release.
+
 **Notes:**
 
-- Injects git SHA and date into the version string.
-- Requires macOS signing certificates and notarization credentials.
+- Injects git SHA and date into the version string, which changes `package.json`.
+- The binary has an ad-hoc signature only, so Gatekeeper stops a downloaded one until
+  `xattr -d com.apple.quarantine butler-sos` has been run on it.
 - Intended for CI/CD use.
 
 ### insider-build-linux.sh

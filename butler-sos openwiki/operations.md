@@ -67,22 +67,36 @@ Release builds use separate scripts in `scripts/` with three tiers:
 | Tier | Scripts | Versioning | Signing |
 |---|---|---|---|
 | **Local dev** | `build-binary-*` | `butler-sos--local--DATE--SHA` | Ad-hoc (macOS only) |
-| **Insider (CI)** | `insider-build-*` | `butler-sos--platform--GITHUB_SHA.zip` | Full (macOS: codesign + notarize) |
-| **Release (CI)** | `release-*` | `butler-sos-VERSION-platform.zip` | Full (macOS: codesign + notarize) |
+| **Insider (CI)** | `insider-build-*` | `butler-sos--platform--GITHUB_SHA.zip` | Ad-hoc (macOS only) |
+| **Release (CI)** | `release-*` | `butler-sos-VERSION-platform.zip` | Full (macOS: codesign + notarize; Windows: Azure Artifact Signing) |
 
 ### macOS Signing
 
-macOS CI scripts (`insider-build-mac.sh`, `release-macos.sh`) perform:
+The macOS scripts give the binary an ad-hoc signature and nothing more: `release-macos.sh` builds it, and `insider-build-mac.sh` also zips it. An insiders build ships like that, so Gatekeeper stops a downloaded one until `xattr -d com.apple.quarantine butler-sos` has been run on it. For a release, `.github/workflows/sign-macos.yaml`, which `ci.yaml` calls, does the rest in two jobs. Its `sign` job holds the Apple credentials and runs no repository code:
 
-1. **Keychain setup** — Create temporary keychain, import `.p12` certificate from `$MACOS_CERTIFICATE`
-2. **Codesign** — Uses `release-config/butler-sos.entitlements` with runtime options, deep/strict verification
-3. **Notarization** — Submit via `xcrun notarytool submit --wait`
+1. **Keychain setup** — Create a temporary keychain, import the `.p12` certificate and Apple's own certificates
+2. **Codesign** — Hardened runtime, timestamp and the entitlements written out in the workflow, then a check of the signature
+3. **Notarization** — Submit via `xcrun notarytool submit --wait`, and read Apple's verdict from the result
 
-The entitlements file (`release-config/butler-sos.entitlements`) grants permissions required for Node.js V8 JIT (`allow-jit`, `allow-unsigned-executable-memory`, `disable-executable-page-protection`).
+Its `package` job holds no credential. It zips the signed binary with the files that ship beside it, and runs the binary once, out of the zip.
+
+The entitlements include what Node.js needs for V8's JIT (`allow-jit`, `allow-unsigned-executable-memory`, `disable-executable-page-protection`).
 
 ### Windows Signing
 
-Windows CI scripts use `signtool.exe` to remove the Authenticode signature from the copied `node.exe` before SEA blob injection. The signing commands are currently commented out, with a TODO noting the dual-signing sequence (SHA-1 then SHA-256) no longer matches current signtool behavior.
+Windows CI scripts use `signtool.exe` to remove the Authenticode signature from the copied `node.exe` before SEA blob injection. They sign nothing themselves, and an insiders build ships unsigned. A release is signed in three jobs in `.github/workflows/ci.yaml`:
+
+1. **`build-win64`** — Runs `release-win.ps1`. It runs npm code and holds no credential
+2. **`sign-win64`** — Signs the binary through Azure Artifact Signing, checks the signature and reports the SHA-256 of what it signed. It runs no repository code
+3. **`publish-win64`** — Zips the signed binary with the files that ship beside it, and attaches the zip to the release only if it holds the binary that was signed
+
+### Linux
+
+The Linux binary is not signed. `build-linux-x64` runs `release-linux.sh` and can only read the repository. `publish-linux-x64` runs none of its code, and attaches the zip to the release only if it is the one the first job made.
+
+### SBOM
+
+`build-sbom` makes `manifest.spdx.json` with one pinned version of Microsoft's `sbom-tool`, whose hash it checks before running it, and can only read the repository. `publish-sbom` attaches it to the release only if it is the one the first job made.
 
 ### Release-Please
 
@@ -104,4 +118,5 @@ Automated release PRs and changelog generation are configured via `release-pleas
 | `src/sea-config.json` | Static asset paths must match `static/` directory structure |
 | `src/bundle.js` | esbuild output is `build.cjs`; any changes should keep it as a minimal entry point |
 | Build scripts | All three platforms must be updated consistently |
-| `release-config/butler-sos.entitlements` | Entitlement changes require re-signing for all macOS builds |
+| `.github/workflows/sign-macos.yaml` | Its `sign` job must never check out the repository or run its code; entitlement changes need a signing rehearsal |
+| `.github/workflows/ci.yaml` | Its `sign-*` and `publish-*` jobs must never check out the repository or run its code; changes to the build and signing jobs need a signing rehearsal |
