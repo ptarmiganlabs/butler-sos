@@ -456,7 +456,9 @@ describe('ErrorTracker running error summary', () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
-        jest.useFakeTimers();
+        // The counters start over at midnight UTC, and these tests move the clock by up to five
+        // minutes. Starting at noon keeps midnight out of them, whenever the suite runs.
+        jest.useFakeTimers({ now: new Date('2026-10-16T12:00:00.000Z') });
         // logSummary.enable absent from config, so summary logging defaults to enabled
         mockConfigHas.mockReturnValue(false);
         mockConfigGet.mockReturnValue(undefined);
