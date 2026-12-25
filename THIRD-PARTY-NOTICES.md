@@ -395,7 +395,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## @fastify/rate-limit 11.2.0
+## @fastify/rate-limit 11.3.0
 
 - License: MIT
 - Source: https://github.com/fastify/fastify-rate-limit
