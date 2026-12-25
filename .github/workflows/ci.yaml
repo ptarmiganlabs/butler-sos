@@ -163,7 +163,7 @@ jobs:
         with:
           name: sbom-${{ env.RELEASE_VERSION }}
           path: build/_manifest/spdx_2.2/manifest.spdx.json
-          retention-days: ${{ inputs.rehearse_signing && 3 || 30 }}
+          retention-days: 3
           if-no-files-found: error
 
   publish-sbom:
@@ -283,13 +283,13 @@ jobs:
           echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
           echo "macOS binary before signing, SHA-256: \`$sha256\`" >> "$GITHUB_STEP_SUMMARY"
 
-      # Kept 30 days for a release, for the reason build-win64 gives, and three for a rehearsal.
+      # Kept three days, for the reason build-win64 gives.
       - name: Upload the unsigned binary
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
           name: macos-arm64-unsigned
           path: butler-sos
-          retention-days: ${{ inputs.rehearse_signing && 3 || 30 }}
+          retention-days: 3
           if-no-files-found: error
 
       # Straight to the job that zips, never through the one that signs.
@@ -298,7 +298,7 @@ jobs:
         with:
           name: macos-arm64-extras
           path: macos-arm64-extras/
-          retention-days: ${{ inputs.rehearse_signing && 3 || 30 }}
+          retention-days: 3
           if-no-files-found: error
 
   sign-macos-arm64:
@@ -317,7 +317,7 @@ jobs:
       sha256: ${{ needs.build-macos-arm64.outputs.sha256 }}
       # A rehearsal has no version, so its zip is named for the commit.
       zip: butler-sos-${{ needs.release-please.outputs.release_version || format('rehearsal-{0}', github.sha) }}-macos-arm64.zip
-      retention-days: ${{ inputs.rehearse_signing && 3 || 30 }}
+      retention-days: 3
 
   publish-macos-arm64:
     needs: [release-please, sign-macos-arm64]
@@ -445,10 +445,11 @@ jobs:
           $hash = Get-Content -LiteralPath ./butler-sos.exe.sha256
           Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "Unsigned Windows binary SHA256: ``$hash``"
 
-      # Kept 30 days for a release, which is as long as GitHub lets a job be re-run. A failed
-      # sign-win64 or publish-win64 can only be recovered with "Re-run failed jobs", and that needs
-      # these artifacts still to exist: "Re-run all jobs" builds nothing, because release-please
-      # then finds the release already made and reports no new one. A rehearsal needs three days.
+      # Kept three days, the most this repository's retention setting allows. GitHub cuts anything
+      # longer down to that, and then deletes the run itself too. A failed sign-win64 or
+      # publish-win64 can only be recovered with "Re-run failed jobs", which needs the run and these
+      # artifacts, so it has to happen within the three days. "Re-run all jobs" builds nothing,
+      # because release-please then finds the release already made and reports no new one.
       - name: Upload the unsigned binary
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
@@ -456,7 +457,7 @@ jobs:
           path: |
             butler-sos.exe
             butler-sos.exe.sha256
-          retention-days: ${{ inputs.rehearse_signing && 3 || 30 }}
+          retention-days: 3
           if-no-files-found: error
 
       # Straight to publish-win64, never through sign-win64, which handles one file and nothing else.
@@ -465,7 +466,7 @@ jobs:
         with:
           name: win64-extras
           path: win64-extras/
-          retention-days: ${{ inputs.rehearse_signing && 3 || 30 }}
+          retention-days: 3
           if-no-files-found: error
 
   sign-win64:
@@ -576,10 +577,10 @@ jobs:
         with:
           name: win64-signed
           path: to-sign/butler-sos.exe
-          # 30 days for a release, so that a failed publish-win64 can still be re-run on its own;
-          # see the uploads in build-win64. A rehearsal's binary stays three days, for anyone who
-          # wants to try it on a real machine.
-          retention-days: ${{ inputs.rehearse_signing && 3 || 30 }}
+          # Three days, so that a failed publish-win64 can still be re-run on its own; see the
+          # uploads in build-win64. After a rehearsal it is there for anyone who wants to try it on
+          # a real machine.
+          retention-days: 3
           if-no-files-found: error
 
   publish-win64:
@@ -752,7 +753,7 @@ jobs:
         with:
           name: butler-sos-${{ env.RELEASE_VERSION }}-linux-x64.zip
           path: butler-sos-${{ env.RELEASE_VERSION }}-linux-x64.zip
-          retention-days: ${{ inputs.rehearse_signing && 3 || 30 }}
+          retention-days: 3
           if-no-files-found: error
 
   publish-linux-x64:
