@@ -85,14 +85,12 @@ jobs:
               if: matrix.os == 'windows-latest'
               env:
                   DIST_FILE_NAME: butler-sos
-                  GITHUB_TOKEN: ${{ secrets.PAT }}
               run: ./scripts/insider-build-win.ps1
 
             - name: Create binaries (Linux)
               if: matrix.os == 'ubuntu-latest'
               env:
                   DIST_FILE_NAME: butler-sos
-                  GITHUB_TOKEN: ${{ secrets.PAT }}
               run: bash ./scripts/insider-build-linux.sh
 
             - name: Upload insider build artifacts to GitHub
@@ -102,10 +100,10 @@ jobs:
                   path: ${{ matrix.artifact_insider }}
                   retention-days: 7
 
-    # macOS is a job of its own so that it alone runs in the release-signing environment, which
-    # admits master alone. It is the only insiders build that uses the Apple signing secrets; the
-    # Windows and Linux legs have no reason to be in the environment. Why the environment matters,
-    # and why a GitHub-hosted runner: see release-macos-arm64 in ci.yaml.
+    # macOS is a job of its own because it needs no permission, where the matrix has one for Snyk's
+    # results. Like the others, its binary is not signed: it has only the ad-hoc signature without
+    # which Apple silicon runs nothing, so Gatekeeper stops a downloaded one. Releases are signed, in
+    # ci.yaml.
     insiders-build-macos:
         # The same condition as insiders-build: no insiders build for a release commit.
         if: |
@@ -124,7 +122,6 @@ jobs:
             cancel-in-progress: false
         runs-on: macos-15
         timeout-minutes: 30
-        environment: release-signing
         steps:
             - name: Checkout repository
               uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -144,16 +141,6 @@ jobs:
                   npm ci --ignore-scripts
 
             - name: Create binaries (macOS)
-              env:
-                  DIST_FILE_NAME: butler-sos
-                  GITHUB_TOKEN: ${{ secrets.PAT }}
-                  MACOS_CERTIFICATE: ${{ secrets.PROD_MACOS_CERTIFICATE_BASE64_CODESIGN }}
-                  MACOS_CERTIFICATE_PWD: ${{ secrets.PROD_MACOS_CERTIFICATE_CODESIGN_PWD }}
-                  MACOS_CERTIFICATE_NAME: ${{ secrets.PROD_MACOS_CERTIFICATE_CODESIGN_NAME }}
-                  MACOS_CI_KEYCHAIN_PWD: ${{ secrets.PROD_MACOS_CI_KEYCHAIN_PWD }}
-                  PROD_MACOS_NOTARIZATION_APPLE_ID: ${{ secrets.PROD_MACOS_NOTARIZATION_APPLE_ID }}
-                  PROD_MACOS_NOTARIZATION_TEAM_ID: ${{ secrets.PROD_MACOS_NOTARIZATION_TEAM_ID }}
-                  PROD_MACOS_NOTARIZATION_PWD: ${{ secrets.PROD_MACOS_NOTARIZATION_PWD }}
               run: bash ./scripts/insider-build-mac.sh
 
             - name: Upload insider build artifacts to GitHub
@@ -162,3 +149,4 @@ jobs:
                   name: butler-sos--macos-arm64--${{ github.sha }}.zip
                   path: butler-sos--macos-arm64--${{ github.sha }}.zip
                   retention-days: 7
+                  if-no-files-found: error

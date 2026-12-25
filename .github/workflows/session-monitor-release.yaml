@@ -109,6 +109,8 @@ jobs:
     # The same environment, and so the same Entra federated credential, as ci.yaml's sign-win64:
     # its subject is the repository plus this environment name, not a workflow file.
     environment: release-signing
+    # Nothing a cache holds may reach this job: a cache is written by jobs that run npm code.
+    cache-mode: none
     permissions:
       id-token: write # the OIDC token azure/login exchanges for the signing credential
     steps:
@@ -176,6 +178,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 45
     environment: release-signing
+    cache-mode: none # as in sign-windows
     permissions:
       contents: read # the entitlements file, and nothing else, from the repository
     steps:
@@ -220,7 +223,7 @@ jobs:
           security unlock-keychain -p "$MACOS_CI_KEYCHAIN_PWD" "$keychain"
           security import "$cert" -k "$keychain" -P "$MACOS_CERTIFICATE_PWD" -T /usr/bin/codesign
           # The Developer ID intermediate and Apple's root, so codesign can build the chain, as
-          # scripts/release-macos.sh does for Butler SOS.
+          # sign-macos.yaml does for Butler SOS.
           curl --proto '=https' -fsSL -o "$RUNNER_TEMP/DeveloperIDG2CA.cer" https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
           security import "$RUNNER_TEMP/DeveloperIDG2CA.cer" -k "$keychain"
           curl --proto '=https' -fsSL -o "$RUNNER_TEMP/AppleIncRootCertificate.cer" https://www.apple.com/appleca/AppleIncRootCertificate.cer

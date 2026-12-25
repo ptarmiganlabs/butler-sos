@@ -1,5 +1,11 @@
 # macOS Release Signing Recovery
 
+> **Only for a version whose own `scripts/release-macos.sh` signs, such as 15.7.0.** Today that
+> script builds the binary and nothing more: it needs none of the variables below and touches no
+> keychain. Signing and notarizing happen in CI, in `.github/workflows/sign-macos.yaml`, and there
+> is nothing to run on a Mac of your own. To rehearse them without releasing anything, run
+> `gh workflow run ci.yaml --ref master -f rehearse_signing=true`.
+
 This document describes how to recover from an interrupted or failed local macOS release signing rehearsal for Butler SOS. It is intended for maintainers who need to mimic the GitHub Actions `release-macos-arm64` job on a local Apple Silicon Mac or self-hosted macOS build host.
 
 The goal is to exercise the same release path as CI while preserving the local keychain, generated artifacts, and working tree state.

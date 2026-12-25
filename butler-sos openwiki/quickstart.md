@@ -88,7 +88,6 @@ butler-sos/
 ├── docs/                         # Documentation (Docker Compose, Grafana, audit config)
 ├── scripts/                      # Build and release scripts
 ├── static/                       # Static web assets (config visualization UI)
-├── release-config/               # macOS signing entitlements
 ├── release-please-config.json    # Release-please automated release config
 ├── Dockerfile                    # Multi-stage Docker image
 ├── jest.config.mjs               # Jest test configuration
