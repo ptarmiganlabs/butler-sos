@@ -6120,7 +6120,7 @@ The complete list of contributors can be found at:
 - https://github.com/garycourt/uri-js/graphs/contributors
 ```
 
-## fastify 5.12.7
+## fastify 5.12.10
 
 - License: MIT
 - Source: https://github.com/fastify/fastify
@@ -6538,7 +6538,7 @@ WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN 
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## find-my-way 9.7.0
+## find-my-way 9.10.2
 
 - License: MIT
 - Source: https://github.com/delvedor/find-my-way
@@ -11008,7 +11008,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-## ret 0.5.0
+## ret 0.5.1
 
 - License: MIT
 - Source: https://github.com/fent/ret.js
@@ -11126,7 +11126,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-## safe-regex2 5.1.1
+## safe-regex2 5.1.2
 
 - License: MIT
 - Source: https://github.com/fastify/safe-regex2
