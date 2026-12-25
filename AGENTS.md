@@ -112,11 +112,15 @@ still miss the point.
   releasing anything:
   `gh workflow run ci.yaml --ref master -f rehearse_signing=true`.
 - **The macOS binary is signed the same way**, in ci's `build-macos-arm64`, `sign-macos-arm64`
-  and `publish-macos-arm64`. The middle one calls `sign-macos.yaml`, which insiders-build calls
-  for every insiders build too. Its `sign` job signs and notarizes with the Apple credentials,
-  in the same `release-signing` environment. The same rule holds for it: no checkout, no npm, no
-  `./scripts`. What it needs, the entitlements included, is written out in the workflow.
-  `scripts/release-macos.sh` only builds. The rehearsal above covers macOS as well.
+  and `publish-macos-arm64`. The middle one calls `sign-macos.yaml`. Its `sign` job signs and
+  notarizes with the Apple credentials, in the same `release-signing` environment. The same rule
+  holds for it: no checkout, no npm, no `./scripts`. What it needs, the entitlements included, is
+  written out in the workflow. `scripts/release-macos.sh` only builds. The rehearsal above covers
+  macOS as well.
+- **Insiders builds are not signed**, on any platform. They are for testing, and signing every one
+  would spend the signing identity on builds nobody ships. So no merge shows that signing works: run
+  the rehearsal after changing anything about it, and before a release that comes long after the
+  last one.
 - **The Linux binary is not signed**, and is still built and attached by two ci jobs.
   `build-linux-x64` runs npm code and can only read. `publish-linux-x64` can change the release, and
   attaches the zip only if it is the one the first job made. The rehearsal runs the first of them.

@@ -1,8 +1,9 @@
 name: sign-macos
 
 # Signs and notarizes the macOS binary its caller has built, and zips it with the files that ship
-# beside it. ci.yaml calls it for a release and for a signing rehearsal, insiders-build.yaml for
-# every insiders build, so the steps that sign a release have signed every merge before it too.
+# beside it. ci.yaml calls it, for a release and for a signing rehearsal. Insiders builds are not
+# signed, so a rehearsal is what shows that this works before a release needs it:
+# gh workflow run ci.yaml --ref master -f rehearse_signing=true
 #
 # The rule is the one ci.yaml's Windows jobs follow: no job both runs repository code and holds a
 # signing credential.
@@ -11,8 +12,8 @@ name: sign-macos
 #   sign                     the Apple credentials, no repository code -> signed, notarized butler-sos
 #   package                  neither                                   -> the zip
 #
-# The build job runs scripts/release-macos.sh, or scripts/insider-build-mac.sh, and uploads what
-# the script leaves behind as two artifacts:
+# The build job runs scripts/release-macos.sh, and uploads what the script leaves behind as two
+# artifacts:
 #
 #   macos-arm64-unsigned     butler-sos
 #   macos-arm64-extras       what is in macos-arm64-extras/

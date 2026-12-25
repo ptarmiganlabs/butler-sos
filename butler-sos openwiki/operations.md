@@ -67,12 +67,12 @@ Release builds use separate scripts in `scripts/` with three tiers:
 | Tier | Scripts | Versioning | Signing |
 |---|---|---|---|
 | **Local dev** | `build-binary-*` | `butler-sos--local--DATE--SHA` | Ad-hoc (macOS only) |
-| **Insider (CI)** | `insider-build-*` | `butler-sos--platform--GITHUB_SHA.zip` | Full (macOS: codesign + notarize) |
+| **Insider (CI)** | `insider-build-*` | `butler-sos--platform--GITHUB_SHA.zip` | Ad-hoc (macOS only) |
 | **Release (CI)** | `release-*` | `butler-sos-VERSION-platform.zip` | Full (macOS: codesign + notarize; Windows: Azure Artifact Signing) |
 
 ### macOS Signing
 
-The macOS scripts (`insider-build-mac.sh`, `release-macos.sh`) only build. `.github/workflows/sign-macos.yaml`, which `ci.yaml` and `insiders-build.yaml` both call, does the rest in two jobs. Its `sign` job holds the Apple credentials and runs no repository code:
+The macOS scripts give the binary an ad-hoc signature and nothing more: `release-macos.sh` builds it, and `insider-build-mac.sh` also zips it. An insiders build ships like that, so Gatekeeper stops a downloaded one until `xattr -d com.apple.quarantine butler-sos` has been run on it. For a release, `.github/workflows/sign-macos.yaml`, which `ci.yaml` calls, does the rest in two jobs. Its `sign` job holds the Apple credentials and runs no repository code:
 
 1. **Keychain setup** — Create a temporary keychain, import the `.p12` certificate and Apple's own certificates
 2. **Codesign** — Hardened runtime, timestamp and the entitlements written out in the workflow, then a check of the signature

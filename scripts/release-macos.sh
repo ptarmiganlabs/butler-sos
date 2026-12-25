@@ -12,7 +12,7 @@
 # notarizes the binary and zips it with macos-arm64-extras/, and publish-macos-arm64 attaches the
 # zip to the release. The job that signs holds the Apple credentials and runs none of this code,
 # which is why this script stops where it does. scripts/insider-build-mac.sh builds the insiders
-# binary with this script too.
+# binary with this script too, and zips it unsigned.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -36,8 +36,8 @@ chmod 755 "$name"
 codesign --remove-signature "$name"
 node scripts/bundle.mjs inject "$name"
 
-# Apple silicon runs nothing that is not signed, so an ad-hoc signature for now. The Developer ID
-# signature replaces it.
+# Apple silicon runs nothing that is not signed, so an ad-hoc signature for now. In a release the
+# Developer ID signature replaces it.
 codesign --sign - "$name"
 
 # -------------------

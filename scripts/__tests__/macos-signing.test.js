@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
     chmodSync,
+    cpSync,
     existsSync,
     mkdirSync,
     mkdtempSync,
@@ -76,8 +77,7 @@ function readsAppleSecrets(part) {
 
 const BUILD = 'ci.yaml build-macos-arm64';
 const CALL = 'ci.yaml sign-macos-arm64';
-const INSIDERS_BUILD = 'insiders-build.yaml insiders-build-macos';
-const INSIDERS_CALL = 'insiders-build.yaml insiders-sign-macos';
+const INSIDERS = 'insiders-build.yaml insiders-build-macos';
 const SIGN = 'sign-macos.yaml sign';
 const PACKAGE = 'sign-macos.yaml package';
 const PUBLISH = 'ci.yaml publish-macos-arm64';
@@ -128,12 +128,11 @@ describe('the jobs that hold a signing credential', () => {
         expect(holder['timeout-minutes']).toBeGreaterThan(0);
     });
 
-    test('are, with the two that call one of them, the only ones that read an Apple secret', () => {
+    test('are, with the one that calls one of them, the only ones that read an Apple secret', () => {
         const readers = jobs.filter(({ job: candidate }) => readsAppleSecrets(candidate));
 
         expect(readers.map(({ name }) => name).sort()).toEqual([
             CALL,
-            INSIDERS_CALL,
             'session-monitor-release.yaml sign-macos',
             SIGN,
         ]);
@@ -156,11 +155,7 @@ describe('sign-macos.yaml', () => {
             ['zip', true, 'string'],
             ['retention-days', true, 'number'],
         ]);
-        for (const caller of [CALL, INSIDERS_CALL]) {
-            expect(Object.keys(job(caller).with).sort()).toEqual(
-                Object.keys(declared.inputs).sort()
-            );
-        }
+        expect(Object.keys(job(CALL).with).sort()).toEqual(Object.keys(declared.inputs).sort());
     });
 
     test('is handed five secrets by name, and no others', () => {
@@ -172,7 +167,6 @@ describe('sign-macos.yaml', () => {
         expect(Object.values(declared.secrets)).toEqual(names.map(() => ({ required: true })));
         expect(calls.map(({ name, job: { uses, secrets } }) => [name, uses, secrets])).toEqual([
             [CALL, './.github/workflows/sign-macos.yaml', passed],
-            [INSIDERS_CALL, './.github/workflows/sign-macos.yaml', passed],
         ]);
     });
 
@@ -202,9 +196,9 @@ describe('sign-macos.yaml', () => {
 
     test('has no permission in the repository', () => {
         const { permissions } = workflows.get('sign-macos.yaml');
-        const named = [CALL, INSIDERS_CALL, SIGN, PACKAGE].map((name) => job(name).permissions);
+        const named = [CALL, SIGN, PACKAGE].map((name) => job(name).permissions);
 
-        expect([permissions, ...named]).toEqual([{}, {}, {}, {}, {}]);
+        expect([permissions, ...named]).toEqual([{}, {}, {}, {}]);
     });
 
     test('gives Apple the time that it asks Apple to take', () => {
@@ -266,28 +260,21 @@ describe('from the build to the release', () => {
         expect(job(name).steps.map((step) => [step.name, step.uses?.split('@')[0]])).toEqual(steps);
     });
 
-    test.each([
-        [
-            BUILD,
-            { contents: 'read' },
-            {
-                // The commit that was released, which need not be the one that started the run. A
-                // rehearsal has no release, and builds the commit it was started on.
-                ref: "${{ needs.release-please.outputs.releases_created == 'true' && needs.release-please.outputs.release_sha || github.sha }}",
-                'persist-credentials': false,
-            },
-        ],
-        [INSIDERS_BUILD, {}, { 'persist-credentials': false }],
-    ])('%s starts from the commit and its lockfile', (name, permissions, checkout) => {
+    test('the build starts from the commit and its lockfile', () => {
         const options = (action) =>
-            job(name).steps.find(({ uses }) => uses?.startsWith(`actions/${action}@`)).with;
+            job(BUILD).steps.find(({ uses }) => uses?.startsWith(`actions/${action}@`)).with;
 
-        expect(job(name)['runs-on']).toBe('macos-15');
-        expect(job(name).permissions).toEqual(permissions);
-        expect(options('checkout')).toEqual(checkout);
+        expect(job(BUILD)['runs-on']).toBe('macos-15');
+        expect(job(BUILD).permissions).toEqual({ contents: 'read' });
+        expect(options('checkout')).toEqual({
+            // The commit that was released, which need not be the one that started the run. A
+            // rehearsal has no release, and builds the commit it was started on.
+            ref: "${{ needs.release-please.outputs.releases_created == 'true' && needs.release-please.outputs.release_sha || github.sha }}",
+            'persist-credentials': false,
+        });
         // No cache: what it builds gets signed.
         expect(options('setup-node')).toEqual({ 'node-version': 24, 'check-latest': true });
-        expect(stepOf(name, 'Install dependencies').run.trim()).toBe('npm ci --ignore-scripts');
+        expect(stepOf(BUILD, 'Install dependencies').run.trim()).toBe('npm ci --ignore-scripts');
     });
 
     test('a release checks that it builds the version being released', () => {
@@ -300,7 +287,7 @@ describe('from the build to the release', () => {
     });
 
     test('every job ends in the end, and at an upload that finds nothing', () => {
-        for (const name of [BUILD, INSIDERS_BUILD, SIGN, PACKAGE, PUBLISH]) {
+        for (const name of [BUILD, SIGN, PACKAGE, PUBLISH, INSIDERS]) {
             const { steps, 'timeout-minutes': minutes } = job(name);
             const uploads = steps.filter(({ uses }) =>
                 uses?.startsWith('actions/upload-artifact@')
@@ -313,12 +300,10 @@ describe('from the build to the release', () => {
     });
 
     test('every artifact is fetched by the name it was left under', () => {
-        for (const build of [BUILD, INSIDERS_BUILD]) {
-            expect(artifacts(build, 'upload')).toEqual([
-                ['macos-arm64-unsigned', 'butler-sos'],
-                ['macos-arm64-extras', 'macos-arm64-extras/'],
-            ]);
-        }
+        expect(artifacts(BUILD, 'upload')).toEqual([
+            ['macos-arm64-unsigned', 'butler-sos'],
+            ['macos-arm64-extras', 'macos-arm64-extras/'],
+        ]);
         expect(artifacts(SIGN, 'download')).toEqual([['macos-arm64-unsigned', 'to-sign']]);
         expect(artifacts(SIGN, 'upload')).toEqual([
             ['macos-arm64-signed', 'to-sign/${{ env.BINARY }}'],
@@ -331,17 +316,12 @@ describe('from the build to the release', () => {
         expect(artifacts(PUBLISH, 'download')).toEqual([['${{ env.ZIP_NAME }}', undefined]]);
     });
 
-    test.each([
-        [BUILD, CALL],
-        [INSIDERS_BUILD, INSIDERS_CALL],
-    ])('the binary is signed only if it is the one %s reported', (build, call) => {
-        const builder = build.split(' ')[1];
-
-        expect(job(build).outputs).toEqual({ sha256: '${{ steps.build.outputs.sha256 }}' });
-        expect(job(build).steps.find(({ id }) => id === 'build').run).toContain(
+    test('the binary is signed only if it is the one the build job reported', () => {
+        expect(job(BUILD).outputs).toEqual({ sha256: '${{ steps.build.outputs.sha256 }}' });
+        expect(job(BUILD).steps.find(({ id }) => id === 'build').run).toContain(
             'sha256=$(shasum -a 256 butler-sos | cut -d \' \' -f 1)\necho "sha256=$sha256" >> "$GITHUB_OUTPUT"\n'
         );
-        expect(job(call).with.sha256).toBe(`\${{ needs.${builder}.outputs.sha256 }}`);
+        expect(job(CALL).with.sha256).toBe('${{ needs.build-macos-arm64.outputs.sha256 }}');
         expect(stepOf(SIGN, 'Verify the binary is the one the build job made').env).toEqual({
             BUILT: '${{ inputs.sha256 }}',
         });
@@ -376,13 +356,6 @@ describe('from the build to the release', () => {
             "!cancelled() && needs.release-please.outputs.releases_created == 'true'" +
                 " && needs.sign-macos-arm64.result == 'success'"
         );
-        // Like the insiders builds of the other platforms, not for the commit of a release.
-        expect(job(INSIDERS_BUILD).if).toBe(job('insiders-build.yaml insiders-build').if);
-        // Without a condition of its own, it runs only after a build that succeeded.
-        expect([job(INSIDERS_CALL).needs, job(INSIDERS_CALL).if]).toEqual([
-            'insiders-build-macos',
-            undefined,
-        ]);
     });
 
     test('no step is skipped, or fails without stopping its job', () => {
@@ -403,7 +376,6 @@ describe('from the build to the release', () => {
         expect(job(CALL).with.zip).toBe(
             zip.replace(' }}', " || format('rehearsal-{0}', github.sha) }}")
         );
-        expect(job(INSIDERS_CALL).with.zip).toBe('butler-sos--macos-arm64--${{ github.sha }}.zip');
         expect(job(PACKAGE).env).toEqual({ ZIP_NAME: '${{ inputs.zip }}' });
         expect(job(PUBLISH).env).toEqual({ ZIP_NAME: zip });
         expect(job(PUBLISH).permissions).toEqual({ contents: 'write' });
@@ -420,6 +392,24 @@ describe('from the build to the release', () => {
             artifacts: './${{ env.ZIP_NAME }}',
             token: '${{ github.token }}',
         });
+    });
+});
+
+describe('an insiders build', () => {
+    test('is made for the same commits as on the other platforms, from their lockfile', () => {
+        const [checkout, node, install] = job(INSIDERS).steps;
+
+        expect(job(INSIDERS).if).toBe(job('insiders-build.yaml insiders-build').if);
+        // An Intel Mac would build an x64 binary under an arm64 name.
+        expect(job(INSIDERS)['runs-on']).toBe('macos-15');
+        expect(checkout.with).toEqual({ 'persist-credentials': false });
+        expect(node.with).toEqual({ 'node-version': 24, 'check-latest': true, cache: 'npm' });
+        expect(install.run.trim()).toBe('npm ci --ignore-scripts');
+    });
+
+    test('has nothing to sign it with', () => {
+        expect(job(INSIDERS).permissions).toEqual({});
+        expect(JSON.stringify(job(INSIDERS))).not.toMatch(/\bsecrets\b|github\.token/);
     });
 });
 
@@ -511,37 +501,30 @@ describePosix("the steps' own shell", () => {
 
     describe('building', () => {
         /**
-         * Runs a build job's build step around a stand-in for the script it runs.
+         * Runs the build step around a stand-in for the script it runs.
          *
-         * @param {string} jobName - The job, as "<file> <id>".
-         * @param {string} script - The file name of the script.
          * @param {string} body - What the stand-in does, in shell.
          * @returns {{status: number, output: string, calls: string[]}} How it ended.
          */
-        function build(jobName, script, body) {
+        function build(body) {
             mkdirSync(join(dir, 'scripts'));
-            writeFileSync(join(dir, 'scripts', script), body);
-            return runStep(jobName, job(jobName).steps.find(({ id }) => id === 'build').name);
+            writeFileSync(join(dir, 'scripts', 'release-macos.sh'), body);
+            return runStep(BUILD, job(BUILD).steps.find(({ id }) => id === 'build').name);
         }
 
         const reported = () => readFileSync(join(dir, 'output'), 'utf8');
 
-        describe.each([
-            [BUILD, 'release-macos.sh'],
-            [INSIDERS_BUILD, 'insider-build-mac.sh'],
-        ])('%s', (jobName, script) => {
-            test('reports the hash of the binary that its script built', () => {
-                expect(build(jobName, script, "printf 'built' > butler-sos").status).toBe(0);
-                expect(reported()).toBe(`sha256=${sha256('built')}\n`);
-            });
+        test('reports the hash of the binary that the script built', () => {
+            expect(build("printf 'built' > butler-sos").status).toBe(0);
+            expect(reported()).toBe(`sha256=${sha256('built')}\n`);
+        });
 
-            test.each([
-                ['fails', "printf 'built' > butler-sos; exit 3"],
-                ['leaves no binary', ''],
-            ])('stops when its script %s', (_, body) => {
-                expect(build(jobName, script, body).status).not.toBe(0);
-                expect(reported()).toBe('');
-            });
+        test.each([
+            ['fails', "printf 'built' > butler-sos; exit 3"],
+            ['leaves no binary', ''],
+        ])('stops when the script %s', (_, body) => {
+            expect(build(body).status).not.toBe(0);
+            expect(reported()).toBe('');
         });
 
         test.each([
@@ -555,6 +538,64 @@ describePosix("the steps' own shell", () => {
                     env: { RELEASE_VERSION: '1.2.3' },
                 }).status
             ).toBe(expected);
+        });
+    });
+
+    describe('an insiders build', () => {
+        const SHA = '0123456789abcdef0123456789abcdef01234567';
+        const zips = () => readdirSync(dir).filter((name) => name.endsWith('.zip'));
+
+        /**
+         * Runs the job's build step: its own script, around a stand-in for the release's.
+         *
+         * @param {string} release - What the stand-in does, in shell.
+         * @returns {{status: number, output: string, calls: string[]}} How it ended.
+         */
+        function build(release) {
+            const script = join('scripts', 'insider-build-mac.sh');
+
+            mkdirSync(join(dir, 'scripts'));
+            cpSync(join(REPO_ROOT, script), join(dir, script));
+            writeFileSync(join(dir, 'scripts', 'release-macos.sh'), release);
+            writeFileSync(join(dir, 'package.json'), '{\n    "version": "1.2.3"\n}\n');
+            standIn('git', `[[ "$*" == *--short* ]] && echo ${SHA.slice(0, 7)} || echo ${SHA}`);
+            return runStep(INSIDERS, 'Create binaries (macOS)', { env: { GITHUB_SHA: SHA } });
+        }
+
+        test('is stamped before it is built, and zipped like a release', () => {
+            // The stand-in's binary is the package.json that it was built from.
+            const { status, output } = build(
+                `install -m 755 package.json butler-sos
+                mkdir -p macos-arm64-extras/config
+                echo notices > macos-arm64-extras/THIRD-PARTY-NOTICES.md
+                echo config > macos-arm64-extras/config/production_template.yaml`
+            );
+            const { name, path } = job(INSIDERS).steps.at(-1).with;
+            const zip = 'butler-sos--macos-arm64--${{ github.sha }}.zip';
+
+            expect([status, output]).toEqual([0, expect.any(String)]);
+            expect([name, path]).toEqual([zip, zip]);
+            expect(zips()).toEqual([zip.replace('${{ github.sha }}', SHA)]);
+
+            const unzip = (...options) =>
+                spawnSync('unzip', [...options, join(dir, zips()[0])], { encoding: 'utf8' }).stdout;
+
+            expect(unzip('-Z1').trim().split('\n').sort()).toEqual([
+                'THIRD-PARTY-NOTICES.md',
+                'butler-sos',
+                'config/',
+                'config/production_template.yaml',
+            ]);
+            expect(unzip('-Z')).toMatch(/^-rwxr-xr-x .* butler-sos$/m);
+            unzip('-q', '-d', join(dir, 'unzipped'));
+            expect(JSON.parse(readFileSync(join(dir, 'unzipped', 'butler-sos'), 'utf8'))).toEqual({
+                version: expect.stringMatching(/^1\.2\.3_\d{4}-[A-Z][a-z]{2}-\d{2}_0123456$/),
+            });
+        });
+
+        test('stops when the build fails, and leaves no zip', () => {
+            expect(build('touch butler-sos; mkdir macos-arm64-extras; exit 3').status).toBe(3);
+            expect(zips()).toEqual([]);
         });
     });
 
