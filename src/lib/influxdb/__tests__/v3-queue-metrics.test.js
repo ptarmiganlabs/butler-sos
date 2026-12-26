@@ -57,7 +57,6 @@ jest.unstable_mockModule('../shared/utils.js', () => mockUtils);
 // Mock the builder module
 const mockBuilder = {
     prepareQueueMetricData: jest.fn(),
-    QUEUE_METRIC_FIELDS: [],
 };
 jest.unstable_mockModule('../shared/queue-metrics-builder.js', () => mockBuilder);
 
@@ -87,7 +86,9 @@ describe('InfluxDB v3 Queue Metrics', () => {
                 queueTypeTag: 'user_events',
                 description: 'User event queue metrics',
                 bucketKey: 'user-events-queue',
+                fields: [],
             },
+            notWritten: jest.fn(),
             queueManager: {
                 getMetrics: jest.fn().mockResolvedValue({}),
                 clearMetrics: jest.fn().mockResolvedValue(),
@@ -180,7 +181,9 @@ describe('InfluxDB v3 Queue Metrics', () => {
                     queueTypeTag: 'user_events',
                     description: 'User event queue metrics',
                     bucketKey: 'user-events-queue',
+                    fields: [],
                 },
+                notWritten: jest.fn(),
                 queueManager: globals.udpQueueManagerUserActivity,
                 metrics: mockMetrics,
                 measurementName: 'user_events_queue',
@@ -305,7 +308,9 @@ describe('InfluxDB v3 Queue Metrics', () => {
                     queueTypeTag: 'log_events',
                     description: 'Log event queue metrics',
                     bucketKey: 'log-events-queue',
+                    fields: [],
                 },
+                notWritten: jest.fn(),
                 queueManager: globals.udpQueueManagerLogEvents,
                 metrics: mockMetrics,
                 measurementName: 'log_events_queue',
@@ -462,7 +467,9 @@ describe('InfluxDB v3 Queue Metrics', () => {
                     queueTypeTag: 'audit_events',
                     description: 'Audit event queue metrics',
                     bucketKey: 'audit-events-queue',
+                    fields: [],
                 },
+                notWritten: jest.fn(),
                 queueManager: globals.auditEventsQueueManager,
                 metrics: mockMetrics,
                 measurementName: 'audit_events_queue',

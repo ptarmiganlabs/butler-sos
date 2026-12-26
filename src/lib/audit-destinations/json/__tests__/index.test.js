@@ -95,4 +95,20 @@ describe('audit JSON destination logging', () => {
         );
         expect(mockGlobals.logger.info).not.toHaveBeenCalled();
     });
+
+    test('counts an event that could not be written, for the queue metrics', async () => {
+        const { writeAuditEventToJson } = await import('../index.js');
+        const { takeDroppedEvents } = await import('../../shared/dropped-events.js');
+        const envelope = { eventId: 'evt-1', payload: { event: { objectData: { a: 1 } } } };
+
+        await writeAuditEventToJson(envelope);
+        expect(takeDroppedEvents().jsonWriteFailed).toBe(0);
+
+        mockFs.writeFileSync.mockImplementationOnce(() => {
+            throw new Error('ENOSPC: no space left on device');
+        });
+        await writeAuditEventToJson(envelope);
+        expect(mockGlobals.logger.error).toHaveBeenCalledTimes(1);
+        expect(takeDroppedEvents().jsonWriteFailed).toBe(1);
+    });
 });

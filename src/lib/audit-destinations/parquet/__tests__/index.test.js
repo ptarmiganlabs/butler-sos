@@ -48,6 +48,7 @@ jest.unstable_mockModule('node:fs', () => ({
 jest.unstable_mockModule('hyparquet-writer', () => mockHyparquet);
 
 const parquet = await import('../index.js');
+const { takeDroppedEvents } = await import('../../shared/dropped-events.js');
 
 describe('Parquet Audit Destination', () => {
     beforeEach(() => {
@@ -209,6 +210,7 @@ describe('Parquet Audit Destination', () => {
             );
 
         test('Drops the oldest, and writes the others once that works again', async () => {
+            takeDroppedEvents();
             mockFs.writeFileSync.mockImplementation(() => {
                 throw new Error('read-only file system');
             });
@@ -223,6 +225,7 @@ describe('Parquet Audit Destination', () => {
             await parquet.stopAuditParquetDestination();
             expect(writtenIds()).toEqual(eventIds(4, 12));
             expect(droppedInLog()).toBe(3);
+            expect(takeDroppedEvents().parquetBufferFull).toBe(3);
         });
 
         test('Writes the events at half the limit, so that none are dropped', async () => {

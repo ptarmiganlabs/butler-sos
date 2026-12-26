@@ -52,6 +52,7 @@ jest.unstable_mockModule('qvdjs', () => ({
 }));
 
 const qvd = await import('../index.js');
+const { takeDroppedEvents } = await import('../../shared/dropped-events.js');
 
 describe('QVD Audit Destination', () => {
     beforeEach(() => {
@@ -402,6 +403,24 @@ describe('QVD Audit Destination', () => {
             dimensions: expect.any(Array),
         });
     });
+    test('Counts the events it drops at the limit on memory, for the queue metrics', () => {
+        mockConfig.get.mockReturnValue({
+            exportDirectory: './audit-events/qvd',
+            maxBatchSize: 1000,
+            writeFrequency: 5000,
+            maxBufferSizeMB: 10,
+        });
+        takeDroppedEvents();
+
+        const objectData = { text: 'x'.repeat(1024 * 1024) };
+        for (let i = 0; i < 20; i++) {
+            qvd.bufferAuditQvdEvent({ eventId: `e-${i}`, payload: { event: { objectData } } });
+        }
+
+        // Five are being written, nine wait, and there is no room for the other six
+        expect(takeDroppedEvents().qvdBufferFull).toBe(6);
+    });
+
     describe('after its stop', () => {
         const event = {
             eventId: '123',

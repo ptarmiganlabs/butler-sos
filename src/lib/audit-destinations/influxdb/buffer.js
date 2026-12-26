@@ -9,12 +9,13 @@ import {
     writePointsToInfluxV2,
 } from '../../influxdb/shared/utils.js';
 
+import { countDroppedEvents } from '../shared/dropped-events.js';
 import { WaitingEvents } from '../shared/waiting-events.js';
 import { getAuditInfluxClient } from './shared/client.js';
 import { buildAuditInfluxPoint, buildAuditInfluxPointModel } from './shared/mapping.js';
 
 /** The points that wait to be written. */
-const waiting = new WaitingEvents('AUDIT INFLUX BUFFER');
+const waiting = new WaitingEvents('AUDIT INFLUX BUFFER', 'influxdbBufferFull');
 let flushTimer = null;
 let flushQueued = false;
 let flushPending = false;
@@ -351,6 +352,23 @@ async function withTimeLimit(request) {
 }
 
 /**
+ * Reads how many points InfluxDB v1 dropped from a write that it otherwise stored.
+ *
+ * InfluxDB gives the number last, after it has quoted a point that it could not read. The quoted
+ * audit event can have text that looks like such a number, so an earlier one does not count.
+ *
+ * @param {Error} err The error that the write failed with.
+ * @param {{ dropped: number|null }} partial What v1PartialWrite() read from the error.
+ * @param {number} sent How many points the write had. InfluxDB cannot have dropped more.
+ * @returns {number|null} The number, or null when InfluxDB did not give one.
+ */
+function droppedByInfluxV1(err, partial, sent) {
+    const last = [...err.message.matchAll(/dropped=(\d+)/gi)].at(-1);
+    const dropped = last ? Number(last[1]) : partial.dropped;
+    return dropped === null ? null : Math.min(dropped, sent);
+}
+
+/**
  * Creates the function that sends points to the audit InfluxDB in one request.
  *
  * @param {object} cfg Influx destination config.
@@ -372,7 +390,10 @@ async function createSender(cfg, partialWrites) {
                 // store of these points
                 const partial = v1PartialWrite(err);
                 if (!partial || isLimitReached(partial)) throw err;
-                partialWrites.push(partial);
+                partialWrites.push({
+                    ...partial,
+                    dropped: droppedByInfluxV1(err, partial, chunk.length),
+                });
             }
         };
     }
@@ -457,6 +478,10 @@ async function writeBufferedPoints(points, cfg, { written, refused }) {
         globals.logger.warn(
             `AUDIT INFLUX BUFFER: ${partialWriteSummary(partialWrites, points.length)}`
         );
+        // InfluxDB says "dropped=0", or no number, when it cannot read a point: at least one
+        for (const { dropped } of partialWrites) {
+            countDroppedEvents('influxdbRefused', dropped || 1);
+        }
     }
 
     if (failure) throw failure;
@@ -486,9 +511,15 @@ export function bufferAuditInfluxEvent(envelope, extras = {}) {
 
     const key = getConfigKey(cfg);
     if (configKey && configKey !== key) {
-        globals.logger.warn(
-            'AUDIT INFLUX BUFFER: Destination config changed; clearing buffered points to avoid mixing configs.'
-        );
+        // The points were built for the old config. The stop before a config reload tries to write
+        // them, so those still here could not be written.
+        const lost = waiting.length;
+        if (lost > 0) {
+            globals.logger.warn(
+                `AUDIT INFLUX BUFFER: Destination config changed; dropped ${lost} audit event(s) that were waiting to be written with the old config. They are lost.`
+            );
+            countDroppedEvents('influxdbConfigChanged', lost);
+        }
         waiting.clear();
         stopFlushTimer();
         flushQueued = false;
@@ -506,6 +537,7 @@ export function bufferAuditInfluxEvent(envelope, extras = {}) {
         globals.logger.warn(
             `AUDIT INFLUX BUFFER: Audit event ${model.tags.eventId ?? '(no ID)'} has no values that InfluxDB can store, and is not written to InfluxDB`
         );
+        countDroppedEvents('influxdbRefused', 1);
         return;
     }
 
@@ -587,6 +619,7 @@ export async function flushNow() {
             globals.logger.warn(
                 `AUDIT INFLUX BUFFER: InfluxDB refused ${dropped.size} of ${points.length} point(s), and would refuse them every time. They are dropped, and are not in InfluxDB. InfluxDB's answer: ${answer}`
             );
+            countDroppedEvents('influxdbRefused', dropped.size);
         }
         if (kept.length > 0) {
             const reason =

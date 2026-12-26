@@ -6,6 +6,7 @@ const logger = { error: jest.fn() };
 jest.unstable_mockModule(path.resolve('src/globals.js'), () => ({ default: { logger } }));
 
 const { WaitingEvents } = await import('../waiting-events.js');
+const { takeDroppedEvents } = await import('../dropped-events.js');
 
 const MB = 1024 * 1024;
 
@@ -49,7 +50,8 @@ describe('WaitingEvents', () => {
     beforeEach(() => {
         jest.clearAllMocks();
         jest.useFakeTimers();
-        waiting = new WaitingEvents('AUDIT TEST');
+        takeDroppedEvents();
+        waiting = new WaitingEvents('AUDIT TEST', 'parquetBufferFull');
     });
 
     afterEach(() => {
@@ -166,6 +168,21 @@ describe('WaitingEvents', () => {
 
             expect(ids(waiting.take())).toEqual([3, 4, 5, 6, 7, 8, 9, 10, 11]);
         });
+    });
+
+    test('counts every dropped event for the queue metrics, also those not in the log yet', () => {
+        addEvents(waiting, 1, 12);
+        expect(droppedInLog()).toEqual([1]);
+        expect(takeDroppedEvents().parquetBufferFull).toBe(3);
+
+        const taken = waiting.take();
+        addEvents(waiting, 13, 16);
+        waiting.putBack(taken);
+        expect(takeDroppedEvents().parquetBufferFull).toBe(4);
+
+        waiting.logDropped();
+        waiting.clear();
+        expect([...new Set(Object.values(takeDroppedEvents()))]).toEqual([0]);
     });
 
     describe('the log', () => {

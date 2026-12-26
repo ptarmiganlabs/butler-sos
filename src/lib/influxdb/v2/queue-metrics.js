@@ -1,7 +1,7 @@
 import { Point } from '@influxdata/influxdb-client';
 import globals from '../../../globals.js';
 import { writeBatchToInfluxV2 } from '../shared/utils.js';
-import { QUEUE_METRIC_FIELDS, prepareQueueMetricData } from '../shared/queue-metrics-builder.js';
+import { prepareQueueMetricData } from '../shared/queue-metrics-builder.js';
 import { applyInfluxTags } from './utils.js';
 
 /**
@@ -17,7 +17,7 @@ function buildPointV2(data) {
         .tag('queue_type', config.queueTypeTag)
         .tag('host', globals.hostInfo.hostname);
 
-    for (const field of QUEUE_METRIC_FIELDS) {
+    for (const field of config.fields) {
         if (field.type === 'float') {
             point.floatField(field.name, metrics[field.source]);
         } else {
@@ -41,8 +41,9 @@ function buildPointV2(data) {
  *     written (or when the operation has been skipped).
  */
 async function storeQueueMetricsV2(queueType, logPrefix) {
+    let data;
     try {
-        const data = await prepareQueueMetricData(queueType, logPrefix);
+        data = await prepareQueueMetricData(queueType, logPrefix);
         if (!data) {
             return;
         }
@@ -67,6 +68,7 @@ async function storeQueueMetricsV2(queueType, logPrefix) {
         // Clear metrics after successful write
         await data.queueManager.clearMetrics();
     } catch (err) {
+        data?.notWritten();
         await globals.errorTracker.incrementError(
             'INFLUXDB_V2_WRITE',
             globals.hostInfo.hostname,
