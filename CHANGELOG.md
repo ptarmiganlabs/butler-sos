@@ -1,5 +1,25 @@
 # Changelog
 
+## [15.7.2](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.7.1...butler-sos-v15.7.2) (2026-12-26)
+
+
+### Bug Fixes
+
+* clean line breaks and trailing backslashes in audit events for InfluxDB ([d1855f9](https://github.com/ptarmiganlabs/butler-sos/commit/d1855f98d1adb515dbe9b27885f4c7f5287eb5e7))
+* keep one refused audit event from holding up the rest in InfluxDB ([d1855f9](https://github.com/ptarmiganlabs/butler-sos/commit/d1855f98d1adb515dbe9b27885f4c7f5287eb5e7))
+* limit the memory that audit events waiting to be written may take ([d1855f9](https://github.com/ptarmiganlabs/butler-sos/commit/d1855f98d1adb515dbe9b27885f4c7f5287eb5e7))
+* stop writes of audit events to InfluxDB from piling up in an outage ([a4137fc](https://github.com/ptarmiganlabs/butler-sos/commit/a4137fcfb67b96cd96c14ca133159bfa925a2e14)), closes [#1527](https://github.com/ptarmiganlabs/butler-sos/issues/1527)
+
+
+### Miscellaneous
+
+* **deps-dev:** bump semver from 6.3.1 to 6.3.2 for GHSA-rfgr-cjwv-66j6 ([1f551e6](https://github.com/ptarmiganlabs/butler-sos/commit/1f551e65b6c1827f6e0d7c98a5a728264f5c8cc7))
+
+
+### Documentation
+
+* describe the memory limit for waiting audit events ([dec1c28](https://github.com/ptarmiganlabs/butler-sos/commit/dec1c28c458da99db1dbc18b4097d264be52552e))
+
 ## [15.7.1](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.7.0...butler-sos-v15.7.1) (2026-12-26)
 
 
