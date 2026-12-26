@@ -1,8 +1,8 @@
 /**
  * Shared helper utilities for audit-event destinations.
  *
- * These small coercion helpers and the destination-enabled probe are used by
- * every audit destination that needs to translate raw envelope values into
+ * These small coercion helpers and the readers of the destination settings are used
+ * by every audit destination that needs to translate raw envelope values into
  * defensible row data, so they live here to avoid duplication.
  */
 
@@ -58,4 +58,19 @@ export function getAuditDestinationEnabled() {
         globals.config.has('Butler-SOS.auditEvents.destination.enable') &&
         globals.config.get('Butler-SOS.auditEvents.destination.enable') === true
     );
+}
+
+/**
+ * Reads which destinations audit events are written to. The setting is a comma-separated list,
+ * in any case and with or without spaces.
+ *
+ * @returns {string[]} The names in lower case, also any that Butler SOS does not know. Empty when
+ *   none is set.
+ */
+export function getAuditDestinationNames() {
+    const key = 'Butler-SOS.auditEvents.destination.type';
+    const type = globals.config.has(key) ? globals.config.get(key) : null;
+    if (typeof type !== 'string' || type.trim() === '') return [];
+
+    return type.split(',').map((name) => name.trim().toLowerCase());
 }

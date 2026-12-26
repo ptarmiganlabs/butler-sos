@@ -68,6 +68,84 @@ describe('Audit InfluxDB Init', () => {
         expect(mockGlobals.logger.info).not.toHaveBeenCalled();
     });
 
+    describe('with a list of destinations', () => {
+        const settings = {
+            'Butler-SOS.auditEvents.enable': true,
+            'Butler-SOS.auditEvents.destination.enable': true,
+            'Butler-SOS.auditEvents.destination.influxdb.metadata': {
+                version: 1,
+                v1Config: {
+                    dbName: 'audit_db',
+                    retentionPolicy: { name: 'audit_rp', duration: '30d' },
+                },
+            },
+        };
+
+        /**
+         * Uses the settings above, and fails on a missing one as the real config does.
+         *
+         * @param {object} changes - Settings to change. One that is undefined is left out.
+         *
+         * @returns {void}
+         */
+        function useConfig(changes) {
+            const config = { ...settings, ...changes };
+            mockGlobals.config.has.mockImplementation((key) => config[key] !== undefined);
+            mockGlobals.config.get.mockImplementation((key) => {
+                if (config[key] === undefined) {
+                    throw new Error(`Configuration property "${key}" is not defined`);
+                }
+                return config[key];
+            });
+        }
+
+        beforeEach(() => {
+            mockClient.getDatabaseNames.mockResolvedValue([]);
+            mockClient.createDatabase.mockResolvedValue();
+            mockClient.createRetentionPolicy.mockResolvedValue();
+        });
+
+        test.each(['influxdb', 'influxdb, parquet', 'parquet,influxdb', ' qvd , InfluxDB , json'])(
+            'creates the database when InfluxDB is among them: "%s"',
+            async (type) => {
+                useConfig({ 'Butler-SOS.auditEvents.destination.type': type });
+                await initAuditInfluxDestination();
+
+                expect(mockClient.createDatabase.mock.calls).toEqual([['audit_db']]);
+                expect(mockClient.createRetentionPolicy).toHaveBeenCalledTimes(1);
+            }
+        );
+
+        test.each(['parquet, qvd, json', 'influxdb2', '', undefined])(
+            'does not contact InfluxDB when it is not among them: "%s"',
+            async (type) => {
+                useConfig({ 'Butler-SOS.auditEvents.destination.type': type });
+                await initAuditInfluxDestination();
+
+                expect(getAuditInfluxClient).not.toHaveBeenCalled();
+                expect(mockGlobals.logger.warn).not.toHaveBeenCalled();
+            }
+        );
+
+        test.each(['influxdb', 'influxdb, parquet'])(
+            'lets Butler SOS start when the settings for InfluxDB are missing: "%s"',
+            async (type) => {
+                useConfig({
+                    'Butler-SOS.auditEvents.destination.type': type,
+                    'Butler-SOS.auditEvents.destination.influxdb.metadata': undefined,
+                });
+                await initAuditInfluxDestination();
+
+                expect(getAuditInfluxClient).not.toHaveBeenCalled();
+                expect(mockGlobals.logger.warn.mock.calls).toEqual([
+                    [
+                        "AUDIT INFLUX INIT: 'influxdb' is among the audit destinations, but the config file has no 'Butler-SOS.auditEvents.destination.influxdb.metadata' section. No audit events will be stored in InfluxDB.",
+                    ],
+                ]);
+            }
+        );
+    });
+
     describe('InfluxDB v1', () => {
         const v1Cfg = {
             version: 1,

@@ -14,8 +14,14 @@ jest.unstable_mockModule(globalsPath, () => ({
     },
 }));
 
-const { readString, readNumber, readBoolean, asObject, getAuditDestinationEnabled } =
-    await import('../helpers.js');
+const {
+    readString,
+    readNumber,
+    readBoolean,
+    asObject,
+    getAuditDestinationEnabled,
+    getAuditDestinationNames,
+} = await import('../helpers.js');
 
 describe('shared/helpers – readString', () => {
     test('returns the value for a non-empty string', () => {
@@ -157,5 +163,31 @@ describe('shared/helpers – getAuditDestinationEnabled', () => {
         mockConfig.has.mockReturnValue(true);
         mockConfig.get.mockReturnValue(1);
         expect(getAuditDestinationEnabled()).toBe(false);
+    });
+});
+
+describe('shared/helpers – getAuditDestinationNames', () => {
+    test.each([
+        ['influxdb', ['influxdb']],
+        ['influxdb, parquet', ['influxdb', 'parquet']],
+        [' QVD ,InfluxDB', ['qvd', 'influxdb']],
+        ['json,', ['json', '']],
+        ['', []],
+        ['  ', []],
+        [null, []],
+        [7, []],
+    ])('reads %j as %j', (type, expected) => {
+        mockConfig.has.mockReturnValue(true);
+        mockConfig.get.mockReturnValue(type);
+        expect(getAuditDestinationNames()).toEqual(expected);
+        expect(mockConfig.get).toHaveBeenCalledWith('Butler-SOS.auditEvents.destination.type');
+    });
+
+    test('gives no names when the setting is missing', () => {
+        mockConfig.has.mockReturnValue(false);
+        mockConfig.get.mockImplementation(() => {
+            throw new Error('not defined');
+        });
+        expect(getAuditDestinationNames()).toEqual([]);
     });
 });
