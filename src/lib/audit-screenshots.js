@@ -23,6 +23,7 @@ import {
     PngNotDecodedError,
     readPngHeader,
 } from './audit-screenshot-metadata-image.js';
+import { isHostAllowed, parseAllowedHosts } from './audit-screenshot-hosts.js';
 import { findUserTicketRefusal, isTemporaryContentUrl } from './audit-screenshot-user-ticket.js';
 import { extractVirtualProxyFromSessionCookieName } from './util/qlik-session-utils.js';
 import { parseQlikUserIdentity } from './util/user-identity.js';
@@ -93,7 +94,7 @@ const MAX_SCREENSHOT_REDIRECTS = 5;
  * @property {ScreenshotAuthConfig} [auth] Screenshot authentication options.
  * @property {ScreenshotImageMetadataConfig} [addInImageMetadata] Optional metadata header rendered into PNG screenshots.
  * @property {ScreenshotStorageTarget[] | null} [storageTargets] Where to store downloaded screenshots.
- * @property {string[] | null} [allowedImageDownloadHosts] Hostnames allowed for screenshot downloads and redirects.
+ * @property {string[] | null} [allowedImageDownloadHosts] Hosts, each with or without a port, allowed for screenshot downloads and redirects.
  */
 
 /**
@@ -658,39 +659,25 @@ function getHeaderValue(headers, name) {
 }
 
 /**
- * Normalizes configured screenshot download hosts for comparison.
- *
- * @param {unknown} hosts Hostname allow-list.
- * @returns {string[]} Lowercase hostnames.
- */
-function normalizeAllowedScreenshotHosts(hosts) {
-    if (!Array.isArray(hosts)) return [];
-    return hosts
-        .filter((host) => typeof host === 'string' && host.trim().length > 0)
-        .map((host) => host.trim().toLowerCase());
-}
-
-/**
  * Returns whether a screenshot download host is allowed.
  *
  * If an explicit host allow-list is supplied, redirects must stay inside that
  * allow-list. Direct calls without an allow-list fall back to same-host only.
  *
- * @param {string} hostname Candidate hostname.
- * @param {string[]} allowedHosts Explicit allowed hostnames.
+ * @param {URL} url Candidate URL.
+ * @param {import('./audit-screenshot-hosts.js').AllowedHost[]} allowedHosts Explicit allowed hosts.
  * @param {string} fallbackHostname Hostname allowed when no explicit list exists.
  * @param {boolean} hasExplicitAllowedHosts Whether an explicit allow-list was supplied.
- * @returns {boolean} True when the hostname is allowed.
+ * @returns {boolean} True when the URL's host is allowed.
  */
 function isScreenshotDownloadHostAllowed(
-    hostname,
+    url,
     allowedHosts,
     fallbackHostname,
     hasExplicitAllowedHosts
 ) {
-    const normalizedHostname = hostname.toLowerCase();
-    if (hasExplicitAllowedHosts) return allowedHosts.includes(normalizedHostname);
-    return normalizedHostname === fallbackHostname.toLowerCase();
+    if (hasExplicitAllowedHosts) return isHostAllowed(url, allowedHosts);
+    return url.hostname.toLowerCase() === fallbackHostname.toLowerCase();
 }
 
 /**
@@ -1479,7 +1466,7 @@ export async function downloadScreenshot(url, envelope, config, logger) {
     const maxAttempts = 3;
     const baseDelayMs = 500;
     const hasExplicitRedirectHosts = Array.isArray(config.allowedImageDownloadHosts);
-    const allowedRedirectHosts = normalizeAllowedScreenshotHosts(config.allowedImageDownloadHosts);
+    const allowedRedirectHosts = parseAllowedHosts(config.allowedImageDownloadHosts);
 
     debugLog(
         logger,
@@ -1730,7 +1717,7 @@ export async function downloadScreenshot(url, envelope, config, logger) {
 
                 if (
                     !isScreenshotDownloadHostAllowed(
-                        redirectedUrl.hostname,
+                        redirectedUrl,
                         allowedRedirectHosts,
                         parsedInitialUrl.hostname,
                         hasExplicitRedirectHosts
