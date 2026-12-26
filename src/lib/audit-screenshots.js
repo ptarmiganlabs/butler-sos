@@ -1630,6 +1630,7 @@ export async function downloadScreenshot(url, envelope, config, logger) {
             let contentType = null;
             let buffer = Buffer.alloc(0);
             let redirectCount = 0;
+            let redirectRefusal = null;
 
             while (true) {
                 debugLog(
@@ -1748,38 +1749,28 @@ export async function downloadScreenshot(url, envelope, config, logger) {
                 }
 
                 if (
-                    !isScreenshotDownloadHostAllowed(
+                    isScreenshotDownloadHostAllowed(
                         redirectedUrl,
                         allowedRedirectHosts,
                         parsedInitialUrl.hostname,
                         hasExplicitRedirectHosts
                     )
                 ) {
-                    logger.warn(
-                        `AUDIT API: Screenshot download redirect blocked reason=host-not-allowed hostname=${redirectedUrl.hostname.toLowerCase()} httpStatus=${response.status} location=${redactQlikTicketInUrl(
-                            location
-                        )} url=${redactQlikTicketInUrl(
-                            downloadUrl
-                        )} (original=${url}) attempt=${attempt}/${maxAttempts} selectionTxnId=${selectionTxnId} ${auditCtxStr}`
+                    // The session goes along with the redirect, so the same limits apply.
+                    const urlRefusal = findSignInUrlRefusal(
+                        authMode,
+                        redirectedUrl,
+                        allowedRedirectHosts
                     );
-                    return null;
+                    if (urlRefusal) {
+                        redirectRefusal = `reason=ticket-limit: the redirect URL ${urlRefusal}.`;
+                    }
+                } else {
+                    redirectRefusal = `reason=host-not-allowed hostname=${redirectedUrl.hostname.toLowerCase()}`;
                 }
-
-                // The session goes along with the redirect, so the same limits apply.
-                const redirectRefusal = findSignInUrlRefusal(
-                    authMode,
-                    redirectedUrl,
-                    allowedRedirectHosts
-                );
                 if (redirectRefusal) {
-                    logger.warn(
-                        `AUDIT API: Screenshot download redirect blocked reason=ticket-limit: the redirect URL ${redirectRefusal}. httpStatus=${response.status} location=${redactQlikTicketInUrl(
-                            location
-                        )} url=${redactQlikTicketInUrl(
-                            downloadUrl
-                        )} (original=${url}) attempt=${attempt}/${maxAttempts} selectionTxnId=${selectionTxnId} ${auditCtxStr}`
-                    );
-                    return null;
+                    redirectRefusal += ` httpStatus=${response.status} location=${redactQlikTicketInUrl(location)}`;
+                    break;
                 }
 
                 redirectCount += 1;
@@ -1791,7 +1782,12 @@ export async function downloadScreenshot(url, envelope, config, logger) {
                 downloadUrl = redirectedUrl.toString();
             }
 
-            if (usedCachedSession && isCachedSessionAuthFailure(response.status)) {
+            // When Qlik Sense has ended the session, it redirects to a sign-in page. That is often
+            // on a port or host that is not allowed.
+            if (
+                usedCachedSession &&
+                (redirectRefusal || isCachedSessionAuthFailure(response.status))
+            ) {
                 deleteCachedScreenshotSession(config.auth, ticketQpsForAttempt, logger);
 
                 if (attempt < maxAttempts) {
@@ -1804,6 +1800,15 @@ export async function downloadScreenshot(url, envelope, config, logger) {
                     );
                     continue;
                 }
+            }
+
+            if (redirectRefusal) {
+                logger.warn(
+                    `AUDIT API: Screenshot download redirect blocked ${redirectRefusal} url=${redactQlikTicketInUrl(
+                        downloadUrl
+                    )} (original=${url}) attempt=${attempt}/${maxAttempts} selectionTxnId=${selectionTxnId} ${auditCtxStr}`
+                );
+                return null;
             }
 
             // Non-2xx

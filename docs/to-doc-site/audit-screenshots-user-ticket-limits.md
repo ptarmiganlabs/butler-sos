@@ -153,6 +153,11 @@ warn: AUDIT API: Screenshot download redirect blocked reason=ticket-limit: the r
 Look at `location=` in the message. If it is a sign-in page, Qlik Sense did not accept the ticket: check
 that the virtual proxy in the screenshot URL is the one that the user signs in to.
 
+If you keep sessions between screenshots (`sessionCache`), Qlik Sense can end a session before Butler SOS
+does. Butler SOS then gets a new ticket and tries again, also when the redirect to the sign-in page is one that
+the limits stop. This is logged as information, not as a warning:
+`Screenshot download cached Qlik session rejected; evicted cache entry and retrying`.
+
 When an entry in `allowedImageDownloadHosts` has the host but not the port, the message is
 `Screenshot download blocked — hostname '...' with port ... is not in allowedImageDownloadHosts`.
 

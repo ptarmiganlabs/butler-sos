@@ -1581,6 +1581,165 @@ describe('audit-screenshots', () => {
         });
     });
 
+    describe('a cached session that Qlik Sense has ended', () => {
+        const SIGN_IN_PAGE = 'https://qlik.example.com:4244/windows_authentication/?targetId=1';
+
+        /**
+         * Builds a Qlik Sense that gives out tickets and sessions, and sends requests without
+         * either to its sign-in page.
+         *
+         * @param {string[]} allowedHosts The allowed image download hosts.
+         * @param {'userTicket' | 'qpsTicket'} mode The `auth.mode` setting.
+         * @returns {Promise<object>} The requests, the log, and functions to download a screenshot,
+         *   end the sessions and answer the next downloads with something else.
+         */
+        async function startQlikSense(allowedHosts, mode) {
+            const { downloadScreenshot } = await import('../audit-screenshots.js');
+            const logger = quietLogger();
+            const sessions = new Set();
+            const answers = [];
+            let acceptsTickets = true;
+            let tickets = 0;
+
+            mockAxios.request.mockImplementation(async (req) => {
+                if (req.method === 'post') {
+                    tickets += 1;
+                    return { status: 201, data: { Ticket: `TICKET${tickets}` } };
+                }
+                if (req.method === 'delete') return { status: 204, headers: {}, data: null };
+                if (req.url.startsWith('https://qlik.example.com:4244/')) {
+                    return { status: 401, headers: {}, data: null };
+                }
+                if (answers.length > 0) return answers.shift();
+
+                const hasTicket = req.url.includes('qlikTicket=') && acceptsTickets;
+                if (!hasTicket && !sessions.has(req.headers?.Cookie)) {
+                    return { status: 302, headers: { location: SIGN_IN_PAGE }, data: null };
+                }
+                const headers = { 'content-type': 'image/png' };
+                if (hasTicket) {
+                    const cookie = `X-Qlik-Session-HTTP=SESSION${tickets}`;
+                    sessions.add(cookie);
+                    headers['set-cookie'] = [`${cookie}; Path=/; HttpOnly`];
+                }
+                return { status: 200, headers, data: Buffer.from('png-bytes') };
+            });
+
+            const config = {
+                enable: true,
+                auth: {
+                    mode,
+                    qps: {
+                        host: 'qlik.example.com',
+                        port: 4243,
+                        ticketTimeoutMs: 5000,
+                        ...(mode === 'qpsTicket' && { userDirectory: 'LAB', userId: 'svc' }),
+                    },
+                    sessionCache: { enable: true, ttlSeconds: 120, maxEntries: 10 },
+                },
+                allowedImageDownloadHosts: allowedHosts,
+                storageTargets: [{ enable: true, type: 'flat', directory: 'screenshots' }],
+            };
+
+            return {
+                logger,
+                answers,
+                download: () =>
+                    downloadScreenshot(
+                        'https://qlik.example.com/tempcontent/abc/screenshot.png',
+                        {
+                            timestamp: '2025-01-01T00:00:00.000Z',
+                            eventId: 'evt-1',
+                            payload: { context: { user: 'LAB\\goran' }, event: {} },
+                        },
+                        config,
+                        logger
+                    ),
+                endSessions: () => sessions.clear(),
+                refuseTickets: () => {
+                    acceptsTickets = false;
+                },
+                requests: (method) =>
+                    mockAxios.request.mock.calls
+                        .map(([req]) => req)
+                        .filter((req) => req.method === method),
+            };
+        }
+
+        test.each([
+            ['qpsTicket', 'port is not listed', ['qlik.example.com']],
+            ['userTicket', 'port is not listed', ['qlik.example.com']],
+            ['qpsTicket', 'host is listed for another port', ['qlik.example.com:443']],
+            ['userTicket', 'host is listed for another port', ['qlik.example.com:443']],
+        ])(
+            'is replaced with %s when the sign-in page is refused as its %s',
+            async (mode, _name, allowedHosts) => {
+                const qlik = await startQlikSense(allowedHosts, mode);
+                expect(await qlik.download()).not.toBeNull();
+                qlik.endSessions();
+
+                expect(await qlik.download()).not.toBeNull();
+                expect(qlik.requests('post')).toHaveLength(2);
+                expect(qlik.requests('delete')).toHaveLength(1);
+                expect(qlik.requests('delete')[0].url).toContain('/session/SESSION1?');
+                expect(qlik.requests('get').map((req) => req.url)).not.toContain(SIGN_IN_PAGE);
+                expect(qlik.logger.info).toHaveBeenCalledWith(
+                    expect.stringContaining('cached Qlik session rejected')
+                );
+                expect(qlik.logger.warn).not.toHaveBeenCalled();
+
+                // The new session is used from then on.
+                expect(await qlik.download()).not.toBeNull();
+                expect(qlik.requests('post')).toHaveLength(2);
+            }
+        );
+
+        test('is replaced only once when the new ticket is refused too', async () => {
+            const qlik = await startQlikSense(['qlik.example.com'], 'qpsTicket');
+            expect(await qlik.download()).not.toBeNull();
+            qlik.endSessions();
+            qlik.refuseTickets();
+
+            expect(await qlik.download()).toBeNull();
+            expect(qlik.requests('post')).toHaveLength(2);
+            expect(qlik.logger.warn).toHaveBeenCalledTimes(1);
+            expect(qlik.logger.warn).toHaveBeenCalledWith(
+                expect.stringMatching(
+                    /redirect blocked reason=ticket-limit: the redirect URL uses port 4244.*httpStatus=302 location=https:\/\/qlik\.example\.com:4244\//
+                )
+            );
+        });
+
+        test('is not kept when it is refused in the last attempt', async () => {
+            const qlik = await startQlikSense(['qlik.example.com'], 'qpsTicket');
+            expect(await qlik.download()).not.toBeNull();
+            qlik.endSessions();
+
+            // Skips the waits between attempts. The session is cached before this, as the timer
+            // that ends it would run at once too.
+            const setTimeoutSpy = jest.spyOn(globalThis, 'setTimeout').mockImplementation((fn) => {
+                fn();
+                return 0;
+            });
+            try {
+                const unavailable = { status: 503, headers: {}, data: null };
+                qlik.answers.push(unavailable, unavailable);
+
+                expect(await qlik.download()).toBeNull();
+                expect(qlik.logger.warn).toHaveBeenCalledTimes(1);
+                expect(qlik.logger.warn).toHaveBeenCalledWith(
+                    expect.stringContaining('redirect blocked reason=ticket-limit')
+                );
+                expect(qlik.requests('delete')).toHaveLength(1);
+
+                expect(await qlik.download()).not.toBeNull();
+                expect(qlik.requests('post')).toHaveLength(2);
+            } finally {
+                setTimeoutSpy.mockRestore();
+            }
+        });
+    });
+
     test('adds viewing duration to metadata header when enabled', async () => {
         const { downloadScreenshot } = await import('../audit-screenshots.js');
 
