@@ -266,9 +266,9 @@ export function createAuditDestination({
         waiting.add(row, cfg.maxBufferSizeMB);
 
         if (cfg.maxBatchSize > 0 && waiting.length >= cfg.maxBatchSize) {
-            requestFlush('batchSize');
+            void requestFlush('batchSize');
         } else if (waiting.isHalfFull) {
-            requestFlush('memory');
+            void requestFlush('memory');
         }
     }
 
