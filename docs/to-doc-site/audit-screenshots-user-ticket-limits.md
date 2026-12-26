@@ -18,8 +18,9 @@ Butler-SOS:
 - With `none`, Butler SOS does not sign in, and nothing changes, except that `allowedImageDownloadHosts` can
   now hold ports (see below).
 
-**Check two things before you upgrade** if you use `userTicket` or `qpsTicket`: whether your screenshot URLs
-start with `http://`, and whether they use a port other than 443. See "What to do when you upgrade" at the end.
+**Check three things before you upgrade** if you use `userTicket` or `qpsTicket`: whether your screenshot URLs
+start with `http://`, whether they use a port other than 443, and whether Qlik Sense redirects them to another
+address. See "What to do when you upgrade" at the end.
 
 ---
 
@@ -168,17 +169,27 @@ Line breaks and other control characters in the details about the event are now 
 
 ## What to do when you upgrade
 
-If your screenshot URLs start with `https://` and use port 443, there is nothing to do. Screenshots from
+Look in the Butler SOS log from before the upgrade:
+
+- **The screenshot URLs** are after `urlSummary=`. The log level must be `verbose`.
+- **Redirects** are in messages with `Screenshot download following redirect`, at log level `info` or
+  `verbose`. The address that Butler SOS was sent on to is after `to=`. If there are no such messages, your
+  screenshots are not redirected.
+
+If all these addresses start with `https://` and use port 443, there is nothing to do. Screenshots from
 Audit.qs are downloaded as before.
+
+Leave out redirects to a sign-in page, such as `https://qlik.example.com:4244/windows_authentication/`. They
+usually come from a session that has ended, and Butler SOS does not need to follow them.
 
 Otherwise, with `userTicket` and `qpsTicket`, screenshots are no longer downloaded until you have done this:
 
 - **Another port than 443:** add the host with its port to `allowedImageDownloadHosts`, such as
   `qlik-node1.example.com:4747`. Add it after the upgrade, or keep the entry without a port next to it, as
   Butler SOS 15.8.0 and earlier do not understand entries with a port.
-- **`http://`:** use `https://` for Qlik Sense, as described under "Log messages".
-
-To see which URLs you have, look for `urlSummary=` in the Butler SOS log. The log level must be `verbose`.
+- **`http://` in a screenshot URL:** use `https://` for Qlik Sense, as described under "Log messages".
+- **`http://` in a redirect:** change what sends the redirect, so that it redirects to `https://`. It is often
+  a reverse proxy or load balancer that handles `https` in front of Qlik Sense.
 
 If you want the list of user directories, add the `userTicket` section and restart Butler SOS, or reload the
 config file.
