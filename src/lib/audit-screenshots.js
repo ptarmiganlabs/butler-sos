@@ -24,7 +24,7 @@ import {
     readPngHeader,
 } from './audit-screenshot-metadata-image.js';
 import { isHostAllowed, parseAllowedHosts } from './audit-screenshot-hosts.js';
-import { findUserTicketRefusal, isTemporaryContentUrl } from './audit-screenshot-user-ticket.js';
+import { findUserTicketRefusal, findUserTicketUrlRefusal } from './audit-screenshot-user-ticket.js';
 import { escapeControlCharacters } from './util/log-text.js';
 import { extractVirtualProxyFromSessionCookieName } from './util/qlik-session-utils.js';
 import { parseQlikUserIdentity } from './util/user-identity.js';
@@ -1523,12 +1523,16 @@ export async function downloadScreenshot(url, envelope, config, logger) {
                         return null;
                     }
 
-                    const refusal = isTemporaryContentUrl(url)
-                        ? findUserTicketRefusal(
+                    const urlRefusal = findUserTicketUrlRefusal(
+                        parsedInitialUrl,
+                        allowedRedirectHosts
+                    );
+                    const refusal = urlRefusal
+                        ? `the screenshot URL ${urlRefusal}`
+                        : findUserTicketRefusal(
                               userIdentity,
                               config.auth.userTicket?.allowedUserDirectories
-                          )
-                        : 'the screenshot URL is not for a temporary image in Qlik Sense';
+                          );
                     if (refusal) {
                         logger.warn(
                             `AUDIT API: Screenshot auth mode is userTicket, but ${refusal}. Screenshot not downloaded. selectionTxnId=${selectionTxnId} urlSummary="${summarizeUrlForDebug(url)}" ${auditCtxStr}`
@@ -1727,6 +1731,22 @@ export async function downloadScreenshot(url, envelope, config, logger) {
                 ) {
                     logger.warn(
                         `AUDIT API: Screenshot download redirect blocked reason=host-not-allowed hostname=${redirectedUrl.hostname.toLowerCase()} httpStatus=${response.status} location=${redactQlikTicketInUrl(
+                            location
+                        )} url=${redactQlikTicketInUrl(
+                            downloadUrl
+                        )} (original=${url}) attempt=${attempt}/${maxAttempts} selectionTxnId=${selectionTxnId} ${auditCtxStr}`
+                    );
+                    return null;
+                }
+
+                // The user's session goes along with the redirect, so the same limits apply.
+                const redirectRefusal =
+                    authMode === 'userTicket'
+                        ? findUserTicketUrlRefusal(redirectedUrl, allowedRedirectHosts)
+                        : null;
+                if (redirectRefusal) {
+                    logger.warn(
+                        `AUDIT API: Screenshot download redirect blocked reason=user-ticket-limit: the redirect URL ${redirectRefusal}. httpStatus=${response.status} location=${redactQlikTicketInUrl(
                             location
                         )} url=${redactQlikTicketInUrl(
                             downloadUrl

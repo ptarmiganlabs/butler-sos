@@ -1,6 +1,11 @@
 import { describe, test, expect } from '@jest/globals';
 
-import { findUserTicketRefusal, isTemporaryContentUrl } from '../audit-screenshot-user-ticket.js';
+import { parseAllowedHosts } from '../audit-screenshot-hosts.js';
+import {
+    findUserTicketRefusal,
+    findUserTicketUrlRefusal,
+    isTemporaryContentUrl,
+} from '../audit-screenshot-user-ticket.js';
 
 describe('audit-screenshot-user-ticket', () => {
     describe('isTemporaryContentUrl', () => {
@@ -11,6 +16,9 @@ describe('audit-screenshot-user-ticket', () => {
             'https://qlik.example.com//tempcontent/abc/screenshot.png',
             'https://qlik.example.com/TempContent/abc/screenshot.png',
             'https://qlik.example.com/my_vp-1.2~a/tempcontent/abc/screenshot.png',
+            'https://qlik.example.com/api/v1/tempcontent/abc/screenshot.png',
+            'https://qlik.example.com/API/v1/tempcontent/abc',
+            'https://qlik.example.com/analytics/api/v1/tempcontent/abc/screenshot.png',
         ])('accepts %s', (url) => {
             expect(isTemporaryContentUrl(url)).toBe(true);
         });
@@ -33,11 +41,48 @@ describe('audit-screenshot-user-ticket', () => {
             'https://qlik.example.com/tempcontent\\..\\qrs\\app\\full',
             'https://qlik.example.com/%74empcontent/abc.png',
             'https://qlik.example.com/a%2fb/tempcontent/abc.png',
+            'https://qlik.example.com/api/v1/tempcontent',
+            'https://qlik.example.com/api/v1/tempcontent/',
+            'https://qlik.example.com/api/v1/apps/tempcontent/abc.png',
+            'https://qlik.example.com/api/v2/tempcontent/abc.png',
+            'https://qlik.example.com/v1/api/tempcontent/abc.png',
+            'https://qlik.example.com/a/b/api/v1/tempcontent/abc.png',
+            'https://qlik.example.com/api/v1/tempcontent/../apps',
+            'https://qlik.example.com/printing/export/object/image',
             'not a url',
             '',
             undefined,
         ])('refuses %s', (url) => {
             expect(isTemporaryContentUrl(url)).toBe(false);
+        });
+    });
+
+    describe('findUserTicketUrlRefusal', () => {
+        test.each([
+            ['https://qlik.example.com/tempcontent/abc.png', []],
+            ['https://qlik.example.com:443/tempcontent/abc.png', ['qlik.example.com']],
+            ['https://qlik.example.com:4747/tempcontent/abc.png', ['qlik.example.com:4747']],
+            ['https://[::1]:4747/tempcontent/abc.png', ['[::1]:4747']],
+        ])('allows %s when the list holds %j', (url, hosts) => {
+            expect(findUserTicketUrlRefusal(new URL(url), parseAllowedHosts(hosts))).toBeNull();
+        });
+
+        test.each([
+            ['https://qlik.example.com/qrs/app/full', [], 'temporary image'],
+            ['http://qlik.example.com/tempcontent/abc.png', ['qlik.example.com'], 'https'],
+            ['http://qlik.example.com/tempcontent/abc.png', ['qlik.example.com:80'], 'https'],
+            ['http://qlik.example.com:443/tempcontent/abc.png', ['qlik.example.com'], 'https'],
+            ['https://qlik.example.com:8080/tempcontent/a.png', ['qlik.example.com'], 'port 8080'],
+            ['https://qlik.example.com:80/tempcontent/a.png', ['qlik.example.com'], 'port 80'],
+            [
+                'https://qlik.example.com:8080/tempcontent/a.png',
+                ['qlik.example.com:4747', 'other.example.com:8080'],
+                'port 8080',
+            ],
+        ])('refuses %s when the list holds %j', (url, hosts, reason) => {
+            expect(findUserTicketUrlRefusal(new URL(url), parseAllowedHosts(hosts))).toContain(
+                reason
+            );
         });
     });
 
@@ -82,6 +127,19 @@ describe('audit-screenshot-user-ticket', () => {
             expect(
                 findUserTicketRefusal({ userDirectory: 'MALMÖ', userId: 'göran.åäö' }, ['malmö'])
             ).toBeNull();
+        });
+
+        test.each([
+            ['full-width letters', 'ＬＡＢ', 'LAB'],
+            ['another letter that becomes the same in upper case', 'STRAßE', 'STRASSE'],
+            ['a long s', 'LAB\u017f', 'LABS'],
+            ['a dotless i', 'M\u0131LAN', 'MILAN'],
+            ['the sign for kelvin', '\u212aLAB', 'KLAB'],
+        ])('refuses a directory that only looks like a listed one: %s', (_name, event, listed) => {
+            const identity = { userDirectory: event, userId: 'goran' };
+
+            expect(findUserTicketRefusal(identity, [listed])).toContain('allowedUserDirectories');
+            expect(findUserTicketRefusal(identity, [event])).toBeNull();
         });
 
         test.each([
