@@ -457,6 +457,47 @@ describe('auditEvents schema', () => {
         expect(validate(invalidConfig)).toBe(false);
     });
 
+    /**
+     * Create a config object whose screenshots use `userTicket` with the given settings.
+     *
+     * @param {unknown} userTicket - Value of the `auth.userTicket` section.
+     *
+     * @returns {{auditEvents: Record<string, unknown>}} Config object for schema validation tests.
+     */
+    function createConfigWithUserTicketSettings(userTicket) {
+        return createConfigWithScreenshotAuth({
+            mode: 'userTicket',
+            qps: { host: 'qlik.example.com', port: 4243, ticketTimeoutMs: 5000 },
+            userTicket,
+        });
+    }
+
+    test('should accept a list of allowed user directories for userTicket', () => {
+        const validate = createAuditEventsValidator();
+
+        const ok = validate(
+            createConfigWithUserTicketSettings({ allowedUserDirectories: ['LAB', 'PARTNERS'] })
+        );
+
+        expect(validate.errors).toBeNull();
+        expect(ok).toBe(true);
+    });
+
+    // An empty list could be read as "nobody" or as "no limit", so it has to be a config error.
+    test.each([
+        ['no value', { allowedUserDirectories: null }],
+        ['an empty list', { allowedUserDirectories: [] }],
+        ['an empty name', { allowedUserDirectories: [''] }],
+        ['a name of only spaces', { allowedUserDirectories: ['  '] }],
+        ['a text instead of a list', { allowedUserDirectories: 'LAB' }],
+        ['an unknown setting', { allowedUserDirectories: ['LAB'], allowedUsers: ['goran'] }],
+        ['an empty section', {}],
+    ])('should reject userTicket settings with %s', (_name, userTicket) => {
+        const validate = createAuditEventsValidator();
+
+        expect(validate(createConfigWithUserTicketSettings(userTicket))).toBe(false);
+    });
+
     test('should accept screenshot auth session cache configuration', () => {
         const validate = createAuditEventsValidator();
 

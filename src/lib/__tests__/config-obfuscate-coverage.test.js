@@ -196,6 +196,7 @@ const SAFE_PATHS = new Set([
     'auditEvents.destination.screenshots.auth.qps.userDirectory',
     'auditEvents.destination.screenshots.auth.qps.userId',
     'auditEvents.destination.screenshots.auth.qps.virtualProxy',
+    'auditEvents.destination.screenshots.auth.userTicket.allowedUserDirectories[]',
     'auditEvents.tls.cert',
     'auditEvents.tls.key',
     'auditEvents.tls.ca',

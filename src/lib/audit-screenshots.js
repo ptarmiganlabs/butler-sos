@@ -23,6 +23,7 @@ import {
     PngNotDecodedError,
     readPngHeader,
 } from './audit-screenshot-metadata-image.js';
+import { findUserTicketRefusal, isTemporaryContentUrl } from './audit-screenshot-user-ticket.js';
 import { extractVirtualProxyFromSessionCookieName } from './util/qlik-session-utils.js';
 import { parseQlikUserIdentity } from './util/user-identity.js';
 
@@ -81,6 +82,7 @@ const MAX_SCREENSHOT_REDIRECTS = 5;
  * @typedef {object} ScreenshotAuthConfig
  * @property {'none'|'qpsTicket'|'userTicket'} [mode] Authentication mode (defaults to `none`).
  * @property {QpsTicketConfig} [qps] QPS ticket settings (required for ticket modes).
+ * @property {{ allowedUserDirectories?: string[] }} [userTicket] Limits on whom `userTicket` signs in as.
  * @property {{ enable?: boolean, ttlSeconds?: number, maxEntries?: number }} [sessionCache] Optional session cookie cache settings.
  */
 
@@ -1528,6 +1530,19 @@ export async function downloadScreenshot(url, envelope, config, logger) {
                             `AUDIT API: Screenshot auth mode is userTicket, but payload context user could not be parsed into a Qlik user directory and user id. selectionTxnId=${selectionTxnId} user=${
                                 userIdentity.user || '(missing)'
                             } ${auditCtxStr}`
+                        );
+                        return null;
+                    }
+
+                    const refusal = isTemporaryContentUrl(url)
+                        ? findUserTicketRefusal(
+                              userIdentity,
+                              config.auth.userTicket?.allowedUserDirectories
+                          )
+                        : 'the screenshot URL is not for a temporary image in Qlik Sense';
+                    if (refusal) {
+                        logger.warn(
+                            `AUDIT API: Screenshot auth mode is userTicket, but ${refusal}. Screenshot not downloaded. selectionTxnId=${selectionTxnId} urlSummary="${summarizeUrlForDebug(url)}" ${auditCtxStr}`
                         );
                         return null;
                     }
