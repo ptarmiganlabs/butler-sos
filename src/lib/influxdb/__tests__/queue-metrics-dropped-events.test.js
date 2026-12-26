@@ -81,6 +81,7 @@ function droppedIn(point) {
 
 const NONE = {
     influxdb_buffer_full: 0,
+    influxdb_config_changed: 0,
     influxdb_refused: 0,
     json_write_failed: 0,
     parquet_buffer_full: 0,

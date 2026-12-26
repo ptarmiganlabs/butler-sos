@@ -182,7 +182,7 @@ describe('WaitingEvents', () => {
 
         waiting.logDropped();
         waiting.clear();
-        expect(Object.values(takeDroppedEvents())).toEqual([0, 0, 0, 0, 0]);
+        expect([...new Set(Object.values(takeDroppedEvents()))]).toEqual([0]);
     });
 
     describe('the log', () => {

@@ -40,6 +40,7 @@ Each field is the number of events dropped since the metrics were last written, 
 | --- | --- |
 | `events_dropped_influxdb_buffer_full` | InfluxDB could not be written to, and the waiting events reached the limit `maxBufferSizeMB`. The oldest are dropped. |
 | `events_dropped_influxdb_refused` | InfluxDB would refuse them every time, for example because the time in the event is older than InfluxDB keeps data, or because the event has no values to store. |
+| `events_dropped_influxdb_config_changed` | the settings for the InfluxDB that stores audit events were changed and the config file reloaded, while events were waiting that could not be written with the old settings. |
 | `events_dropped_parquet_buffer_full` | Parquet files could not be written, and the waiting events reached the limit `maxBufferSizeMB`. |
 | `events_dropped_qvd_buffer_full` | QVD files could not be written, and the waiting events reached the limit `maxBufferSizeMB`. |
 | `events_dropped_json_write_failed` | the JSON file for the event could not be written. |
@@ -68,8 +69,11 @@ GROUP BY time($__interval)
 Use `sum`, not `mean` or `last`, as each point only has the events dropped since the previous one.
 
 For an alert, a sum above 0 for any of the `buffer_full` fields or for `events_dropped_json_write_failed`
-means that events are lost until you act. `events_dropped_influxdb_refused` is usually less urgent. A single
-computer whose clock is wrong is enough to raise it.
+means that events are lost until you act. The other two fields are usually less urgent:
+
+- `events_dropped_influxdb_refused`: a single computer whose clock is wrong is enough to raise it.
+- `events_dropped_influxdb_config_changed`: it is raised once, by a config reload, and nothing more is lost
+  after that.
 
 ---
 
@@ -81,6 +85,10 @@ computer whose clock is wrong is enough to raise it.
 - **Events that are lost because Butler SOS stops are not included.** These are events that were still
   waiting and could not be written in time. The log says how many: look for lines that end with
   `are lost`.
+- **To keep waiting events, let InfluxDB come back before you change its settings.** Events that wait
+  because InfluxDB is down are lost if you change settings under
+  `Butler-SOS.auditEvents.destination.influxdb.metadata`, such as `host` or `maxBatchSize`, and reload the
+  config file. The log then says `Destination config changed; dropped <n> audit event(s)`.
 - **If Butler SOS stops before the numbers have been written, they are lost too.** The log still has
   them.
 - **InfluxDB 1 does not always say how many events it refused.** Butler SOS then counts one, so

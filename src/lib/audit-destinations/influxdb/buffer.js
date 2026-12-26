@@ -511,9 +511,15 @@ export function bufferAuditInfluxEvent(envelope, extras = {}) {
 
     const key = getConfigKey(cfg);
     if (configKey && configKey !== key) {
-        globals.logger.warn(
-            'AUDIT INFLUX BUFFER: Destination config changed; clearing buffered points to avoid mixing configs.'
-        );
+        // The points were built for the old config. The stop before a config reload tries to write
+        // them, so those still here could not be written.
+        const lost = waiting.length;
+        if (lost > 0) {
+            globals.logger.warn(
+                `AUDIT INFLUX BUFFER: Destination config changed; dropped ${lost} audit event(s) that were waiting to be written with the old config. They are lost.`
+            );
+            countDroppedEvents('influxdbConfigChanged', lost);
+        }
         waiting.clear();
         stopFlushTimer();
         flushQueued = false;

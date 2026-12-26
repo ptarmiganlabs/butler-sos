@@ -602,3 +602,43 @@ test('InfluxDB v1 says it dropped more events than it was sent: counts those it 
     expect(logged('warn').join('\n')).toContain('dropped 6 of 6 point(s)');
     expect(droppedInMetrics()).toEqual({ bufferFull: 0, refused: 6 });
 });
+
+describe('when a config reload has changed the settings for the audit InfluxDB', () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        buffer._resetState();
+        takeDroppedEvents();
+        requests = [];
+        stored = [];
+        useInfluxVersion(1);
+    });
+
+    test('counts and logs the events that waited and are dropped', async () => {
+        addEvents('old', 6);
+        useInfluxVersion(1, 1000, { measurementName: 'other' });
+        addEvent('new');
+        addEvent('newer');
+
+        expect(logged('warn')).toEqual([
+            'AUDIT INFLUX BUFFER: Destination config changed; dropped 6 audit event(s) that were waiting to be written with the old config. They are lost.',
+        ]);
+        expect(takeDroppedEvents()).toMatchObject({
+            influxdbBufferFull: 0,
+            influxdbRefused: 0,
+            influxdbConfigChanged: 6,
+        });
+
+        await buffer.flushNow();
+        expect(stored).toEqual(['new', 'newer']);
+    });
+
+    test('says nothing when all events had been written', async () => {
+        addEvents('old', 6);
+        await buffer.flushNow();
+        useInfluxVersion(1, 1000, { measurementName: 'other' });
+        addEvent('new');
+
+        expect(logged('warn')).toEqual([]);
+        expect(takeDroppedEvents()).toMatchObject({ influxdbConfigChanged: 0 });
+    });
+});

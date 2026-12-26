@@ -294,6 +294,7 @@ If the goal is to show active work during short bursts, `queue_running` is usual
 | `backpressure_active` | integer | `backpressureActive` | `1` when waiting queue depth has reached the configured backpressure threshold, otherwise `0`. |
 | `events_dropped_influxdb_buffer_full` | integer | `influxdbBufferFull` | Audit events dropped since the last successful metrics write because the audit InfluxDB could not be written to, and the waiting events reached `maxBufferSizeMB`. |
 | `events_dropped_influxdb_refused` | integer | `influxdbRefused` | Audit events dropped since the last successful metrics write because InfluxDB would refuse them every time. Can be too low for InfluxDB v1, which does not always say how many it refused: that counts as one. |
+| `events_dropped_influxdb_config_changed` | integer | `influxdbConfigChanged` | Audit events dropped since the last successful metrics write because a config reload changed the settings for the audit InfluxDB while they were waiting, and they could not be written with the old ones. |
 | `events_dropped_parquet_buffer_full` | integer | `parquetBufferFull` | Audit events dropped since the last successful metrics write because Parquet files could not be written, and the waiting events reached `maxBufferSizeMB`. |
 | `events_dropped_qvd_buffer_full` | integer | `qvdBufferFull` | Same, for QVD files. |
 | `events_dropped_json_write_failed` | integer | `jsonWriteFailed` | Audit events since the last successful metrics write whose JSON file could not be written. |

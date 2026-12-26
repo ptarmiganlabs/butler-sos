@@ -9,6 +9,7 @@ import {
 const NONE = {
     influxdbBufferFull: 0,
     influxdbRefused: 0,
+    influxdbConfigChanged: 0,
     parquetBufferFull: 0,
     qvdBufferFull: 0,
     jsonWriteFailed: 0,
@@ -24,6 +25,7 @@ describe('dropped audit events', () => {
         expect(DROPPED_EVENT_FIELDS.map(({ name }) => name)).toEqual([
             'events_dropped_influxdb_buffer_full',
             'events_dropped_influxdb_refused',
+            'events_dropped_influxdb_config_changed',
             'events_dropped_parquet_buffer_full',
             'events_dropped_qvd_buffer_full',
             'events_dropped_json_write_failed',

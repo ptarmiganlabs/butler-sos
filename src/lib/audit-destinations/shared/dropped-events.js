@@ -17,6 +17,11 @@
 export const DROPPED_EVENT_FIELDS = [
     { name: 'events_dropped_influxdb_buffer_full', source: 'influxdbBufferFull', type: 'int' },
     { name: 'events_dropped_influxdb_refused', source: 'influxdbRefused', type: 'int' },
+    {
+        name: 'events_dropped_influxdb_config_changed',
+        source: 'influxdbConfigChanged',
+        type: 'int',
+    },
     { name: 'events_dropped_parquet_buffer_full', source: 'parquetBufferFull', type: 'int' },
     { name: 'events_dropped_qvd_buffer_full', source: 'qvdBufferFull', type: 'int' },
     { name: 'events_dropped_json_write_failed', source: 'jsonWriteFailed', type: 'int' },
