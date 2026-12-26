@@ -31,10 +31,12 @@ function isAuditDestinationEnabled() {
 /**
  * Get audit InfluxDB destination configuration.
  *
- * @returns {object} Audit InfluxDB destination configuration.
+ * @returns {object|null} Audit InfluxDB destination configuration, or null if the config file has
+ *   none.
  */
 function getAuditInfluxConfig() {
-    return globals.config.get('Butler-SOS.auditEvents.destination.influxdb.metadata');
+    const key = 'Butler-SOS.auditEvents.destination.influxdb.metadata';
+    return globals.config.has(key) ? globals.config.get(key) : null;
 }
 
 /**
@@ -212,7 +214,13 @@ export async function initAuditInfluxDestination() {
     if (destinationType !== 'influxdb') return;
 
     const cfg = getAuditInfluxConfig();
-    if (!cfg || typeof cfg !== 'object') return;
+    if (!cfg || typeof cfg !== 'object') {
+        // The config file check lets this through
+        globals.logger.warn(
+            "AUDIT INFLUX INIT: 'influxdb' is among the audit destinations, but the config file has no 'Butler-SOS.auditEvents.destination.influxdb.metadata' section. No audit events will be stored in InfluxDB."
+        );
+        return;
+    }
 
     if (cfg.version === 1) {
         await ensureInfluxV1DatabaseExists(cfg);
