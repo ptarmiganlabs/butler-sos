@@ -7,13 +7,10 @@
  * in the directories that the administrator lists, if there is a list.
  */
 
-import { getPort, isPortListed } from './audit-screenshot-hosts.js';
+import { findTicketUrlRefusal } from './audit-screenshot-hosts.js';
 
 /** Paths, as segments, under which Qlik Sense serves temporary files, such as exported images. */
 const TEMPORARY_CONTENT_PATHS = [['tempcontent'], ['api', 'v1', 'tempcontent']];
-
-/** Port for https, which needs no entry of its own in `allowedImageDownloadHosts`. */
-const HTTPS_PORT = 443;
 
 /** User directory of the accounts that the Qlik Sense services use among themselves. */
 const INTERNAL_USER_DIRECTORY = 'INTERNAL';
@@ -69,12 +66,9 @@ export function isTemporaryContentUrl(rawUrl) {
  *   the URL is allowed.
  */
 export function findUserTicketUrlRefusal(url, allowedHosts) {
-    if (!isTemporaryContentUrl(url.href)) return 'is not for a temporary image in Qlik Sense';
-    if (url.protocol !== 'https:') return 'does not start with https';
-    if (getPort(url) !== HTTPS_PORT && !isPortListed(url, allowedHosts)) {
-        return `uses port ${getPort(url)}, which allowedImageDownloadHosts does not list for that host`;
-    }
-    return null;
+    return isTemporaryContentUrl(url.href)
+        ? findTicketUrlRefusal(url, allowedHosts)
+        : 'is not for a temporary image in Qlik Sense';
 }
 
 /**

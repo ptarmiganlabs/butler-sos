@@ -1261,13 +1261,14 @@ describe('audit-screenshots', () => {
         );
     });
 
-    describe('userTicket sign-in limits', () => {
+    describe('sign-in limits', () => {
         /**
-         * Downloads one screenshot in `userTicket` mode, with Qlik Sense answering every request.
+         * Downloads one screenshot, with Qlik Sense answering every request.
          *
          * @param {object} [options] What differs from an ordinary event.
          * @param {string} [options.url] Screenshot URL in the event.
          * @param {string} [options.user] User identity in the event.
+         * @param {'userTicket' | 'qpsTicket' | 'none'} [options.mode] The `auth.mode` setting.
          * @param {object} [options.userTicket] The `auth.userTicket` settings.
          * @param {string[]} [options.allowedHosts] The allowed image download hosts.
          * @param {string} [options.redirectTo] Where the first answer redirects to, if it does.
@@ -1276,16 +1277,19 @@ describe('audit-screenshots', () => {
         async function downloadAsEventUser({
             url = 'https://qlik.example.com/tempcontent/abc/screenshot.png?serverNodeId=node-1',
             user = 'UserDirectory=LAB; UserId=goran',
+            mode = 'userTicket',
             userTicket,
             allowedHosts = ['qlik.example.com'],
             redirectTo,
         } = {}) {
             const { downloadScreenshot } = await import('../audit-screenshots.js');
             const logger = quietLogger();
+            let redirected = false;
 
             mockAxios.request.mockImplementation(async (req) => {
                 if (req.method === 'post') return { status: 201, data: { Ticket: 'TICKET' } };
-                if (redirectTo && req.url.includes('qlikTicket=')) {
+                if (redirectTo && !redirected) {
+                    redirected = true;
                     return {
                         status: 302,
                         headers: {
@@ -1311,8 +1315,13 @@ describe('audit-screenshots', () => {
                 {
                     enable: true,
                     auth: {
-                        mode: 'userTicket',
-                        qps: { host: 'qlik.example.com', port: 4243, ticketTimeoutMs: 5000 },
+                        mode,
+                        qps: {
+                            host: 'qlik.example.com',
+                            port: 4243,
+                            ticketTimeoutMs: 5000,
+                            ...(mode === 'qpsTicket' && { userDirectory: 'LAB', userId: 'svc' }),
+                        },
                         ...(userTicket === undefined ? {} : { userTicket }),
                     },
                     allowedImageDownloadHosts: allowedHosts,
@@ -1406,7 +1415,7 @@ describe('audit-screenshots', () => {
             expect(imageUrls).toHaveLength(1);
             expect(logger.warn).toHaveBeenCalledTimes(1);
             expect(logger.warn).toHaveBeenCalledWith(
-                expect.stringContaining('redirect blocked reason=user-ticket-limit')
+                expect.stringContaining('redirect blocked reason=ticket-limit')
             );
             expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining(reason));
             // The session that the first answer opened is closed all the same.
@@ -1422,6 +1431,88 @@ describe('audit-screenshots', () => {
             expect(imageUrls[1]).toBe(
                 'https://qlik.example.com/analytics/tempcontent/abc/screenshot.png'
             );
+            expect(logger.warn).not.toHaveBeenCalled();
+        });
+
+        describe('with the fixed user of qpsTicket', () => {
+            const mode = 'qpsTicket';
+
+            test.each([
+                [
+                    'http',
+                    'http://qlik.example.com/tempcontent/abc.png',
+                    'does not start with https',
+                ],
+                [
+                    'a port that is not listed',
+                    'https://qlik.example.com:8080/tempcontent/abc.png',
+                    'uses port 8080, which allowedImageDownloadHosts does not list',
+                ],
+            ])('requests no ticket when the URL is for %s', async (_name, url, reason) => {
+                const { result, logger } = await downloadAsEventUser({ mode, url });
+
+                expect(result).toBeNull();
+                expect(mockAxios.request).not.toHaveBeenCalled();
+                expect(logger.warn).toHaveBeenCalledTimes(1);
+                expect(logger.warn).toHaveBeenCalledWith(
+                    expect.stringContaining('auth mode is qpsTicket, but the screenshot URL')
+                );
+                expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining(reason));
+            });
+
+            test.each([
+                ['a port that is listed', 'https://qlik.example.com:4747/tempcontent/abc.png'],
+                ['another path', 'https://qlik.example.com/content/default/image.png'],
+            ])('stores a screenshot from %s', async (_name, url) => {
+                const { result, logger, ticketRequests } = await downloadAsEventUser({
+                    mode,
+                    url,
+                    allowedHosts: ['qlik.example.com', 'qlik.example.com:4747'],
+                });
+
+                expect(result).not.toBeNull();
+                expect(ticketRequests).toHaveLength(1);
+                expect(logger.warn).not.toHaveBeenCalled();
+            });
+
+            test.each([
+                ['http://qlik.example.com/tempcontent/abc.png', 'does not start with https'],
+                ['https://qlik.example.com:8080/tempcontent/abc.png', 'uses port 8080'],
+            ])('does not follow a redirect to %s', async (redirectTo, reason) => {
+                const { result, logger, imageUrls } = await downloadAsEventUser({
+                    mode,
+                    redirectTo,
+                });
+
+                expect(result).toBeNull();
+                expect(imageUrls).toHaveLength(1);
+                expect(logger.warn).toHaveBeenCalledTimes(1);
+                expect(logger.warn).toHaveBeenCalledWith(
+                    expect.stringContaining('redirect blocked reason=ticket-limit')
+                );
+                expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining(reason));
+            });
+
+            test('follows a redirect to another path', async () => {
+                const { result, imageUrls } = await downloadAsEventUser({
+                    mode,
+                    redirectTo: '/content/default/image.png',
+                });
+
+                expect(result).not.toBeNull();
+                expect(imageUrls).toHaveLength(2);
+            });
+        });
+
+        test('has no limits on the port or on http when it does not sign in', async () => {
+            const { result, logger, imageUrls } = await downloadAsEventUser({
+                mode: 'none',
+                url: 'http://qlik.example.com:8080/a.png',
+                redirectTo: 'http://qlik.example.com:8081/b.png',
+            });
+
+            expect(result).not.toBeNull();
+            expect(imageUrls).toHaveLength(2);
             expect(logger.warn).not.toHaveBeenCalled();
         });
 
