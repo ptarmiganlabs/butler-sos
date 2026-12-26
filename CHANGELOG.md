@@ -1,5 +1,41 @@
 # Changelog
 
+## [15.7.1](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.7.0...butler-sos-v15.7.1) (2026-12-26)
+
+
+### Miscellaneous
+
+* attach the Linux zip from a job that runs no repository code ([c5184de](https://github.com/ptarmiganlabs/butler-sos/commit/c5184dee55e15fe5d3b48e0aaa107e89d44fbd39))
+* **deps-dev:** bump npm-check-updates from 23.0.1 to 23.1.0 ([dd5c07c](https://github.com/ptarmiganlabs/butler-sos/commit/dd5c07c90044c89ef059e31a32c2dec6ed79ff2d))
+* **deps-dev:** bump postcss-selector-parser from 7.1.6 to 7.2.1 ([91dcdc5](https://github.com/ptarmiganlabs/butler-sos/commit/91dcdc596ebdfa91cfaf525efb3cb09368de7a94))
+* **deps:** bump @fastify/rate-limit from 11.2.0 to 11.3.0 ([8297107](https://github.com/ptarmiganlabs/butler-sos/commit/8297107b9ef53128c2c89d7ac9556bd1fe93c07d))
+* **deps:** bump astral-sh/setup-uv from 10.4.0 to 10.4.2 ([d8eec5c](https://github.com/ptarmiganlabs/butler-sos/commit/d8eec5c5bdec4422970e75fc44221e099195fe39))
+* **deps:** bump axios from 1.20.0 to 1.22.0 ([b6aa931](https://github.com/ptarmiganlabs/butler-sos/commit/b6aa931e51de774925d6d8b093e81ef35fa5daf1))
+* **deps:** bump docker/build-push-action from 7.0.0 to 7.4.0 ([9b40297](https://github.com/ptarmiganlabs/butler-sos/commit/9b40297118760ac85064b6c18ff5a2f67dad373c))
+* **deps:** bump fastify from 5.12.7 to 5.12.10 ([f3949fb](https://github.com/ptarmiganlabs/butler-sos/commit/f3949fbd0a80a509b50f0237965bcd2d39073aa2))
+* **deps:** bump fastify-plugin from 6.0.0 to 6.0.1 ([17afbc4](https://github.com/ptarmiganlabs/butler-sos/commit/17afbc400495f8e9f747d41855eb891e7734b4dc))
+* **deps:** bump github/codeql-action/analyze from 4.32.6 to 4.39.7 ([16789a6](https://github.com/ptarmiganlabs/butler-sos/commit/16789a6772d40b06d99c0bdd6a7ee2467e0c1469))
+* **deps:** bump github/codeql-action/upload-sarif ([afb0399](https://github.com/ptarmiganlabs/butler-sos/commit/afb0399d96aea8bedfdb839ac958dc43988a88d8))
+* **deps:** bump node ([cfac5af](https://github.com/ptarmiganlabs/butler-sos/commit/cfac5af903b236832d61464e976aa6b9bae7b640))
+* **deps:** bump protobufjs from 7.6.5 to 7.6.6 ([213dabf](https://github.com/ptarmiganlabs/butler-sos/commit/213dabfa2d8a29b71820661f795502b224cf2f6b))
+* keep the error summary tests away from midnight UTC ([d805a67](https://github.com/ptarmiganlabs/butler-sos/commit/d805a674c4868d1b23101744171f01a5da4995bc))
+* make the SBOM in a job that cannot change a release ([2ce7451](https://github.com/ptarmiganlabs/butler-sos/commit/2ce74516c5320c22839a4201e6922c4b431dbedb))
+* move CodeQL's init and autobuild to 4.39.7, like analyze ([c82362c](https://github.com/ptarmiganlabs/butler-sos/commit/c82362c1746969cef4d2584611345a4cf8fc1f52))
+* move the Docker image to Debian bookworm-20261218-slim ([9a67ae3](https://github.com/ptarmiganlabs/butler-sos/commit/9a67ae3313694df970cbced80770506a5541fa54))
+* publish the Windows binary only if it is the one that was signed ([c8c1cc5](https://github.com/ptarmiganlabs/butler-sos/commit/c8c1cc51c382ff9501811cbfca827acecefa636c))
+* regenerate third-party notices for @fastify/rate-limit 11.3.0 ([2e4bb3e](https://github.com/ptarmiganlabs/butler-sos/commit/2e4bb3eb6479dfbfd7c584274dca01d191d9de41))
+* regenerate third-party notices for axios 1.22.0 ([636f049](https://github.com/ptarmiganlabs/butler-sos/commit/636f049bceb73aca4311701e8950233e8f201e9f))
+* regenerate third-party notices for fastify 5.12.10 ([b11424f](https://github.com/ptarmiganlabs/butler-sos/commit/b11424f25e773e8a488be211706f622151083be9))
+* regenerate third-party notices for fastify-plugin 6.0.1 ([1216e6a](https://github.com/ptarmiganlabs/butler-sos/commit/1216e6ad144a5b3d29caf6c0f858dbc5fcc0e685))
+* regenerate third-party notices for protobufjs 7.6.6 ([818f3ff](https://github.com/ptarmiganlabs/butler-sos/commit/818f3ffcf4e8dabfca327a03c7200c05d7aa7fa6))
+* run the OSV scanner action at v2.7.1, like its reporter ([5a1f28f](https://github.com/ptarmiganlabs/butler-sos/commit/5a1f28f4950dc4b4fcedbbe61bf9ced321932a8d))
+* sign the macOS binary in a job that runs no repository code ([278f890](https://github.com/ptarmiganlabs/butler-sos/commit/278f89097a3f014a28c818b93917308f292cf6f1))
+
+
+### Documentation
+
+* describe the newer Debian and Node.js in the Docker image ([08e4af6](https://github.com/ptarmiganlabs/butler-sos/commit/08e4af62d69283427e76bfa5eb319628bbfec4c1))
+
 ## [15.7.0](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.6.1...butler-sos-v15.7.0) (2026-12-07)
 
 
