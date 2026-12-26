@@ -412,7 +412,7 @@ export const auditEventsSchema = {
                                         properties: {
                                             allowedUserDirectories: {
                                                 type: 'array',
-                                                items: { type: 'string', pattern: '\\S' },
+                                                items: { type: 'string', pattern: String.raw`\S` },
                                                 minItems: 1,
                                             },
                                         },

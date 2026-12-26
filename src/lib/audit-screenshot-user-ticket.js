@@ -51,11 +51,11 @@ export function isTemporaryContentUrl(rawUrl) {
 /**
  * Brings a user directory to the form in which two of them are compared.
  *
- * @param {unknown} userDirectory User directory.
+ * @param {string} userDirectory User directory.
  * @returns {string} The user directory without surrounding spaces, in upper case.
  */
 function normalizeUserDirectory(userDirectory) {
-    return String(userDirectory).normalize('NFKC').trim().toUpperCase();
+    return userDirectory.normalize('NFKC').trim().toUpperCase();
 }
 
 /**
