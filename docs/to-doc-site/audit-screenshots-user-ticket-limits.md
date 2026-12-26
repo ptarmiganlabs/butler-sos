@@ -1,0 +1,172 @@
+# Audit Screenshots: Limits When Butler SOS Signs In as the User
+
+This applies when Butler SOS downloads screenshots for audit events and signs in to Qlik Sense as the
+user in the event, that is, with this setting:
+
+```yaml
+Butler-SOS:
+    auditEvents:
+        destination:
+            screenshots:
+                auth:
+                    mode: userTicket
+```
+
+With `mode: none` or `mode: qpsTicket`, nothing changes, except that `allowedImageDownloadHosts` can now
+hold ports (see below).
+
+**Check two things before you upgrade** if you use `userTicket`: whether your screenshot URLs start with
+`http://`, and whether they use a port other than 443. See "What to do when you upgrade" at the end.
+
+---
+
+## What is new
+
+In Butler SOS versions after 15.8.0, `userTicket` has four limits. The first three are always on. The
+last is a new setting that you can leave out.
+
+1. **Only temporary images.** Butler SOS signs in only when the screenshot URL is for a temporary file in
+   Qlik Sense. That is where Qlik Sense puts the images it makes for Audit.qs.
+2. **Only over https, and only from ports you allow.** The ticket and the session that Butler SOS gets for
+   the user are never sent unencrypted. Port 443 is always allowed. Any other port must be listed.
+3. **Never as one of Qlik Sense's own accounts.** Butler SOS does not sign in as a user in the user
+   directory `INTERNAL`, such as `INTERNAL\sa_repository`. Only the Qlik Sense services use those
+   accounts.
+4. **Only user directories that you list,** if you add a list.
+
+When a limit stops a download, Butler SOS logs a warning and does not ask Qlik Sense for a ticket. The
+audit event itself is stored as usual, without the screenshot.
+
+The first two limits also apply when the server answers with a redirect: Butler SOS follows it only to
+another URL that the limits allow.
+
+---
+
+## Which URLs are accepted
+
+The URL must start with `https://`. Its path must start with `/tempcontent/` or `/api/v1/tempcontent/`, or
+with a virtual proxy and then one of those:
+
+| Screenshot URL | Accepted |
+| --- | --- |
+| `https://qlik.example.com/tempcontent/abc/image.png` | Yes, on the default virtual proxy |
+| `https://qlik.example.com/analytics/tempcontent/abc/image.png` | Yes, on the virtual proxy `analytics` |
+| `https://qlik.example.com/api/v1/tempcontent/abc/image.png` | Yes, on the default virtual proxy |
+| `https://qlik.example.com:4747/tempcontent/abc/image.png` | Only if `qlik.example.com:4747` is listed (see below) |
+| `http://qlik.example.com/tempcontent/abc/image.png` | No, not `https` |
+| `https://qlik.example.com/content/default/image.png` | No, not a temporary file |
+
+The host name must still be in `allowedImageDownloadHosts`.
+
+---
+
+## Ports in `allowedImageDownloadHosts`
+
+An entry in `allowedImageDownloadHosts` can now name a port:
+
+```yaml
+Butler-SOS:
+    auditEvents:
+        destination:
+            screenshots:
+                allowedImageDownloadHosts:
+                    - qlik.example.com # With userTicket: port 443. Otherwise: any port.
+                    - qlik-node1.example.com:4747 # This port only.
+```
+
+- An entry with a port allows only that port, whichever `mode` you use. To allow port 443 too, add the host
+  name once more without a port.
+- An entry without a port works as before with `mode: none` and `mode: qpsTicket`. With `userTicket`, it
+  allows port 443 only.
+
+---
+
+## New setting: list the user directories
+
+If you know which user directories your users are in, list them. Butler SOS then signs in only as users in
+those directories:
+
+```yaml
+Butler-SOS:
+    auditEvents:
+        destination:
+            screenshots:
+                enable: true
+                downloadTimeoutMs: 15000
+                auth:
+                    mode: userTicket
+                    qps:
+                        host: qlik.example.com
+                        port: 4243
+                        ticketTimeoutMs: 5000
+                    userTicket:
+                        allowedUserDirectories: # Optional. Leave out the userTicket section for no list.
+                            - COMPANY
+                            - PARTNERS
+```
+
+(`storageTargets`, `allowedImageDownloadHosts` and the settings outside `screenshots` are left out here.)
+
+- Use the names in the **User directory** column under **Users** in the Qlik Management Console (QMC).
+- Capital and small letters count as the same. Otherwise the name must be exactly the same.
+- `INTERNAL` is never accepted, even if you list it.
+- If you add the `userTicket` section, the list must hold at least one name. If it is empty, the config
+  file is not valid, and Butler SOS does not start.
+- Without the `userTicket` section, users in all directories except `INTERNAL` are accepted.
+
+The list is recommended if administrators have accounts in a user directory of their own: leave that
+directory out.
+
+---
+
+## Log messages
+
+Each message starts with `AUDIT API: Screenshot auth mode is userTicket, but`, says why, and ends with
+details about the event:
+
+```text
+warn: AUDIT API: Screenshot auth mode is userTicket, but the screenshot URL is not for a temporary image in Qlik Sense. Screenshot not downloaded. selectionTxnId=...
+```
+
+| The message says | What to do |
+| --- | --- |
+| `the screenshot URL is not for a temporary image in Qlik Sense` | Look at `path=` in the message, and find out what sent the event. Audit.qs sends only URLs for temporary images. |
+| `the screenshot URL does not start with https` | Open Qlik Sense with `https://` in the browser, as Audit.qs sends the address that the user has open. If you use the Audit.qs setting for the screenshot download host, start it with `https://`. |
+| `the screenshot URL uses port ..., which allowedImageDownloadHosts does not list for that host` | If the port is right, add the host with that port to `allowedImageDownloadHosts`. |
+| `the payload context user is in the user directory INTERNAL, which holds Qlik Sense's own service accounts` | Find out what sent the event. People who use Qlik Sense apps are never in this directory. |
+| `the payload context user's directory is not in auth.userTicket.allowedUserDirectories` | Add the user directory to the list if its users should have screenshots. |
+| `the payload context user contains invisible characters` | Find out what sent the event. Audit.qs sends the name as Qlik Sense gives it. |
+
+When a redirect is stopped, the message is instead:
+
+```text
+warn: AUDIT API: Screenshot download redirect blocked reason=user-ticket-limit: the redirect URL is not for a temporary image in Qlik Sense. httpStatus=302 location=...
+```
+
+Look at `location=` in the message. If it is a sign-in page, Qlik Sense did not accept the ticket: check
+that the virtual proxy in the screenshot URL is the one that the user signs in to.
+
+When an entry in `allowedImageDownloadHosts` has the host but not the port, the message is
+`Screenshot download blocked — hostname '...' with port ... is not in allowedImageDownloadHosts`.
+
+Line breaks and other control characters in the details about the event are now written as codes, such as
+`\u000a`, so that each of these messages stays on one line.
+
+---
+
+## What to do when you upgrade
+
+If your screenshot URLs start with `https://` and use port 443, there is nothing to do. Screenshots from
+Audit.qs are downloaded as before.
+
+Otherwise, with `mode: userTicket`, screenshots are no longer downloaded until you have done this:
+
+- **Another port than 443:** add the host with its port to `allowedImageDownloadHosts`, such as
+  `qlik-node1.example.com:4747`. Add it after the upgrade, or keep the entry without a port next to it, as
+  Butler SOS 15.8.0 and earlier do not understand entries with a port.
+- **`http://`:** use `https://` for Qlik Sense, as described under "Log messages".
+
+To see which URLs you have, look for `urlSummary=` in the Butler SOS log. The log level must be `verbose`.
+
+If you want the list of user directories, add the `userTicket` section and restart Butler SOS, or reload the
+config file.

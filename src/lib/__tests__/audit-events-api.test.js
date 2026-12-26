@@ -1873,6 +1873,43 @@ describe('audit-events-api SSRF protection', () => {
         );
     });
 
+    test.each([
+        ['another port', ['example.com:4747'], "hostname 'example.com' with port 443 is not in"],
+        ['another host', ['other.example.com:443'], "hostname 'example.com' is not in"],
+    ])('blocks download when only %s is listed', async (_name, hosts, message) => {
+        const { registerAuditEventRoutes } = await import('../audit-events-api.js');
+        const { downloadScreenshot } = await import('../audit-screenshots.js');
+        const mock = screenshotConfigMock(hosts);
+        mockGlobals.config.has.mockImplementation(mock.has);
+        mockGlobals.config.get.mockImplementation(mock.get);
+
+        const fastify = Fastify({ logger: false });
+        await registerAuditEventRoutes(fastify, { apiToken: 'secret', corsOrigins: ['*'] });
+
+        const res = await postScreenshot(fastify);
+
+        expect(res.statusCode).toBe(202);
+        expect(downloadScreenshot).not.toHaveBeenCalled();
+        expect(mockGlobals.logger.warn).toHaveBeenCalledWith(expect.stringContaining(message));
+    });
+
+    test('allows download when the URL host is listed with its port', async () => {
+        const { registerAuditEventRoutes } = await import('../audit-events-api.js');
+        const { downloadScreenshot } = await import('../audit-screenshots.js');
+        downloadScreenshot.mockResolvedValue({ savedPaths: ['/tmp/shot.png'] });
+        const mock = screenshotConfigMock(['example.com:443']);
+        mockGlobals.config.has.mockImplementation(mock.has);
+        mockGlobals.config.get.mockImplementation(mock.get);
+
+        const fastify = Fastify({ logger: false });
+        await registerAuditEventRoutes(fastify, { apiToken: 'secret', corsOrigins: ['*'] });
+
+        const res = await postScreenshot(fastify);
+
+        expect(res.statusCode).toBe(202);
+        expect(downloadScreenshot).toHaveBeenCalled();
+    });
+
     test('allowedImageDownloadHosts matching is case-insensitive', async () => {
         const { registerAuditEventRoutes } = await import('../audit-events-api.js');
         const { downloadScreenshot } = await import('../audit-screenshots.js');

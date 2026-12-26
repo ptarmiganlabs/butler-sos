@@ -12,6 +12,7 @@ import globals from '../globals.js';
 import { checkCompatibility } from './audit-qs-compatibility.js';
 import { downloadScreenshot } from './audit-screenshots.js';
 import { writeAuditEventToDestinations } from './audit-destinations/index.js';
+import { getPort, isHostAllowed, parseAllowedHosts } from './audit-screenshot-hosts.js';
 
 /** Regex matching a UUID in 8-4-4-4-12 hex format (case-insensitive). */
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -594,9 +595,14 @@ function createTypeHandlers(logger) {
         }
 
         const hostname = parsedScreenshotUrl.hostname.toLowerCase();
-        if (!allowedImageDownloadHosts.some((h) => h.toLowerCase() === hostname)) {
+        const allowedHosts = parseAllowedHosts(allowedImageDownloadHosts);
+        if (!isHostAllowed(parsedScreenshotUrl, allowedHosts)) {
+            // The host can be listed for other ports only.
+            const port = allowedHosts.some((allowed) => allowed.hostname === hostname)
+                ? ` with port ${getPort(parsedScreenshotUrl)}`
+                : '';
             logger.warn(
-                `AUDIT API: Screenshot download blocked — hostname '${hostname}' is not in allowedImageDownloadHosts eventId=${envelope.eventId} selectionTxnId=${selectionTxnId}`
+                `AUDIT API: Screenshot download blocked — hostname '${hostname}'${port} is not in allowedImageDownloadHosts eventId=${envelope.eventId} selectionTxnId=${selectionTxnId}`
             );
             return;
         }

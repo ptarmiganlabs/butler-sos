@@ -405,6 +405,20 @@ export const auditEventsSchema = {
                                         required: ['host', 'port', 'ticketTimeoutMs'],
                                         additionalProperties: false,
                                     },
+                                    // Optional limits for mode `userTicket`. An empty list is
+                                    // an error, as it could mean "nobody" or "no limit".
+                                    userTicket: {
+                                        type: 'object',
+                                        properties: {
+                                            allowedUserDirectories: {
+                                                type: 'array',
+                                                items: { type: 'string', pattern: String.raw`\S` },
+                                                minItems: 1,
+                                            },
+                                        },
+                                        required: ['allowedUserDirectories'],
+                                        additionalProperties: false,
+                                    },
                                     sessionCache: {
                                         type: 'object',
                                         properties: {
