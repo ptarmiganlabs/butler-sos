@@ -2,6 +2,7 @@ import { OrgsAPI, BucketsAPI } from '@influxdata/influxdb-client-apis';
 import { HttpError } from '@influxdata/influxdb-client';
 
 import globals from '../../../globals.js';
+import { getAuditDestinationNames } from '../shared/helpers.js';
 import { getAuditInfluxClient } from './shared/client.js';
 
 /**
@@ -196,7 +197,8 @@ async function ensureInfluxV2BucketExists(cfg) {
 }
 
 /**
- * Initialize audit InfluxDB destination storage at startup.
+ * Initialize audit InfluxDB destination storage at startup, if InfluxDB is among the audit
+ * destinations.
  *
  * Behavior matches Butler SOS metrics InfluxDB initialization:
  * - v1: create database + retention policy if missing
@@ -207,11 +209,7 @@ export async function initAuditInfluxDestination() {
     if (!isAuditApiEnabled()) return;
     if (!isAuditDestinationEnabled()) return;
 
-    const destinationType = globals.config.has('Butler-SOS.auditEvents.destination.type')
-        ? globals.config.get('Butler-SOS.auditEvents.destination.type')
-        : null;
-
-    if (destinationType !== 'influxdb') return;
+    if (!getAuditDestinationNames().includes('influxdb')) return;
 
     const cfg = getAuditInfluxConfig();
     if (!cfg || typeof cfg !== 'object') {

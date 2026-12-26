@@ -231,8 +231,7 @@ Notes:
 
 ### Startup initialization (v1/v2 only)
 
-- When `auditEvents.enable=true`, `auditEvents.destination.enable=true`, and `auditEvents.destination.type` is exactly `influxdb`, Butler SOS will attempt to ensure the configured audit Influx target exists at startup (v1/v2 only).
-- With a comma-delimited destination list such as `influxdb, parquet, qvd, json`, audit event writes still go to InfluxDB, but startup auto-create is skipped by the current implementation. Create the target ahead of time or use `type: influxdb` when relying on startup initialization.
+- When `auditEvents.enable=true`, `auditEvents.destination.enable=true`, and `influxdb` is among the destinations in `auditEvents.destination.type`, Butler SOS will attempt to ensure the configured audit Influx target exists at startup and after a config reload (v1/v2 only). It does not matter whether `influxdb` is the only destination or one of several, as in `influxdb, parquet, qvd, json`.
 - InfluxDB v1: create database + retention policy if missing.
 - InfluxDB v2: create bucket if missing (uses `v2Config.description`).
 - InfluxDB v3 is **not** auto-created (same as metrics InfluxDB v3); you must create the database ahead of time.

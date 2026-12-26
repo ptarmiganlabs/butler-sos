@@ -13,6 +13,7 @@ import {
     stopAuditQvdDestination,
     writeAuditEventToQvd,
 } from './qvd/index.js';
+import { getAuditDestinationNames } from './shared/helpers.js';
 
 /**
  * Write an audit event to all configured audit destinations.
@@ -32,16 +33,14 @@ export async function writeAuditEventToDestinations(envelope, extras = {}) {
 
         if (!destinationEnabled) return;
 
-        const rawDestinationType = globals.config.get('Butler-SOS.auditEvents.destination.type');
+        const destinations = getAuditDestinationNames();
 
-        if (typeof rawDestinationType !== 'string' || rawDestinationType.trim() === '') {
+        if (destinations.length === 0) {
             globals.logger.warn(
                 "AUDIT DESTINATION: No valid 'Butler-SOS.auditEvents.destination.type' configured; no audit events will be stored."
             );
             return;
         }
-
-        const destinations = rawDestinationType.split(',').map((d) => d.trim().toLowerCase());
 
         for (const destination of destinations) {
             if (destination === 'influxdb') {
