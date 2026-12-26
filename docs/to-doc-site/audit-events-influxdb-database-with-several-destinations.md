@@ -24,7 +24,7 @@ Butler SOS then stored no audit events in InfluxDB. The other destinations got t
 log had this line, again and again:
 
 ```text
-error: AUDIT INFLUX BUFFER: Flush failed; will retry 1 of 1 point(s) later: Error: A 404 Not Found error occurred: {"error":"database not found: \"butler-audit\""}
+error: AUDIT INFLUX BUFFER: Flush failed; will retry 1 of 1 point(s) later: A 404 Not Found error occurred: {"error":"database not found: \"butler-audit\""}
 ```
 
 Affected versions: Butler SOS **15.0.0 to 15.7.2**.
