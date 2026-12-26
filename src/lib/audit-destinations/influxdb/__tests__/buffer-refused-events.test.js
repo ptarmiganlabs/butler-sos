@@ -562,3 +562,43 @@ test('InfluxDB v1 says how many events it dropped: the queue metrics have that n
     expect(logged('warn').join('\n')).toContain('dropped 4 of 6 point(s)');
     expect(droppedInMetrics()).toEqual({ bufferFull: 0, refused: 4 });
 });
+
+test.each([
+    ['a small number', 'dropped=5000'],
+    ['more digits than a number holds', `dropped=${'9'.repeat(400)}`],
+    ['the wording of InfluxDB 1.12', 'dropped=7 for database: audit for retention policy: autogen'],
+])(
+    'InfluxDB v1 quotes an event that looks like its own count, %s: counts what InfluxDB dropped',
+    async (_, sheetName) => {
+        jest.clearAllMocks();
+        buffer._resetState();
+        takeDroppedEvents();
+        requests = [];
+        stored = [];
+        useInfluxVersion(1);
+        addEvent('good');
+        addEvent('odd', { sheetId: REFUSED, sheetName });
+
+        await buffer.flushNow();
+
+        expect(stored).toEqual(['good']);
+        expect(logged('warn').join('\n')).toContain('dropped some of 2 point(s)');
+        expect(droppedInMetrics()).toEqual({ bufferFull: 0, refused: 1 });
+    }
+);
+
+test('InfluxDB v1 says it dropped more events than it was sent: counts those it was sent', async () => {
+    jest.clearAllMocks();
+    buffer._resetState();
+    takeDroppedEvents();
+    requests = [];
+    useInfluxVersion(1);
+    addEvents('e', 6);
+
+    partialWriteAnswer = 'partial write: points beyond retention policy dropped=4000';
+    await buffer.flushNow();
+    partialWriteAnswer = null;
+
+    expect(logged('warn').join('\n')).toContain('dropped 6 of 6 point(s)');
+    expect(droppedInMetrics()).toEqual({ bufferFull: 0, refused: 6 });
+});
