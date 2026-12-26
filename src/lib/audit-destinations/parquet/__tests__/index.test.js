@@ -165,6 +165,121 @@ describe('Parquet Audit Destination', () => {
         );
     });
 
+    describe('when the events that wait reach the limit on memory', () => {
+        // With chart data of 1 MB in each event, 9 fit in 10 MB
+        const objectData = { values: ['x'.repeat(1024 * 1024)] };
+        const addEvents = (from, to) => {
+            for (let i = from; i <= to; i++) {
+                parquet.bufferAuditParquetEvent({
+                    eventId: `e${i}`,
+                    payload: { event: { objectData } },
+                });
+            }
+        };
+        const eventIds = (from, to) =>
+            Array.from({ length: to - from + 1 }, (_, i) => `e${from + i}`);
+        // Adds up the log lines: there is at most one a minute, also across these tests
+        const droppedInLog = () =>
+            mockLogger.error.mock.calls
+                .map(([line]) => /AUDIT PARQUET: Dropped (\d+) audit event/.exec(line))
+                .filter(Boolean)
+                .reduce((sum, [, count]) => sum + Number(count), 0);
+
+        beforeEach(() => {
+            const getConfig = mockConfig.get.getMockImplementation();
+            mockConfig.get.mockImplementation((key) =>
+                key === 'Butler-SOS.auditEvents.destination.parquet.metadata'
+                    ? {
+                          exportDirectory: './audit-events/parquet',
+                          maxBatchSize: 1000,
+                          writeFrequency: 5000,
+                          maxBufferSizeMB: 10,
+                      }
+                    : getConfig(key)
+            );
+        });
+
+        afterEach(() => {
+            mockFs.writeFileSync.mockReset();
+        });
+
+        const writtenIds = () =>
+            mockHyparquet.parquetWriteBuffer.mock.calls.flatMap(
+                ([{ columnData }]) => columnData.find((c) => c.name === 'eventId').data
+            );
+
+        test('Drops the oldest, and writes the others once that works again', async () => {
+            mockFs.writeFileSync.mockImplementation(() => {
+                throw new Error('read-only file system');
+            });
+            addEvents(1, 12);
+            await jest.advanceTimersByTimeAsync(5000);
+            expect(mockLogger.error).toHaveBeenCalledWith(
+                'AUDIT PARQUET: Error flushing audit Parquet buffer: read-only file system'
+            );
+
+            mockFs.writeFileSync.mockReset();
+            mockHyparquet.parquetWriteBuffer.mockClear();
+            await parquet.stopAuditParquetDestination();
+            expect(writtenIds()).toEqual(eventIds(4, 12));
+            expect(droppedInLog()).toBe(3);
+        });
+
+        test('Writes the events at half the limit, so that none are dropped', async () => {
+            for (let round = 0; round < 4; round++) {
+                addEvents(round * 5 + 1, round * 5 + 5);
+                // Long before the next write by the timer
+                await jest.advanceTimersByTimeAsync(1);
+                expect(mockFs.writeFileSync).toHaveBeenCalledTimes(round + 1);
+            }
+
+            expect(writtenIds()).toEqual(eventIds(1, 20));
+            expect(mockLogger.error).not.toHaveBeenCalled();
+        });
+
+        test('Says how many were dropped as soon as a write succeeds, and at once at stop', async () => {
+            let endWrite;
+            const slowWrite = () =>
+                new Promise((resolve) => {
+                    endWrite = () => resolve(new ArrayBuffer(1));
+                });
+            mockHyparquet.parquetWriteBuffer
+                .mockImplementationOnce(slowWrite)
+                .mockImplementationOnce(slowWrite);
+
+            // The first 5 are being written, and 9 of the 12 after them have room
+            addEvents(1, 17);
+            await jest.advanceTimersByTimeAsync(1);
+            endWrite();
+            await jest.advanceTimersByTimeAsync(1);
+            expect(droppedInLog()).toBe(3);
+
+            // Those 9 are being written now
+            addEvents(18, 29);
+            const stopping = parquet.stopAuditParquetDestination();
+            expect(droppedInLog()).toBe(6);
+            endWrite();
+            await stopping;
+            expect(writtenIds()).toEqual([
+                ...eventIds(1, 5),
+                ...eventIds(9, 17),
+                ...eventIds(21, 29),
+            ]);
+        });
+
+        test('Says how many were dropped also when the stop cannot write the others', async () => {
+            mockFs.writeFileSync.mockImplementation(() => {
+                throw new Error('disk full');
+            });
+            addEvents(1, 12);
+
+            await expect(parquet.stopAuditParquetDestination()).rejects.toThrow(
+                '9 buffered events lost'
+            );
+            expect(droppedInLog()).toBe(3);
+        });
+    });
+
     test('Logs an event that comes in after the stop as lost, and does not start its timer again', async () => {
         const event = {
             eventId: '123',

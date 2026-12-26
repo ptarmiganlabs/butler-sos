@@ -63,6 +63,7 @@ Butler-SOS:
                     exportDirectory: audit-events/parquet # Directory where Parquet files will be stored.
                     maxBatchSize: 1000 # Flush immediately when this many audit events are buffered.
                     writeFrequency: 20000 # Flush buffered audit events this often (ms). Use 0 to write immediately per event.
+                    maxBufferSizeMB: 100 # Most memory that buffered audit events may take (MB). Optional, default 100.
                     staticTags: # Optional static tags added to the tags field of every Parquet row.
                         - name: qs_env
                             value: dev
@@ -75,6 +76,7 @@ Butler-SOS:
 | `exportDirectory`      | The directory where Parquet files will be saved. Relative to the Butler SOS root directory or an absolute path.    |
 | `maxBatchSize`         | The maximum number of events to buffer in memory before flushing to a new Parquet file.                            |
 | `writeFrequency`       | How often (in milliseconds) to flush the buffer to a new Parquet file, even if `maxBatchSize` hasn't been reached. |
+| `maxBufferSizeMB`      | The most memory, in MB, that buffered events may take. At half of it, the buffer is flushed to a new file. When it is reached, for example because the directory cannot be written to, the oldest events are dropped and the log says how many. Optional, 10 to 1000, default 100. |
 | `staticTags`           | Optional key-value pairs added to the `tags` field of every Parquet row.                                           |
 
 The shared configuration schema also allows an optional `destination.parquet.objectdata` subsection, but the current Parquet implementation does not write a separate objectdata dataset. Object data is stored in the metadata row's `objectData` field whenever it is present in the incoming event.

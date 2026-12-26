@@ -184,8 +184,12 @@ Butler-SOS:
                     # - writeFrequency > 0: buffer and flush on interval.
                     # - writeFrequency == 0: flush each event immediately.
                     # - maxBatchSize: flush immediately when buffer reaches this size.
+                    # - maxBufferSizeMB: most memory that buffered events may take, 10-1000. When it
+                    #   is reached, for example during a long outage, the oldest events are dropped.
+                    #   At half of it the buffer is flushed. Optional, default 100.
                     maxBatchSize: 1000
                     writeFrequency: 20000
+                    maxBufferSizeMB: 100
 
                     # Shared controls
                     measurementName: audit_event

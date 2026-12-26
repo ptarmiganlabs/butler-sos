@@ -74,6 +74,49 @@ function createConfigWithScreenshotAuth(auth) {
 }
 
 describe('auditEvents schema', () => {
+    describe.each(['influxdb', 'parquet', 'qvd'])('maxBufferSizeMB of %s', (type) => {
+        const required = { maxBatchSize: 1000, writeFrequency: 20000 };
+        const metadata = {
+            influxdb: {
+                ...required,
+                host: 'localhost',
+                port: 8086,
+                version: 3,
+                measurementName: 'audit_event',
+                auditEventSchemaVersion: '1',
+                staticTags: null,
+                v3Config: { database: 'audit', token: 'test', retentionDuration: '0s' },
+            },
+            parquet: { ...required, exportDirectory: 'audit-events/parquet' },
+            qvd: { ...required, exportDirectory: 'audit-events/qvd' },
+        }[type];
+
+        const validates = (settings) => {
+            const config = createConfigWithScreenshotAuth({ mode: 'none' });
+            config.auditEvents.destination.type = type;
+            config.auditEvents.destination[type] = { metadata: { ...metadata, ...settings } };
+            return createAuditEventsValidator()(config);
+        };
+
+        test('can be left out, as in config files from before it existed', () => {
+            expect(validates({})).toBe(true);
+        });
+
+        test.each([10, 50, 100])('can be %p', (maxBufferSizeMB) => {
+            expect(validates({ maxBufferSizeMB })).toBe(true);
+        });
+
+        test.each([0, 9, 1001, 50.5, '100', null])('cannot be %p', (maxBufferSizeMB) => {
+            expect(validates({ maxBufferSizeMB })).toBe(false);
+        });
+
+        // More would let more events wait than a QVD file can hold
+        test(`${type === 'qvd' ? 'cannot' : 'can'} be more than 100`, () => {
+            expect(validates({ maxBufferSizeMB: 101 })).toBe(type !== 'qvd');
+            expect(validates({ maxBufferSizeMB: 1000 })).toBe(type !== 'qvd');
+        });
+    });
+
     test('should accept valid auditEvents configuration', () => {
         const ajv = new Ajv({ allErrors: true });
         addFormats(ajv);

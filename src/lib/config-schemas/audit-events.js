@@ -65,6 +65,26 @@ function objectdataSubSchema(overrides = {}, options = {}) {
     };
 }
 
+/**
+ * How much memory the events that wait to be written to a destination may take, in MB. The minimum
+ * has room for the largest event: one request to the audit API is at most 1 MB, which can take
+ * almost 9 MB in the form a destination writes. The maximum leaves room for the events that are
+ * being written and for the writing itself, as Node.js gives Butler SOS about 4 GB at most.
+ */
+const maxBufferSizeMB = {
+    type: 'integer',
+    default: 100,
+    minimum: 10,
+    maximum: 1000,
+};
+
+/**
+ * The QVD library fails when it is given more than about 125,000 rows at once. An event counts for
+ * at least 1 KB, so 100 MB never holds that many. With more, a long time without writes could fill
+ * the buffer with more events than can ever be written.
+ */
+const maxBufferSizeMBQvd = { ...maxBufferSizeMB, maximum: 100 };
+
 export const auditEventsSchema = {
     auditEvents: {
         type: 'object',
@@ -110,6 +130,7 @@ export const auditEventsSchema = {
                                         minimum: 0,
                                         maximum: MAX_TIMER_DELAY_MS,
                                     },
+                                    maxBufferSizeMB,
                                     measurementName: {
                                         type: 'string',
                                         default: 'audit_event',
@@ -257,6 +278,7 @@ export const auditEventsSchema = {
                                         minimum: 0,
                                         maximum: MAX_TIMER_DELAY_MS,
                                     },
+                                    maxBufferSizeMB,
                                     staticTags: {
                                         type: ['array', 'null'],
                                         items: {
@@ -300,6 +322,7 @@ export const auditEventsSchema = {
                                         minimum: 0,
                                         maximum: MAX_TIMER_DELAY_MS,
                                     },
+                                    maxBufferSizeMB: maxBufferSizeMBQvd,
                                     staticTags: {
                                         type: ['array', 'null'],
                                         items: {

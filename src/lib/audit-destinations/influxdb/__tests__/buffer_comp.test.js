@@ -52,13 +52,15 @@ const mockBucketsAPI = jest.fn().mockImplementation(() => ({
     postBuckets: jest.fn().mockResolvedValue({}),
 }));
 
+const runInQueue = (fn) => {
+    if (mockQueueManager.shouldFail) {
+        return Promise.reject(new Error('Queue Full'));
+    }
+    return Promise.resolve(fn());
+};
+
 const mockQueueManager = {
-    addToQueue: jest.fn().mockImplementation((fn) => {
-        if (mockQueueManager.shouldFail) {
-            return Promise.reject(new Error('Queue Full'));
-        }
-        return Promise.resolve(fn());
-    }),
+    addToQueue: jest.fn().mockImplementation(runInQueue),
     shouldFail: false,
 };
 
@@ -93,6 +95,7 @@ describe('InfluxDB Audit Buffer', () => {
         jest.useFakeTimers();
         buffer._resetState();
         mockQueueManager.shouldFail = false;
+        mockQueueManager.addToQueue.mockImplementation(runInQueue);
 
         mockConfig.has.mockImplementation((key) => {
             if (key === 'Butler-SOS.auditEvents.destination.enable') return true;
@@ -475,6 +478,116 @@ describe('InfluxDB Audit Buffer', () => {
         );
     });
 
+    /**
+     * Buffers a number of events.
+     *
+     * @param {number} count - How many
+     *
+     * @returns {void}
+     */
+    function addEvents(count) {
+        for (let i = 0; i < count; i++) buffer.bufferAuditInfluxEvent({ id: `e${i}` });
+    }
+
+    /**
+     * Has the queue start each flush at once, and InfluxDB answer only when told to.
+     *
+     * @returns {{ writes: number[], endWrite: (err?: Error) => Promise<void> }} The number of points
+     *   in each write, and a function that ends the oldest write under way
+     */
+    function useSlowInflux() {
+        const writes = [];
+        const answers = [];
+        mockQueueManager.addToQueue.mockImplementation((fn) => {
+            void fn();
+            return Promise.resolve(true);
+        });
+        mockClient.getAuditInfluxClient.mockReturnValue({
+            client: {
+                writePoints: (points) => {
+                    writes.push(points.length);
+                    return new Promise((resolve, reject) => {
+                        answers.push({ resolve, reject });
+                    });
+                },
+            },
+        });
+        const endWrite = async (err) => {
+            const { resolve, reject } = answers.shift();
+            if (err) reject(err);
+            else resolve();
+            await jest.advanceTimersByTimeAsync(0);
+        };
+        return { writes, endWrite };
+    }
+
+    describe('one flush at a time', () => {
+        test('points that come in during a flush are written when it has ended', async () => {
+            const { writes, endWrite } = useSlowInflux();
+            addEvents(3);
+            await jest.advanceTimersByTimeAsync(0);
+            addEvents(3);
+            await jest.advanceTimersByTimeAsync(0);
+            addEvents(4);
+            await jest.advanceTimersByTimeAsync(5000);
+            expect(writes).toEqual([3]);
+
+            await endWrite();
+            // No more than maxBatchSize in one request
+            expect(writes).toEqual([3, 3]);
+            for (let i = 0; i < 3; i++) await endWrite();
+            expect(writes).toEqual([3, 3, 3, 1]);
+            // Through the queue again, so that the other jobs in it get their turn
+            expect(mockQueueManager.addToQueue).toHaveBeenCalledTimes(2);
+        });
+
+        test('a write that InfluxDB never answers is given up on, and tried again', async () => {
+            const { writes, endWrite } = useSlowInflux();
+            addEvents(3);
+            await jest.advanceTimersByTimeAsync(119_000);
+            expect(writes).toEqual([3]);
+
+            await jest.advanceTimersByTimeAsync(3000);
+            expect(writes).toEqual([3, 3]);
+            expect(mockLogger.warn.mock.calls.flat().join()).toContain('Retryable error');
+
+            // An answer to the first write comes too late to matter
+            await endWrite();
+            expect(mockLogger.verbose.mock.calls.flat().join()).not.toContain('Flushed');
+            await endWrite();
+            expect(mockLogger.verbose).toHaveBeenCalledWith(
+                'AUDIT INFLUX BUFFER: Flushed 3 point(s) to InfluxDB'
+            );
+        });
+
+        test('the next flush after that is a new one', async () => {
+            const { writes, endWrite } = useSlowInflux();
+            for (let round = 1; round <= 3; round++) {
+                addEvents(3);
+                await jest.advanceTimersByTimeAsync(0);
+                await endWrite();
+                expect(writes).toHaveLength(round);
+                expect(mockQueueManager.addToQueue).toHaveBeenCalledTimes(round);
+            }
+        });
+
+        test.each([
+            ['is full', () => Promise.resolve(false)],
+            ['fails', () => Promise.reject(new Error('Queue error'))],
+        ])('a flush can be asked for again after the queue %s', async (_what, answer) => {
+            const { writes } = useSlowInflux();
+            mockQueueManager.addToQueue.mockImplementationOnce(answer);
+            addEvents(3);
+            await jest.advanceTimersByTimeAsync(0);
+            expect(writes).toEqual([]);
+
+            addEvents(1);
+            await jest.advanceTimersByTimeAsync(0);
+            expect(mockQueueManager.addToQueue).toHaveBeenCalledTimes(2);
+            expect(writes).toEqual([3]);
+        });
+    });
+
     describe('stopAuditInfluxBuffer', () => {
         test('writes the buffered points, and stops the flush timer', async () => {
             buffer.bufferAuditInfluxEvent({ id: 'e1' });
@@ -528,40 +641,62 @@ describe('InfluxDB Audit Buffer', () => {
             await expect(buffer.stopAuditInfluxBuffer()).resolves.toBeUndefined();
         });
 
-        test('waits for every flush under way, not only the newest one', async () => {
-            const queuedRuns = [];
-            const holdRun = (fn) => {
-                queuedRuns.push(fn);
-                return Promise.resolve(true);
-            };
-            mockQueueManager.addToQueue
-                .mockImplementationOnce(holdRun)
-                .mockImplementationOnce(holdRun);
-
-            // Two full batches ask for two flushes: the second once the first has been queued.
-            buffer.bufferAuditInfluxEvent({ id: 'e1' });
-            buffer.bufferAuditInfluxEvent({ id: 'e2' });
-            buffer.bufferAuditInfluxEvent({ id: 'e3' });
-            for (let i = 0; i < 5; i++) await Promise.resolve();
-            buffer.bufferAuditInfluxEvent({ id: 'e4' });
-            buffer.bufferAuditInfluxEvent({ id: 'e5' });
-            buffer.bufferAuditInfluxEvent({ id: 'e6' });
-            expect(queuedRuns).toHaveLength(2);
+        test('waits also for points that come in while a flush is under way', async () => {
+            const { writes, endWrite } = useSlowInflux();
+            addEvents(3);
+            await jest.advanceTimersByTimeAsync(0);
+            addEvents(3);
 
             let stopped = false;
             const stopping = buffer.stopAuditInfluxBuffer().then(() => {
                 stopped = true;
             });
-
-            // The newer flush ends first; the older one is still under way.
-            await queuedRuns[1]();
-            await Promise.resolve();
-            await Promise.resolve();
+            await endWrite();
             expect(stopped).toBe(false);
 
-            await queuedRuns[0]();
+            await endWrite();
             await stopping;
-            expect(stopped).toBe(true);
+            expect(writes).toEqual([3, 3]);
+        });
+
+        test('says at once how many points were dropped, and at the end how many more', async () => {
+            const large = 'x'.repeat(1024 * 1024);
+            for (let i = 0; i < 17; i++) {
+                mockMapping.buildAuditInfluxPoint.mockReturnValueOnce({ text: large });
+            }
+            const droppedInLog = () =>
+                mockLogger.error.mock.calls
+                    .map(([line]) => /AUDIT INFLUX BUFFER: Dropped (\d+) audit event/.exec(line))
+                    .filter(Boolean)
+                    .reduce((sum, [, count]) => sum + Number(count), 0);
+            const getConfig = mockConfig.get.getMockImplementation();
+            mockConfig.get.mockImplementation((key) =>
+                key === 'Butler-SOS.auditEvents.destination.influxdb.metadata'
+                    ? { ...getConfig(key), maxBufferSizeMB: 10 }
+                    : getConfig(key)
+            );
+            const { endWrite } = useSlowInflux();
+            const refused = Object.assign(new Error('no'), { res: { statusCode: 401 } });
+
+            // 9 of the 12 that come in during the first write have room
+            addEvents(3);
+            await jest.advanceTimersByTimeAsync(0);
+            addEvents(12);
+            const stopping = expect(buffer.stopAuditInfluxBuffer()).rejects.toThrow(
+                'audit InfluxDB: 9 buffered point(s) lost'
+            );
+            expect(droppedInLog()).toBe(3);
+
+            // No room for the first 3 when they come back
+            await endWrite(refused);
+            expect(droppedInLog()).toBe(6);
+
+            // Then two more writes, and 2 events that come in during the last one
+            await endWrite(refused);
+            addEvents(2);
+            await endWrite(refused);
+            await stopping;
+            expect(droppedInLog()).toBe(8);
         });
 
         test('fails, so that the stop exits with 1, when buffered points are lost', async () => {

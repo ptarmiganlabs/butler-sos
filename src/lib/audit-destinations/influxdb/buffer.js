@@ -9,15 +9,27 @@ import {
     writePointsToInfluxV2,
 } from '../../influxdb/shared/utils.js';
 
+import { WaitingEvents } from '../shared/waiting-events.js';
 import { getAuditInfluxClient } from './shared/client.js';
 import { buildAuditInfluxPoint, buildAuditInfluxPointModel } from './shared/mapping.js';
 
-let auditInfluxBuffer = [];
+/** The points that wait to be written. */
+const waiting = new WaitingEvents('AUDIT INFLUX BUFFER');
 let flushTimer = null;
 let flushQueued = false;
+let flushPending = false;
+
 /**
- * The flushes asked for and not yet ended. More than one can be under way: a flush is asked for
- * again as soon as the previous one has been queued, and the queue may run them side by side.
+ * How long one request to InfluxDB may take, in ms. The clients have shorter time limits of their
+ * own, and the v1 client also tries again: 90 seconds in all. This one is for when theirs fail. The
+ * v1 client never ends a write when the connection breaks in the middle of an answer, and as there
+ * is one flush at a time, no other would come after it.
+ */
+const REQUEST_TIMEOUT_MS = 120_000;
+
+/**
+ * The flushes asked for and not yet ended. There is one at a time, unless the destination's config
+ * changes while a flush is under way.
  *
  * @type {Set<Promise<void>>}
  */
@@ -194,7 +206,8 @@ function ensureFlushTimer(cfg) {
 }
 
 /**
- * Enqueue a buffer flush.
+ * Enqueue a buffer flush. There is one at a time: when one is asked for while another is queued or
+ * under way, it is queued when that one has ended.
  *
  * If the audit events queue manager exists, the flush is queued to preserve existing
  * backpressure semantics.
@@ -203,19 +216,29 @@ function ensureFlushTimer(cfg) {
  * @returns {void}
  */
 function requestFlush(_reason) {
-    if (flushQueued) return;
+    if (flushQueued) {
+        flushPending = true;
+        return;
+    }
     flushQueued = true;
 
     const queueManager = globals.auditEventsQueueManager;
 
     // Ends when the flush has run, or will not run because it could not be queued. Stopping
     // waits for it, so that no flush is left to write through a client that has been closed.
-    let flushEnded;
-    const thisFlush = new Promise((resolve) => {
-        flushEnded = resolve;
-    });
+    const { promise: thisFlush, resolve } = Promise.withResolvers();
     flushesRunning.add(thisFlush);
-    void thisFlush.then(() => flushesRunning.delete(thisFlush));
+
+    /**
+     * Ends this flush, so that another can be asked for.
+     *
+     * @returns {void}
+     */
+    const flushEnded = () => {
+        flushQueued = false;
+        flushesRunning.delete(thisFlush);
+        resolve();
+    };
 
     /**
      * Flush runner invoked from a queue job.
@@ -223,11 +246,13 @@ function requestFlush(_reason) {
      * @returns {Promise<void>} Resolves when flush attempt finishes.
      */
     const run = async () => {
+        flushPending = false;
         try {
             await flushNow();
         } finally {
-            flushQueued = false;
             flushEnded();
+            // Through the queue again, to let what waits there go first
+            if (flushPending && waiting.length > 0) requestFlush('pending');
         }
     };
 
@@ -244,10 +269,6 @@ function requestFlush(_reason) {
                 globals.logger.error(
                     `AUDIT INFLUX BUFFER: Failed to enqueue flush: ${globals.getErrorMessage(err)}`
                 );
-            })
-            .finally(() => {
-                // If enqueue fails, allow future flush attempts.
-                flushQueued = false;
             });
         return;
     }
@@ -306,6 +327,30 @@ function isRefusedForAll(err) {
 }
 
 /**
+ * Fails when a request to InfluxDB takes longer than it may.
+ *
+ * @template T
+ * @param {Promise<T>} request The request.
+ * @returns {Promise<T>} What the request gives.
+ */
+async function withTimeLimit(request) {
+    let timer;
+    const timeLimit = new Promise((_resolve, reject) => {
+        timer = setTimeout(() => {
+            reject(
+                new Error(`timeout: no complete answer in ${REQUEST_TIMEOUT_MS / 1000} seconds`)
+            );
+        }, REQUEST_TIMEOUT_MS);
+    });
+
+    try {
+        return await Promise.race([request, timeLimit]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+/**
  * Creates the function that sends points to the audit InfluxDB in one request.
  *
  * @param {object} cfg Influx destination config.
@@ -358,7 +403,7 @@ async function createSender(cfg, partialWrites) {
  */
 async function writeBufferedPoints(points, cfg, { written, refused }) {
     const partialWrites = [];
-    const send = await createSender(cfg, partialWrites);
+    const send = await withTimeLimit(createSender(cfg, partialWrites));
 
     // Ends the flush at once. The batch writer would go on to smaller batches, which cannot help
     // when InfluxDB refuses everything.
@@ -375,7 +420,7 @@ async function writeBufferedPoints(points, cfg, { written, refused }) {
      */
     const writeChunk = async (chunk) => {
         try {
-            await send(chunk);
+            await withTimeLimit(send(chunk));
         } catch (err) {
             if (isRefusedForAll(err)) {
                 endFlush(err);
@@ -423,14 +468,15 @@ async function writeBufferedPoints(points, cfg, { written, refused }) {
  * Hybrid behavior:
  * - Buffer points in memory.
  * - Flush at `writeFrequency`.
- * - Flush immediately when buffer reaches `maxBatchSize`.
+ * - Flush immediately when buffer reaches `maxBatchSize`, or takes half of `maxBufferSizeMB`.
+ * - Drop the oldest points when the buffer takes more memory than `maxBufferSizeMB`.
  *
  * @param {unknown} envelope Audit event envelope
  * @param {object} extras Optional handler-produced metadata
  */
 export function bufferAuditInfluxEvent(envelope, extras = {}) {
     if (!getAuditDestinationEnabled()) {
-        auditInfluxBuffer = [];
+        waiting.clear();
         stopFlushTimer();
         return;
     }
@@ -443,7 +489,7 @@ export function bufferAuditInfluxEvent(envelope, extras = {}) {
         globals.logger.warn(
             'AUDIT INFLUX BUFFER: Destination config changed; clearing buffered points to avoid mixing configs.'
         );
-        auditInfluxBuffer = [];
+        waiting.clear();
         stopFlushTimer();
         flushQueued = false;
     }
@@ -469,13 +515,13 @@ export function bufferAuditInfluxEvent(envelope, extras = {}) {
         return;
     }
 
-    auditInfluxBuffer.push(point);
+    waiting.add(point, cfg.maxBufferSizeMB);
 
     const maxBatchSize = cfg.maxBatchSize ?? 1000;
     const writeFrequency = cfg.writeFrequency ?? 0;
 
     // Hybrid: size-triggered flush.
-    if (auditInfluxBuffer.length >= maxBatchSize) {
+    if (waiting.length >= maxBatchSize || waiting.isHalfFull) {
         requestFlush('maxBatchSize');
         return;
     }
@@ -492,9 +538,10 @@ export function bufferAuditInfluxEvent(envelope, extras = {}) {
  * @returns {void}
  */
 export function _resetState() {
-    auditInfluxBuffer = [];
+    waiting.clear();
     stopFlushTimer();
     flushQueued = false;
+    flushPending = false;
     flushesRunning.clear();
     configKey = null;
     ensuredBucketKey = null;
@@ -516,23 +563,23 @@ export async function flushNow() {
     const cfg = getAuditInfluxConfig();
     if (!cfg) return;
 
-    if (auditInfluxBuffer.length === 0) return;
+    if (waiting.length === 0) return;
 
-    const points = auditInfluxBuffer;
-    auditInfluxBuffer = [];
+    const points = waiting.take();
 
     const written = new Set();
     const refused = new Map();
 
     try {
         await writeBufferedPoints(points, cfg, { written, refused });
+        waiting.logDropped();
         globals.logger.verbose(
             `AUDIT INFLUX BUFFER: Flushed ${points.length} point(s) to InfluxDB`
         );
     } catch (err) {
         const dropped = written.size > 0 ? refused : new Map();
         const kept = points.filter((point) => !written.has(point) && !dropped.has(point));
-        auditInfluxBuffer = [...kept, ...auditInfluxBuffer];
+        waiting.putBack(kept);
 
         // Cut short, as InfluxDB can quote the whole event
         const answer = [...refused.values()].at(-1)?.message.slice(0, 300);
@@ -573,22 +620,28 @@ export async function flushNow() {
 export async function stopAuditInfluxBuffer() {
     stopFlushTimer();
 
+    // Before the wait, as Butler SOS does not wait for long
+    waiting.logDropped();
+
     // Wait for every flush under way, and for any that a full batch asks for meanwhile.
     let running = [...flushesRunning];
     while (running.length > 0) {
         await Promise.all(running);
+        waiting.logDropped();
         running = [...flushesRunning];
     }
 
-    if (auditInfluxBuffer.length > 0) {
+    if (waiting.length > 0) {
         globals.logger.info(
-            `AUDIT INFLUX BUFFER: Writing ${auditInfluxBuffer.length} buffered point(s) before stopping`
+            `AUDIT INFLUX BUFFER: Writing ${waiting.length} buffered point(s) before stopping`
         );
         await flushNow();
     }
 
-    if (auditInfluxBuffer.length > 0) {
-        const lost = auditInfluxBuffer.length;
+    waiting.logDropped();
+
+    if (waiting.length > 0) {
+        const lost = waiting.length;
         globals.logger.error(
             `AUDIT INFLUX BUFFER: ${lost} buffered point(s) could not be written before stopping, and are lost`
         );

@@ -67,8 +67,10 @@ Only events that were not stored are kept. They are written before newer events.
 One case still takes long: InfluxDB 2 or 3 that accepts the connection but never answers. Butler SOS
 then tries smaller batches too, as a smaller one can succeed where a large one takes too long.
 
-Events that are waiting are kept in memory, not on disk, and there is no limit to how many. As before,
-they are lost if InfluxDB does not take them within the two seconds they get when Butler SOS stops.
+Events that are waiting are kept in memory, not on disk, and may take 100 MB unless you set another
+limit: see [Audit Events: A Limit on the Memory That Waiting Events Take](audit-events-memory-limit.md).
+As before, they are lost if InfluxDB does not take them within the two seconds they get when Butler SOS
+stops.
 
 ### Names with line breaks or a backslash at the end
 
@@ -109,8 +111,8 @@ daily error count drops after the upgrade if this happened to you.
   where the Audit.qs extension runs with that of the InfluxDB server. The time in an audit event comes
   from the user's computer.
 - **If the reason says `max-values-per-tag limit exceeded`:** InfluxDB 1 takes no more audit events
-  until you change its configuration. Butler SOS keeps the events in memory until then, so do this
-  before you restart Butler SOS. Each audit event has an ID of its own, which is stored as a tag,
+  until you change its configuration. Butler SOS keeps the events in memory until then, as many as its
+  memory limit allows, so do this soon, and before you restart Butler SOS. Each audit event has an ID of its own, which is stored as a tag,
   and InfluxDB 1 allows 100,000 different values per tag unless told otherwise. In the `[data]` section
   of InfluxDB's own configuration file, either set `max-values-per-tag = 0` (no limit) or change to
   the disk-based index, `index-version = "tsi1"`, which does not have the limit. InfluxDB's
