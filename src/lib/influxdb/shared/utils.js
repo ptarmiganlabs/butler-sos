@@ -810,7 +810,7 @@ async function writeChunksOnce(
  *
  * @throws {Error} When any points could not be written. See batchWriteError.
  */
-async function writeInProgressiveBatches(
+export async function writeInProgressiveBatches(
     points,
     writeChunk,
     { version, context, maxBatchSize, maxRetries }
@@ -934,7 +934,7 @@ export function v1PartialWrite(err) {
  *
  * @returns {string} The line, without its prefix
  */
-function partialWriteSummary(partialWrites, total) {
+export function partialWriteSummary(partialWrites, total) {
     const known = partialWrites.reduce((sum, partial) => sum + (partial.dropped ?? 0), 0);
     const allKnown = partialWrites.every((partial) => partial.dropped !== null);
     let dropped = 'some';

@@ -387,10 +387,10 @@ describe('audit-destinations/influxdb/shared/mapping', () => {
         const v1Point = buildAuditInfluxPoint(model, 1);
         expect(v1Point).toMatchObject({
             measurement: 'audit',
-            tags: model.tags,
             fields: model.fields,
             timestamp: new Date(1234567890),
         });
+        expect(v1Point.tags).toEqual({ t1: 'v1' });
 
         const v2LineProtocol = buildAuditInfluxPoint(model, 2).toLineProtocol();
         expectLineProtocolPoint(v2LineProtocol);
@@ -415,5 +415,43 @@ describe('audit-destinations/influxdb/shared/mapping', () => {
         });
         expect(buildAuditInfluxPoint(model, 2).toLineProtocol()).toMatch(/ 0+$/);
         expect(buildAuditInfluxPoint(model, 3).toLineProtocol()).toMatch(/ 0+$/);
+    });
+
+    test('writes a tag that ends with backslashes without them, for every version', async () => {
+        const { buildAuditInfluxPoint } = await import('../mapping.js');
+        const model = {
+            measurementName: 'audit',
+            tags: { a: 'Sales\\', b: 'LAB\\anna', c: '\\\\' },
+            fields: { f: 1 },
+            timestampMs: 0,
+        };
+
+        expect(buildAuditInfluxPoint(model, 1).tags).toEqual({ a: 'Sales', b: 'LAB\\anna' });
+        for (const version of [2, 3]) {
+            const line = buildAuditInfluxPoint(model, version).toLineProtocol();
+            expect(line).toMatch(/^audit,a=Sales,b=LAB\\anna f=1/);
+        }
+    });
+
+    test('puts tag and field values on one line for v1 only', async () => {
+        const { buildAuditInfluxPoint } = await import('../mapping.js');
+        const model = {
+            measurementName: 'audit',
+            tags: { a: 'Sales\r\nEurope', b: 'one\n\ntwo\n' },
+            fields: { name: 'Sheet\none', n: 1, ok: true },
+            timestampMs: 0,
+        };
+
+        expect(buildAuditInfluxPoint(model, 1)).toMatchObject({
+            tags: { a: 'Sales Europe', b: 'one two ' },
+            fields: { name: 'Sheet one', n: 1, ok: true },
+        });
+
+        // The v2 and v3 clients escape line breaks in tags themselves
+        for (const version of [2, 3]) {
+            const line = buildAuditInfluxPoint(model, version).toLineProtocol();
+            expect(line).toContain('a=Sales\\r\\nEurope');
+            expect(line).toContain('name="Sheet\none"');
+        }
     });
 });

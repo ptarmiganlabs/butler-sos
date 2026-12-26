@@ -78,6 +78,8 @@ Tags are indexed in InfluxDB and should be used for filtering and grouping. Butl
 | `objectType` | `payload.event.objectData.objectType` | When `objectData` exists and contains `objectType` | Visualization type, for example `barchart`, `table`, or `pivot-table`. |
 | Configured static tags | `Butler-SOS.auditEvents.destination.influxdb.metadata.staticTags[]` | When configured | Each `{name, value}` pair is written as a tag. Static tags can overwrite earlier tag values if the same name is reused. |
 
+Backslashes at the end of a tag value are removed, as InfluxDB cannot store them there. For InfluxDB v1, line breaks in tag values and string fields are replaced with a space.
+
 ### Audit Event Fields
 
 Fields are not indexed in InfluxDB. Butler SOS writes only fields that have a usable value.

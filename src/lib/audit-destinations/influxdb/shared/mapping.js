@@ -187,6 +187,58 @@ export function buildAuditInfluxPointModel(envelope, extras = {}) {
 }
 
 /**
+ * Replaces the line breaks in a value with spaces. The InfluxDB v1 client writes them as they are.
+ * In a tag that ends the point halfway, as InfluxDB reads one point per line. In a field InfluxDB
+ * accepts them, but the client refuses to write them from influx 5.13.1.
+ *
+ * @param {unknown} value Tag or field value.
+ * @returns {unknown} The value on one line. Values other than strings are returned as they are.
+ */
+function onOneLine(value) {
+    return typeof value === 'string' ? value.replace(/[\r\n]+/g, ' ') : value;
+}
+
+/**
+ * Removes the backslashes that a tag value ends with. InfluxDB takes the last one for an escape of
+ * the comma or space that ends the tag, so that the tag runs on into what comes after it: the
+ * point is refused, or stored with the next tag inside this one.
+ *
+ * @param {string} value Tag value.
+ * @returns {string} The value without backslashes at its end.
+ */
+function withoutTrailingBackslash(value) {
+    let end = value.length;
+    while (value[end - 1] === '\\') end--;
+    return value.slice(0, end);
+}
+
+/**
+ * Makes the tags of an audit point safe to write to InfluxDB. A tag with nothing left is left out,
+ * as InfluxDB has no empty tags.
+ *
+ * @param {Record<string, unknown>} tags Tags.
+ * @returns {Record<string, string>} Cleaned tags.
+ */
+function cleanTags(tags) {
+    return Object.fromEntries(
+        Object.entries(tags)
+            .filter(([, v]) => v !== undefined && v !== null)
+            .map(([k, v]) => [k, withoutTrailingBackslash(String(v))])
+            .filter(([, v]) => v !== '')
+    );
+}
+
+/**
+ * Replaces the line breaks in all string values of an object with spaces.
+ *
+ * @param {Record<string, unknown>} values Tags or fields.
+ * @returns {Record<string, unknown>} The same names, with each value on one line.
+ */
+function allOnOneLine(values) {
+    return Object.fromEntries(Object.entries(values).map(([k, v]) => [k, onOneLine(v)]));
+}
+
+/**
  * Build a version-specific point representation from a version-agnostic model.
  *
  * For v2/v3 points, null/undefined tags are skipped and only string/number/boolean fields are written.
@@ -201,8 +253,8 @@ export function buildAuditInfluxPoint(model, version) {
     if (version === 1) {
         return {
             measurement: model.measurementName,
-            tags: model.tags,
-            fields: model.fields,
+            tags: cleanTags(allOnOneLine(model.tags)),
+            fields: allOnOneLine(model.fields),
             ...(hasTimestamp ? { timestamp: new Date(model.timestampMs) } : {}),
         };
     }
@@ -210,10 +262,8 @@ export function buildAuditInfluxPoint(model, version) {
     if (version === 2) {
         const point = new Point(model.measurementName);
 
-        for (const [k, v] of Object.entries(model.tags)) {
-            if (v !== undefined && v !== null) {
-                point.tag(k, String(v));
-            }
+        for (const [k, v] of Object.entries(cleanTags(model.tags))) {
+            point.tag(k, v);
         }
 
         for (const [k, v] of Object.entries(model.fields)) {
@@ -236,10 +286,8 @@ export function buildAuditInfluxPoint(model, version) {
     if (version === 3) {
         const point = new Point3(model.measurementName);
 
-        for (const [k, v] of Object.entries(model.tags)) {
-            if (v !== undefined && v !== null) {
-                point.setTag(k, String(v));
-            }
+        for (const [k, v] of Object.entries(cleanTags(model.tags))) {
+            point.setTag(k, v);
         }
 
         for (const [k, v] of Object.entries(model.fields)) {

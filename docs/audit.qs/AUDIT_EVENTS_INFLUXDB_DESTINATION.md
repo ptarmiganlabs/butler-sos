@@ -350,7 +350,9 @@ The current implementation uses a single buffering module that:
 - builds a version-agnostic point model,
 - converts it to a version-specific point representation,
 - buffers points in memory,
-- flushes in batches using progressive batch sizes.
+- flushes in batches using progressive batch sizes, with the same batch writer as the metrics,
+- keeps the points that were not written for the next flush, and only those,
+- drops a point that InfluxDB refuses on its own while it takes others, and logs that it did.
 
 Key modules:
 
