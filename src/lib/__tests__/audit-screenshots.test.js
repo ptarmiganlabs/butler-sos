@@ -1337,6 +1337,19 @@ describe('audit-screenshots', () => {
         });
 
         test.each([
+            ['refused', 'LAB\\go\nerror: made up'],
+            ['not understood', 'go\nerror: made up'],
+        ])('logs a user name that is %s on one line', async (_name, user) => {
+            const { result, logger } = await downloadAsEventUser({ user });
+
+            expect(result).toBeNull();
+            expect(logger.warn).toHaveBeenCalledTimes(1);
+            const message = logger.warn.mock.calls[0][0];
+            expect(message).toContain(String.raw`go\u000aerror: made up`);
+            expect(message).not.toContain('\n');
+        });
+
+        test.each([
             'UserDirectory=INTERNAL; UserId=sa_repository',
             'internal\\sa_api',
             'INTERNAL; UserId=sa_scheduler',

@@ -25,6 +25,7 @@ import {
 } from './audit-screenshot-metadata-image.js';
 import { isHostAllowed, parseAllowedHosts } from './audit-screenshot-hosts.js';
 import { findUserTicketRefusal, isTemporaryContentUrl } from './audit-screenshot-user-ticket.js';
+import { escapeControlCharacters } from './util/log-text.js';
 import { extractVirtualProxyFromSessionCookieName } from './util/qlik-session-utils.js';
 import { parseQlikUserIdentity } from './util/user-identity.js';
 
@@ -437,7 +438,8 @@ function extractAuditContext(envelope) {
 /**
  * Converts a context object into a compact `k=v` string.
  *
- * Empty/undefined values are omitted.
+ * Empty/undefined values are omitted. The values come from the audit event, so control characters
+ * in them are escaped.
  *
  * @param {Record<string, unknown>} context Context values to serialize.
  * @returns {string} Space-separated `k=v` pairs.
@@ -448,7 +450,7 @@ function formatContextForLog(context) {
     const parts = [];
     for (const [key, value] of Object.entries(context)) {
         if (value === undefined || value === null || value === '') continue;
-        parts.push(`${key}=${value}`);
+        parts.push(`${key}=${escapeControlCharacters(value)}`);
     }
     return parts.join(' ');
 }
@@ -1514,9 +1516,9 @@ export async function downloadScreenshot(url, envelope, config, logger) {
                     const userIdentity = parseQlikUserIdentity(envelope?.payload?.context?.user);
                     if (!userIdentity.canRequestQpsTicket) {
                         logger.warn(
-                            `AUDIT API: Screenshot auth mode is userTicket, but payload context user could not be parsed into a Qlik user directory and user id. selectionTxnId=${selectionTxnId} user=${
+                            `AUDIT API: Screenshot auth mode is userTicket, but payload context user could not be parsed into a Qlik user directory and user id. selectionTxnId=${selectionTxnId} user=${escapeControlCharacters(
                                 userIdentity.user || '(missing)'
-                            } ${auditCtxStr}`
+                            )} ${auditCtxStr}`
                         );
                         return null;
                     }
