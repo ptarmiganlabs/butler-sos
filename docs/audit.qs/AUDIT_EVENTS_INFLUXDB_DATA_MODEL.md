@@ -206,6 +206,7 @@ The audit API uses an in-memory `auditEventsQueueManager` to process accepted HT
 | Processed job | A queue job whose processing function completed without throwing. Destination writers may log and swallow their own errors, so `messages_processed` primarily means the queue job completed, not that every destination definitely persisted the event. |
 | Failed job | A queue job whose processing function threw an error. |
 | Dropped message | A message seen by the queue manager but not accepted into the queue. Drops can happen because of queue rate limiting, full queue, or size validation. |
+| Dropped event | An audit event that went through the queue, but that a destination could not store. Counted for each destination, in the `events_dropped_*` fields. |
 | Rate limiting | Optional queue-level throttling that rejects messages when more than `maxMessagesPerMinute` messages arrive during the current fixed one-minute window. This is separate from the Fastify HTTP rate limit on the audit API. |
 | Backpressure | A warning state that means waiting queue depth has reached the configured `backpressureThreshold` percentage of `messageQueue.maxSize`. It is a signal that arrivals are outpacing processing and the queue is building a backlog. Backpressure clears when waiting queue depth drops below 80% of that threshold. |
 | Queue utilization | The percentage of waiting queue slots currently occupied. It does not include pending/running jobs. |
@@ -217,7 +218,7 @@ Queue metrics mix two kinds of values:
 | Metric style | Fields | Meaning |
 | :--- | :--- | :--- |
 | Point-in-time gauges | `queue_size`, `queue_utilization_pct`, `queue_running`, `rate_limit_current`, `backpressure_active` | The queue state at the exact moment the metrics timer runs. Short bursts can be missed if they start and finish between samples. |
-| Interval counters | `messages_received`, `messages_queued`, `messages_processed`, `messages_failed`, `messages_dropped_*` | Counts accumulated since the previous successful queue metrics write. They are reset after the metrics point is written. |
+| Interval counters | `messages_received`, `messages_queued`, `messages_processed`, `messages_failed`, `messages_dropped_*`, `events_dropped_*` | Counts accumulated since the previous successful queue metrics write. They are reset after the metrics point is written. |
 | Interval processing times | `processing_time_avg_ms`, `processing_time_p95_ms`, `processing_time_max_ms` | Processing-time summary for jobs completed since the previous successful queue metrics write. The underlying processing-time buffer is reset after the metrics point is written. |
 
 With the sample/default config, queue metrics are written every `20000` ms. A backlog that exists only for a fraction of a second can therefore be real, but never appear in `queue_size` or `queue_utilization_pct` if the sampler does not run during that fraction of a second.
@@ -291,6 +292,13 @@ If the goal is to show active work during short bursts, `queue_running` is usual
 | `processing_time_max_ms` | float | `processingTimeMaxMs` | Maximum queue job processing time in milliseconds. |
 | `rate_limit_current` | integer | `rateLimitCurrent` | Current estimated message rate from the queue rate limiter, or `0` when queue rate limiting is disabled. |
 | `backpressure_active` | integer | `backpressureActive` | `1` when waiting queue depth has reached the configured backpressure threshold, otherwise `0`. |
+| `events_dropped_influxdb_buffer_full` | integer | `influxdbBufferFull` | Audit events dropped since the last successful metrics write because the audit InfluxDB could not be written to, and the waiting events reached `maxBufferSizeMB`. |
+| `events_dropped_influxdb_refused` | integer | `influxdbRefused` | Audit events dropped since the last successful metrics write because InfluxDB would refuse them every time. Can be too low for InfluxDB v1, which does not always say how many it refused: that counts as one. |
+| `events_dropped_parquet_buffer_full` | integer | `parquetBufferFull` | Audit events dropped since the last successful metrics write because Parquet files could not be written, and the waiting events reached `maxBufferSizeMB`. |
+| `events_dropped_qvd_buffer_full` | integer | `qvdBufferFull` | Same, for QVD files. |
+| `events_dropped_json_write_failed` | integer | `jsonWriteFailed` | Audit events since the last successful metrics write whose JSON file could not be written. |
+
+The `events_dropped_*` fields exist for the audit event queue only, and are always written, with 0 for destinations that are not in use. An event that one destination dropped may be stored by another. Events that are lost because Butler SOS stops are not counted. They are in the log.
 
 ## Minimal Query Examples
 
@@ -318,6 +326,11 @@ SELECT "messages_dropped_total", "messages_dropped_queue_full", "messages_droppe
 FROM "audit_events_queue"
 WHERE "time" >= $__timeFrom AND "time" <= $__timeTo
 ORDER BY time DESC;
+
+-- Count audit events that were lost because the audit InfluxDB was down.
+SELECT SUM("events_dropped_influxdb_buffer_full")
+FROM "audit_events_queue"
+WHERE "time" >= $__timeFrom AND "time" <= $__timeTo;
 ```
 
 ### InfluxDB v3 SQL Queries

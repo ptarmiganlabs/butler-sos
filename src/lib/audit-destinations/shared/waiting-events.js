@@ -11,6 +11,7 @@
  */
 
 import globals from '../../../globals.js';
+import { countDroppedEvents } from './dropped-events.js';
 
 /** The limit when `maxBufferSizeMB` is not in the config file. */
 const DEFAULT_MAX_BUFFER_SIZE_MB = 100;
@@ -53,6 +54,7 @@ function textSize(value) {
  */
 export class WaitingEvents {
     #logPrefix;
+    #countAs;
     /** @type {object[]} */
     #events = [];
     /** @type {WeakMap<object, number>} The size of each event, in bytes. */
@@ -68,9 +70,12 @@ export class WaitingEvents {
      * Starts with no events.
      *
      * @param {string} logPrefix What the log lines start with, such as `AUDIT PARQUET`.
+     * @param {string} countAs What dropped events are counted under in the queue metrics, such as
+     *   `parquetBufferFull`. See DROPPED_EVENT_FIELDS.
      */
-    constructor(logPrefix) {
+    constructor(logPrefix, countAs) {
         this.#logPrefix = logPrefix;
+        this.#countAs = countAs;
     }
 
     /**
@@ -183,6 +188,7 @@ export class WaitingEvents {
 
         this.#events.splice(0, count);
         this.#dropped += count;
+        countDroppedEvents(this.#countAs, count);
         if (performance.now() - this.#loggedAt >= LOG_INTERVAL_MS) this.logDropped();
     }
 }

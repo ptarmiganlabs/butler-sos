@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import globals from '../../../globals.js';
 import { parseQlikUserIdentity } from '../../util/user-identity.js';
+import { countDroppedEvents } from '../shared/dropped-events.js';
 
 /**
  * Convert unknown input into a non-empty string.
@@ -238,5 +239,6 @@ export async function writeAuditEventToJson(envelope, extras = {}) {
         globals.logger.error(
             `AUDIT JSON: Error writing objectData to JSON file: ${globals.getErrorMessage(err)}`
         );
+        countDroppedEvents('jsonWriteFailed', 1);
     }
 }

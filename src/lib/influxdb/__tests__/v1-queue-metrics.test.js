@@ -52,10 +52,11 @@ jest.unstable_mockModule('../shared/utils.js', () => ({
     writeToInfluxWithRetry: mockUtils.writeToInfluxWithRetry,
 }));
 
+const notWritten = jest.fn();
+
 // Mock the builder module
 const mockBuilder = {
     prepareQueueMetricData: jest.fn(),
-    QUEUE_METRIC_FIELDS: [],
 };
 
 jest.unstable_mockModule('../shared/queue-metrics-builder.js', () => mockBuilder);
@@ -91,7 +92,9 @@ describe('v1/queue-metrics', () => {
                         queueTypeTag: 'user_events',
                         description: 'User event queue metrics',
                         bucketKey: 'user-events-queue',
+                        fields: [],
                     },
+                    notWritten,
                     queueManager: globals.udpQueueManagerUserActivity,
                 };
             } else if (queueType === 'log_events') {
@@ -100,7 +103,9 @@ describe('v1/queue-metrics', () => {
                         queueTypeTag: 'log_events',
                         description: 'Log event queue metrics',
                         bucketKey: 'log-events-queue',
+                        fields: [],
                     },
+                    notWritten,
                     queueManager: globals.udpQueueManagerLogEvents,
                 };
             } else if (queueType === 'audit_events') {
@@ -109,7 +114,9 @@ describe('v1/queue-metrics', () => {
                         queueTypeTag: 'audit_events',
                         description: 'Audit event queue metrics',
                         bucketKey: 'audit-events-queue',
+                        fields: [],
                     },
+                    notWritten,
                     queueManager: globals.auditEventsQueueManager,
                 };
             }

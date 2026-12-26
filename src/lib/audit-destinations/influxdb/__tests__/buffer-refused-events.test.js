@@ -43,6 +43,7 @@ jest.unstable_mockModule(path.resolve('src/globals.js'), () => ({
 
 const buffer = await import('../buffer.js');
 const { closeAuditInfluxClient } = await import('../shared/client.js');
+const { takeDroppedEvents } = await import('../../shared/dropped-events.js');
 
 let server;
 let version;
@@ -54,6 +55,8 @@ let stored = [];
 let answerAllWith = null;
 /** When set, the HTTP status that a write with a refused event is answered with, as a whole. */
 let refuseWholeWith = null;
+/** When set, the error in the partial write that every write is answered with. */
+let partialWriteAnswer = null;
 /** Whether the stand-in has reached the limit on tag values that InfluxDB v1 has. */
 let limitReached = false;
 /** Drops the flushes that a full batch asks for, so that each test flushes when it wants to. */
@@ -73,6 +76,8 @@ function answerWrite(lines) {
     if (answerAllWith) {
         return { status: answerAllWith, body: { error: 'no', message: 'no' } };
     }
+
+    if (partialWriteAnswer) return { status: 400, body: { error: partialWriteAnswer } };
 
     if (limitReached) {
         const reason = `max-values-per-tag limit exceeded (100000/100000): measurement="audit_event" tag="eventId" value="${eventIdOf(lines[0])}"`;
@@ -210,6 +215,16 @@ function addEvents(prefix, count) {
     return ids;
 }
 
+/**
+ * Reads how many events have been counted as dropped for InfluxDB since the last time.
+ *
+ * @returns {{ bufferFull: number, refused: number }} The counts, by reason
+ */
+function droppedInMetrics() {
+    const { influxdbBufferFull, influxdbRefused } = takeDroppedEvents();
+    return { bufferFull: influxdbBufferFull, refused: influxdbRefused };
+}
+
 const logged = (level) => logger[level].mock.calls.map(([message]) => message);
 
 describe.each([1, 2, 3])('audit events for InfluxDB v%i', (influxVersion) => {
@@ -221,6 +236,7 @@ describe.each([1, 2, 3])('audit events for InfluxDB v%i', (influxVersion) => {
         answerAllWith = null;
         refuseWholeWith = null;
         limitReached = false;
+        takeDroppedEvents();
         useInfluxVersion(influxVersion);
     });
 
@@ -236,6 +252,7 @@ describe.each([1, 2, 3])('audit events for InfluxDB v%i', (influxVersion) => {
                 : /AUDIT INFLUX BUFFER: InfluxDB refused 1 of 21 point\(s\)/
         );
         expect(logged('error').join('\n')).not.toContain('will retry');
+        expect(droppedInMetrics()).toEqual({ bufferFull: 0, refused: 1 });
 
         // The next flush sends the new events, and nothing from the first
         requests = [];
@@ -253,6 +270,7 @@ describe.each([1, 2, 3])('audit events for InfluxDB v%i', (influxVersion) => {
 
         expect([...stored].sort()).toEqual(others);
         expect(logged('warn').join('\n')).toContain('InfluxDB refused 1 of 6 point(s)');
+        expect(droppedInMetrics()).toEqual({ bufferFull: 0, refused: 1 });
         expect(logged('error').join('\n')).not.toContain('will retry');
 
         requests = [];
@@ -268,6 +286,7 @@ describe.each([1, 2, 3])('audit events for InfluxDB v%i', (influxVersion) => {
 
         expect([...stored].sort()).toEqual(others);
         expect(logged('error').at(-1)).toContain('will retry 1 of 6 point(s) later');
+        expect(droppedInMetrics()).toEqual({ bufferFull: 0, refused: 0 });
     });
 
     test('is not misled by text in a refused event that reads like a network error', async () => {
@@ -299,6 +318,7 @@ describe.each([1, 2, 3])('audit events for InfluxDB v%i', (influxVersion) => {
 
             expect(stored).toEqual([]);
             expect(logged('error').at(-1)).toContain('will retry 12 of 12 point(s) later');
+            expect(droppedInMetrics()).toEqual({ bufferFull: 0, refused: 0 });
             expect(logged('verbose').join('\n')).not.toContain('Write succeeded');
             expect(errorTracker.incrementError).toHaveBeenCalledTimes(1);
             expect(errorTracker.incrementError).toHaveBeenCalledWith(
@@ -401,6 +421,7 @@ describe.each([1, 2, 3])('audit events for InfluxDB v%i', (influxVersion) => {
             expect(stored).toEqual(ids.slice(3));
 
             expect(droppedInLog()).toBe(3);
+            expect(droppedInMetrics()).toEqual({ bufferFull: 3, refused: 0 });
         });
 
         test('drops the oldest also when they are being written as new ones come in', async () => {
@@ -454,6 +475,11 @@ describe.each([1, 2, 3])('audit events for InfluxDB v%i', (influxVersion) => {
             addEvent('good');
             await buffer.flushNow();
             expect([...new Set(stored)]).toEqual(['good']);
+            // InfluxDB v1 answers "dropped=0" for events it cannot read, which counts as one
+            expect(droppedInMetrics()).toEqual({
+                bufferFull: 0,
+                refused: influxVersion === 1 ? 1 : 9,
+            });
 
             requests = [];
             await buffer.flushNow();
@@ -470,6 +496,7 @@ describe.each([1, 2, 3])('audit events for InfluxDB v%i', (influxVersion) => {
         expect(logged('warn')).toEqual([
             'AUDIT INFLUX BUFFER: Audit event empty has no values that InfluxDB can store, and is not written to InfluxDB',
         ]);
+        expect(droppedInMetrics()).toEqual({ bufferFull: 0, refused: 1 });
     });
 });
 
@@ -518,4 +545,20 @@ test('InfluxDB v1 gets no line breaks, so that one event is always one line', as
     expect(requests[0]).toHaveLength(1);
     expect(requests[0][0]).toContain('appName=Sales\\ other');
     expect(requests[0][0]).toContain('sheetName="Sheet one"');
+});
+
+test('InfluxDB v1 says how many events it dropped: the queue metrics have that number', async () => {
+    jest.clearAllMocks();
+    buffer._resetState();
+    takeDroppedEvents();
+    requests = [];
+    useInfluxVersion(1);
+    addEvents('e', 6);
+
+    partialWriteAnswer = 'partial write: points beyond retention policy dropped=4';
+    await buffer.flushNow();
+    partialWriteAnswer = null;
+
+    expect(logged('warn').join('\n')).toContain('dropped 4 of 6 point(s)');
+    expect(droppedInMetrics()).toEqual({ bufferFull: 0, refused: 4 });
 });

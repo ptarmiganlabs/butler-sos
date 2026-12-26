@@ -1,4 +1,9 @@
 import globals from '../../../globals.js';
+import {
+    DROPPED_EVENT_FIELDS,
+    putBackDroppedEvents,
+    takeDroppedEvents,
+} from '../../audit-destinations/shared/dropped-events.js';
 import { isInfluxDbEnabled } from './utils.js';
 
 /**
@@ -14,7 +19,7 @@ import { isInfluxDbEnabled } from './utils.js';
  *              (InfluxDB v2 and v3 clients).
  *
  * Adding/removing a field here automatically propagates to all
- * InfluxDB versions (v1, v2, v3).
+ * InfluxDB versions (v1, v2, v3), and to all queue types.
  */
 export const QUEUE_METRIC_FIELDS = [
     { name: 'queue_size', source: 'queueSize', type: 'int' },
@@ -46,6 +51,9 @@ export const QUEUE_METRIC_FIELDS = [
  * object, and labels used in log messages and the v2/v3 `bucket`
  * argument passed to the write helpers.
  *
+ * `fields` lists the fields on a point for the queue type. Audit events
+ * have fields of their own for the events that a destination dropped.
+ *
  * `useConfigHas` switches the enable check from a plain `config.get(...)`
  * to a `config.has(...) && config.get(...)` pair, which is required
  * for queue types whose configuration node is optional.
@@ -60,6 +68,7 @@ export const QUEUE_TYPE_CONFIGS = {
         queueTypeTag: 'user_events',
         description: 'User event queue metrics',
         bucketKey: 'user-events-queue',
+        fields: QUEUE_METRIC_FIELDS,
         useConfigHas: false,
     },
     log_events: {
@@ -71,6 +80,7 @@ export const QUEUE_TYPE_CONFIGS = {
         queueTypeTag: 'log_events',
         description: 'Log event queue metrics',
         bucketKey: 'log-events-queue',
+        fields: QUEUE_METRIC_FIELDS,
         useConfigHas: false,
     },
     audit_events: {
@@ -81,6 +91,7 @@ export const QUEUE_TYPE_CONFIGS = {
         queueTypeTag: 'audit_events',
         description: 'Audit event queue metrics',
         bucketKey: 'audit-events-queue',
+        fields: [...QUEUE_METRIC_FIELDS, ...DROPPED_EVENT_FIELDS],
         useConfigHas: true,
     },
 };
@@ -97,6 +108,7 @@ export const QUEUE_TYPE_CONFIGS = {
  * 3. Verifies that InfluxDB itself is enabled.
  * 4. Reads metrics from the queue manager and looks up the
  *    measurement name and configured tags.
+ * 5. For audit events, takes out the counts of dropped events.
  *
  * Returns `null` when the caller should skip writing (feature
  * disabled, queue manager missing, or InfluxDB disabled).
@@ -107,8 +119,9 @@ export const QUEUE_TYPE_CONFIGS = {
  *     this helper (e.g. `'USER EVENT QUEUE METRICS V1'`).
  *
  * @returns {Promise<object|null>} An object with `{ config, queueManager,
- *     metrics, measurementName, configTags }` when writing should
- *     proceed, otherwise `null`.
+ *     metrics, measurementName, configTags, notWritten }` when writing should
+ *     proceed, otherwise `null`. The caller calls `notWritten()` when the
+ *     write fails, so that the next one has the dropped events too.
  * @throws {Error} If `queueType` is not a recognised queue type.
  */
 export async function prepareQueueMetricData(queueType, logPrefix) {
@@ -145,11 +158,20 @@ export async function prepareQueueMetricData(queueType, logPrefix) {
     const measurementName = globals.config.get(config.measurementConfigPath);
     const configTags = globals.config.get(config.tagsConfigPath);
 
+    // Last, as nothing may fail between taking the counts and handing them over
+    const droppedEvents = queueType === 'audit_events' ? takeDroppedEvents() : {};
+
     return {
         config,
         queueManager,
-        metrics,
+        metrics: { ...metrics, ...droppedEvents },
         measurementName,
         configTags,
+        /**
+         * Keeps the counts of dropped events for the next write.
+         *
+         * @returns {void}
+         */
+        notWritten: () => putBackDroppedEvents(droppedEvents),
     };
 }

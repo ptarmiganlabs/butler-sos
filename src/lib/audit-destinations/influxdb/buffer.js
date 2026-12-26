@@ -9,12 +9,13 @@ import {
     writePointsToInfluxV2,
 } from '../../influxdb/shared/utils.js';
 
+import { countDroppedEvents } from '../shared/dropped-events.js';
 import { WaitingEvents } from '../shared/waiting-events.js';
 import { getAuditInfluxClient } from './shared/client.js';
 import { buildAuditInfluxPoint, buildAuditInfluxPointModel } from './shared/mapping.js';
 
 /** The points that wait to be written. */
-const waiting = new WaitingEvents('AUDIT INFLUX BUFFER');
+const waiting = new WaitingEvents('AUDIT INFLUX BUFFER', 'influxdbBufferFull');
 let flushTimer = null;
 let flushQueued = false;
 let flushPending = false;
@@ -457,6 +458,10 @@ async function writeBufferedPoints(points, cfg, { written, refused }) {
         globals.logger.warn(
             `AUDIT INFLUX BUFFER: ${partialWriteSummary(partialWrites, points.length)}`
         );
+        // InfluxDB says "dropped=0", or no number, when it cannot read a point: at least one
+        for (const { dropped } of partialWrites) {
+            countDroppedEvents('influxdbRefused', dropped || 1);
+        }
     }
 
     if (failure) throw failure;
@@ -506,6 +511,7 @@ export function bufferAuditInfluxEvent(envelope, extras = {}) {
         globals.logger.warn(
             `AUDIT INFLUX BUFFER: Audit event ${model.tags.eventId ?? '(no ID)'} has no values that InfluxDB can store, and is not written to InfluxDB`
         );
+        countDroppedEvents('influxdbRefused', 1);
         return;
     }
 
@@ -587,6 +593,7 @@ export async function flushNow() {
             globals.logger.warn(
                 `AUDIT INFLUX BUFFER: InfluxDB refused ${dropped.size} of ${points.length} point(s), and would refuse them every time. They are dropped, and are not in InfluxDB. InfluxDB's answer: ${answer}`
             );
+            countDroppedEvents('influxdbRefused', dropped.size);
         }
         if (kept.length > 0) {
             const reason =

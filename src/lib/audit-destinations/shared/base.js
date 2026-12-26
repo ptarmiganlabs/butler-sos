@@ -48,7 +48,7 @@ export function createAuditDestination({
 }) {
     const name = displayName ?? label;
     /** The rows that wait to be written. */
-    const waiting = new WaitingEvents(`AUDIT ${label}`);
+    const waiting = new WaitingEvents(`AUDIT ${label}`, `${label.toLowerCase()}BufferFull`);
     let flushTimer = null;
     let flushQueued = false;
     let flushPending = false;

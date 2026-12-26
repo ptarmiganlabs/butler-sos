@@ -1,6 +1,6 @@
 import globals from '../../../globals.js';
 import { writeBatchToInfluxV1 } from '../shared/utils.js';
-import { QUEUE_METRIC_FIELDS, prepareQueueMetricData } from '../shared/queue-metrics-builder.js';
+import { prepareQueueMetricData } from '../shared/queue-metrics-builder.js';
 
 /**
  * Build an InfluxDB v1 point object from prepared queue metric data.
@@ -12,7 +12,7 @@ function buildPointV1(data) {
     const { config, metrics, measurementName, configTags } = data;
 
     const fields = {};
-    for (const field of QUEUE_METRIC_FIELDS) {
+    for (const field of config.fields) {
         fields[field.name] = metrics[field.source];
     }
 
@@ -50,8 +50,9 @@ function buildPointV1(data) {
  * @throws {Error} Re-throws any error raised while writing to InfluxDB.
  */
 async function storeQueueMetricsV1(queueType, logPrefix, errorTrackerCode) {
+    let data;
     try {
-        const data = await prepareQueueMetricData(queueType, logPrefix);
+        data = await prepareQueueMetricData(queueType, logPrefix);
         if (!data) {
             return;
         }
@@ -71,6 +72,7 @@ async function storeQueueMetricsV1(queueType, logPrefix, errorTrackerCode) {
         // Clear metrics after writing
         await data.queueManager.clearMetrics();
     } catch (err) {
+        data?.notWritten();
         if (errorTrackerCode) {
             await globals.errorTracker.incrementError(
                 errorTrackerCode,

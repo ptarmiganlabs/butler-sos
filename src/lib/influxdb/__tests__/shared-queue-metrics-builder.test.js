@@ -17,6 +17,9 @@ const mockGlobals = {
 
 jest.unstable_mockModule('../../../globals.js', () => ({ default: mockGlobals }));
 
+const { DROPPED_EVENT_FIELDS, countDroppedEvents, takeDroppedEvents } =
+    await import('../../audit-destinations/shared/dropped-events.js');
+
 const mockUtils = {
     isInfluxDbEnabled: jest.fn(),
 };
@@ -119,6 +122,15 @@ describe('shared/queue-metrics-builder', () => {
             ]);
         });
 
+        test('only audit_events has fields for the events that a destination dropped', () => {
+            expect(QUEUE_TYPE_CONFIGS.user_events.fields).toEqual(QUEUE_METRIC_FIELDS);
+            expect(QUEUE_TYPE_CONFIGS.log_events.fields).toEqual(QUEUE_METRIC_FIELDS);
+            expect(QUEUE_TYPE_CONFIGS.audit_events.fields).toEqual([
+                ...QUEUE_METRIC_FIELDS,
+                ...DROPPED_EVENT_FIELDS,
+            ]);
+        });
+
         test('audit_events uses config.has() guard', () => {
             expect(QUEUE_TYPE_CONFIGS.audit_events.useConfigHas).toBe(true);
             expect(QUEUE_TYPE_CONFIGS.user_events.useConfigHas).toBe(false);
@@ -174,6 +186,23 @@ describe('shared/queue-metrics-builder', () => {
             expect(result.configTags).toEqual([{ name: 'env', value: 'unit' }]);
             expect(result.metrics.queueSize).toBe(1);
             expect(mockQueueManager.getMetrics).toHaveBeenCalledTimes(1);
+        });
+
+        test('leaves the counts of dropped audit events when nothing is to be written', async () => {
+            countDroppedEvents('influxdbRefused', 2);
+
+            mockUtils.isInfluxDbEnabled.mockReturnValue(false);
+            expect(await prepareQueueMetricData('audit_events', 'AUDIT TEST')).toBeNull();
+            mockUtils.isInfluxDbEnabled.mockReturnValue(true);
+            mockGlobals.config.get.mockImplementation((path) => {
+                if (path.includes('tags')) throw new Error('no tags');
+                return true;
+            });
+            await expect(prepareQueueMetricData('audit_events', 'AUDIT TEST')).rejects.toThrow(
+                'no tags'
+            );
+
+            expect(takeDroppedEvents().influxdbRefused).toBe(2);
         });
     });
 });
