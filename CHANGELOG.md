@@ -1,5 +1,25 @@
 # Changelog
 
+## [15.8.0](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.7.2...butler-sos-v15.8.0) (2026-12-26)
+
+
+### Features
+
+* add metrics for audit events that a destination had to drop ([7e75412](https://github.com/ptarmiganlabs/butler-sos/commit/7e75412b7cdda92ebf0cb27546dec574fef5658a))
+* count audit events that are dropped when the InfluxDB config changes ([1ec1c5c](https://github.com/ptarmiganlabs/butler-sos/commit/1ec1c5ca3c3e9e98e740cd42cdfa9b5320353ab8))
+
+
+### Bug Fixes
+
+* create the audit database also when InfluxDB is one of several destinations ([673a7b1](https://github.com/ptarmiganlabs/butler-sos/commit/673a7b102be91e01bf87ae55154269be0778fbef))
+* read how many audit events InfluxDB 1 refused from its own number ([85552ba](https://github.com/ptarmiganlabs/butler-sos/commit/85552ba2eb68601dc9ab9c849265dcbc4934d30d))
+* start also when the settings for the audit InfluxDB are missing ([6a23d5e](https://github.com/ptarmiganlabs/butler-sos/commit/6a23d5e1a9e1585b9ba839be54e6759dcd801686))
+
+
+### Documentation
+
+* quote the missing audit database error as the released program logs it ([62e8b06](https://github.com/ptarmiganlabs/butler-sos/commit/62e8b06ccd4d300d5c0db19005669b8276ec65e4))
+
 ## [15.7.2](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.7.1...butler-sos-v15.7.2) (2026-12-26)
 
 
