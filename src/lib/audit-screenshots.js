@@ -23,7 +23,11 @@ import {
     PngNotDecodedError,
     readPngHeader,
 } from './audit-screenshot-metadata-image.js';
-import { isHostAllowed, parseAllowedHosts } from './audit-screenshot-hosts.js';
+import {
+    findTicketUrlRefusal,
+    isHostAllowed,
+    parseAllowedHosts,
+} from './audit-screenshot-hosts.js';
 import { findUserTicketRefusal, findUserTicketUrlRefusal } from './audit-screenshot-user-ticket.js';
 import { escapeControlCharacters } from './util/log-text.js';
 import { extractVirtualProxyFromSessionCookieName } from './util/qlik-session-utils.js';
@@ -657,6 +661,22 @@ function getHeaderValue(headers, name) {
         return String(value);
     }
 
+    return null;
+}
+
+/**
+ * Finds the reason, if any, why Butler SOS should not download from a URL with the ticket or
+ * session that it uses in an authentication mode.
+ *
+ * @param {string} authMode Screenshot authentication mode.
+ * @param {URL} url URL of the screenshot, or one that Butler SOS is redirected to.
+ * @param {import('./audit-screenshot-hosts.js').AllowedHost[]} allowedHosts Explicit allowed hosts.
+ * @returns {string | null} The reason, worded to follow "the URL" in a log message, or null when
+ *   the URL is allowed.
+ */
+function findSignInUrlRefusal(authMode, url, allowedHosts) {
+    if (authMode === 'userTicket') return findUserTicketUrlRefusal(url, allowedHosts);
+    if (authMode === 'qpsTicket') return findTicketUrlRefusal(url, allowedHosts);
     return null;
 }
 
@@ -1504,6 +1524,18 @@ export async function downloadScreenshot(url, envelope, config, logger) {
                     return null;
                 }
 
+                const urlRefusal = findSignInUrlRefusal(
+                    authMode,
+                    parsedInitialUrl,
+                    allowedRedirectHosts
+                );
+                if (urlRefusal) {
+                    logger.warn(
+                        `AUDIT API: Screenshot auth mode is ${authMode}, but the screenshot URL ${urlRefusal}. Screenshot not downloaded. selectionTxnId=${selectionTxnId} urlSummary="${summarizeUrlForDebug(url)}" ${auditCtxStr}`
+                    );
+                    return null;
+                }
+
                 let ticketQps = qps;
                 if (authMode === 'qpsTicket') {
                     if (!qps.userDirectory || !qps.userId) {
@@ -1523,16 +1555,10 @@ export async function downloadScreenshot(url, envelope, config, logger) {
                         return null;
                     }
 
-                    const urlRefusal = findUserTicketUrlRefusal(
-                        parsedInitialUrl,
-                        allowedRedirectHosts
+                    const refusal = findUserTicketRefusal(
+                        userIdentity,
+                        config.auth.userTicket?.allowedUserDirectories
                     );
-                    const refusal = urlRefusal
-                        ? `the screenshot URL ${urlRefusal}`
-                        : findUserTicketRefusal(
-                              userIdentity,
-                              config.auth.userTicket?.allowedUserDirectories
-                          );
                     if (refusal) {
                         logger.warn(
                             `AUDIT API: Screenshot auth mode is userTicket, but ${refusal}. Screenshot not downloaded. selectionTxnId=${selectionTxnId} urlSummary="${summarizeUrlForDebug(url)}" ${auditCtxStr}`
@@ -1604,6 +1630,7 @@ export async function downloadScreenshot(url, envelope, config, logger) {
             let contentType = null;
             let buffer = Buffer.alloc(0);
             let redirectCount = 0;
+            let redirectRefusal = null;
 
             while (true) {
                 debugLog(
@@ -1722,37 +1749,28 @@ export async function downloadScreenshot(url, envelope, config, logger) {
                 }
 
                 if (
-                    !isScreenshotDownloadHostAllowed(
+                    isScreenshotDownloadHostAllowed(
                         redirectedUrl,
                         allowedRedirectHosts,
                         parsedInitialUrl.hostname,
                         hasExplicitRedirectHosts
                     )
                 ) {
-                    logger.warn(
-                        `AUDIT API: Screenshot download redirect blocked reason=host-not-allowed hostname=${redirectedUrl.hostname.toLowerCase()} httpStatus=${response.status} location=${redactQlikTicketInUrl(
-                            location
-                        )} url=${redactQlikTicketInUrl(
-                            downloadUrl
-                        )} (original=${url}) attempt=${attempt}/${maxAttempts} selectionTxnId=${selectionTxnId} ${auditCtxStr}`
+                    // The session goes along with the redirect, so the same limits apply.
+                    const urlRefusal = findSignInUrlRefusal(
+                        authMode,
+                        redirectedUrl,
+                        allowedRedirectHosts
                     );
-                    return null;
+                    if (urlRefusal) {
+                        redirectRefusal = `reason=ticket-limit: the redirect URL ${urlRefusal}.`;
+                    }
+                } else {
+                    redirectRefusal = `reason=host-not-allowed hostname=${redirectedUrl.hostname.toLowerCase()}`;
                 }
-
-                // The user's session goes along with the redirect, so the same limits apply.
-                const redirectRefusal =
-                    authMode === 'userTicket'
-                        ? findUserTicketUrlRefusal(redirectedUrl, allowedRedirectHosts)
-                        : null;
                 if (redirectRefusal) {
-                    logger.warn(
-                        `AUDIT API: Screenshot download redirect blocked reason=user-ticket-limit: the redirect URL ${redirectRefusal}. httpStatus=${response.status} location=${redactQlikTicketInUrl(
-                            location
-                        )} url=${redactQlikTicketInUrl(
-                            downloadUrl
-                        )} (original=${url}) attempt=${attempt}/${maxAttempts} selectionTxnId=${selectionTxnId} ${auditCtxStr}`
-                    );
-                    return null;
+                    redirectRefusal += ` httpStatus=${response.status} location=${redactQlikTicketInUrl(location)}`;
+                    break;
                 }
 
                 redirectCount += 1;
@@ -1764,7 +1782,12 @@ export async function downloadScreenshot(url, envelope, config, logger) {
                 downloadUrl = redirectedUrl.toString();
             }
 
-            if (usedCachedSession && isCachedSessionAuthFailure(response.status)) {
+            // When Qlik Sense has ended the session, it redirects to a sign-in page. That is often
+            // on a port or host that is not allowed.
+            if (
+                usedCachedSession &&
+                (redirectRefusal || isCachedSessionAuthFailure(response.status))
+            ) {
                 deleteCachedScreenshotSession(config.auth, ticketQpsForAttempt, logger);
 
                 if (attempt < maxAttempts) {
@@ -1777,6 +1800,15 @@ export async function downloadScreenshot(url, envelope, config, logger) {
                     );
                     continue;
                 }
+            }
+
+            if (redirectRefusal) {
+                logger.warn(
+                    `AUDIT API: Screenshot download redirect blocked ${redirectRefusal} url=${redactQlikTicketInUrl(
+                        downloadUrl
+                    )} (original=${url}) attempt=${attempt}/${maxAttempts} selectionTxnId=${selectionTxnId} ${auditCtxStr}`
+                );
+                return null;
             }
 
             // Non-2xx

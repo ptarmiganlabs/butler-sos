@@ -1,7 +1,7 @@
-# Audit Screenshots: Limits When Butler SOS Signs In as the User
+# Audit Screenshots: Limits When Butler SOS Signs In to Qlik Sense
 
-This applies when Butler SOS downloads screenshots for audit events and signs in to Qlik Sense as the
-user in the event, that is, with this setting:
+This applies when Butler SOS downloads screenshots for audit events and signs in to Qlik Sense to do so. The
+setting is `mode`:
 
 ```yaml
 Butler-SOS:
@@ -9,26 +9,32 @@ Butler-SOS:
         destination:
             screenshots:
                 auth:
-                    mode: userTicket
+                    mode: userTicket # or qpsTicket
 ```
 
-With `mode: none` or `mode: qpsTicket`, nothing changes, except that `allowedImageDownloadHosts` can now
-hold ports (see below).
+- With `userTicket`, Butler SOS signs in as the user in the event. All the limits below apply.
+- With `qpsTicket`, Butler SOS signs in as one fixed user, the one in the config file. Only the limit on https
+  and ports applies.
+- With `none`, Butler SOS does not sign in, and nothing changes, except that `allowedImageDownloadHosts` can
+  now hold ports (see below).
 
-**Check two things before you upgrade** if you use `userTicket`: whether your screenshot URLs start with
-`http://`, and whether they use a port other than 443. See "What to do when you upgrade" at the end.
+**Check three things before you upgrade** if you use `userTicket` or `qpsTicket`: whether your screenshot URLs
+start with `http://`, whether they use a port other than 443, and whether Qlik Sense redirects them to another
+address. See "What to do when you upgrade" at the end.
 
 ---
 
 ## What is new
 
-In Butler SOS versions after 15.8.0, `userTicket` has four limits. The first three are always on. The
-last is a new setting that you can leave out.
+Butler SOS versions after 15.8.0 have one limit for both `userTicket` and `qpsTicket`:
 
-1. **Only temporary images.** Butler SOS signs in only when the screenshot URL is for a temporary file in
+1. **Only over https, and only from ports you allow.** The ticket and the session that Butler SOS gets from
+   Qlik Sense are never sent unencrypted. Port 443 is always allowed. Any other port must be listed.
+
+`userTicket` has three more. The first two are always on. The last is a new setting that you can leave out.
+
+2. **Only temporary images.** Butler SOS signs in only when the screenshot URL is for a temporary file in
    Qlik Sense. That is where Qlik Sense puts the images it makes for Audit.qs.
-2. **Only over https, and only from ports you allow.** The ticket and the session that Butler SOS gets for
-   the user are never sent unencrypted. Port 443 is always allowed. Any other port must be listed.
 3. **Never as one of Qlik Sense's own accounts.** Butler SOS does not sign in as a user in the user
    directory `INTERNAL`, such as `INTERNAL\sa_repository`. Only the Qlik Sense services use those
    accounts.
@@ -44,8 +50,8 @@ another URL that the limits allow.
 
 ## Which URLs are accepted
 
-The URL must start with `https://`. Its path must start with `/tempcontent/` or `/api/v1/tempcontent/`, or
-with a virtual proxy and then one of those:
+The URL must start with `https://`. With `userTicket`, its path must also start with `/tempcontent/` or
+`/api/v1/tempcontent/`, or with a virtual proxy and then one of those:
 
 | Screenshot URL | Accepted |
 | --- | --- |
@@ -54,7 +60,7 @@ with a virtual proxy and then one of those:
 | `https://qlik.example.com/api/v1/tempcontent/abc/image.png` | Yes, on the default virtual proxy |
 | `https://qlik.example.com:4747/tempcontent/abc/image.png` | Only if `qlik.example.com:4747` is listed (see below) |
 | `http://qlik.example.com/tempcontent/abc/image.png` | No, not `https` |
-| `https://qlik.example.com/content/default/image.png` | No, not a temporary file |
+| `https://qlik.example.com/content/default/image.png` | With `qpsTicket`: yes. With `userTicket`: no, not a temporary file |
 
 The host name must still be in `allowedImageDownloadHosts`.
 
@@ -70,18 +76,20 @@ Butler-SOS:
         destination:
             screenshots:
                 allowedImageDownloadHosts:
-                    - qlik.example.com # With userTicket: port 443. Otherwise: any port.
+                    - qlik.example.com # Port 443. With mode none: any port.
                     - qlik-node1.example.com:4747 # This port only.
 ```
 
 - An entry with a port allows only that port, whichever `mode` you use. To allow port 443 too, add the host
   name once more without a port.
-- An entry without a port works as before with `mode: none` and `mode: qpsTicket`. With `userTicket`, it
-  allows port 443 only.
+- An entry without a port allows port 443 only, with `userTicket` and `qpsTicket`. With `mode: none`, it
+  works as before and allows any port.
 
 ---
 
 ## New setting: list the user directories
+
+This setting is for `userTicket` only.
 
 If you know which user directories your users are in, list them. Butler SOS then signs in only as users in
 those directories:
@@ -121,8 +129,8 @@ directory out.
 
 ## Log messages
 
-Each message starts with `AUDIT API: Screenshot auth mode is userTicket, but`, says why, and ends with
-details about the event:
+Each message starts with `AUDIT API: Screenshot auth mode is`, the mode and `but`. It then says why, and ends
+with details about the event:
 
 ```text
 warn: AUDIT API: Screenshot auth mode is userTicket, but the screenshot URL is not for a temporary image in Qlik Sense. Screenshot not downloaded. selectionTxnId=...
@@ -140,11 +148,16 @@ warn: AUDIT API: Screenshot auth mode is userTicket, but the screenshot URL is n
 When a redirect is stopped, the message is instead:
 
 ```text
-warn: AUDIT API: Screenshot download redirect blocked reason=user-ticket-limit: the redirect URL is not for a temporary image in Qlik Sense. httpStatus=302 location=...
+warn: AUDIT API: Screenshot download redirect blocked reason=ticket-limit: the redirect URL is not for a temporary image in Qlik Sense. httpStatus=302 location=...
 ```
 
 Look at `location=` in the message. If it is a sign-in page, Qlik Sense did not accept the ticket: check
 that the virtual proxy in the screenshot URL is the one that the user signs in to.
+
+If you keep sessions between screenshots (`sessionCache`), Qlik Sense can end a session before Butler SOS
+does. Butler SOS then gets a new ticket and tries again, also when the redirect to the sign-in page is one that
+the limits stop. This is logged as information, not as a warning:
+`Screenshot download cached Qlik session rejected; evicted cache entry and retrying`.
 
 When an entry in `allowedImageDownloadHosts` has the host but not the port, the message is
 `Screenshot download blocked — hostname '...' with port ... is not in allowedImageDownloadHosts`.
@@ -156,17 +169,27 @@ Line breaks and other control characters in the details about the event are now 
 
 ## What to do when you upgrade
 
-If your screenshot URLs start with `https://` and use port 443, there is nothing to do. Screenshots from
+Look in the Butler SOS log from before the upgrade:
+
+- **The screenshot URLs** are after `urlSummary=`. The log level must be `verbose`.
+- **Redirects** are in messages with `Screenshot download following redirect`, at log level `info` or
+  `verbose`. The address that Butler SOS was sent on to is after `to=`. If there are no such messages, your
+  screenshots are not redirected.
+
+If all these addresses start with `https://` and use port 443, there is nothing to do. Screenshots from
 Audit.qs are downloaded as before.
 
-Otherwise, with `mode: userTicket`, screenshots are no longer downloaded until you have done this:
+Leave out redirects to a sign-in page, such as `https://qlik.example.com:4244/windows_authentication/`. They
+usually come from a session that has ended, and Butler SOS does not need to follow them.
+
+Otherwise, with `userTicket` and `qpsTicket`, screenshots are no longer downloaded until you have done this:
 
 - **Another port than 443:** add the host with its port to `allowedImageDownloadHosts`, such as
   `qlik-node1.example.com:4747`. Add it after the upgrade, or keep the entry without a port next to it, as
   Butler SOS 15.8.0 and earlier do not understand entries with a port.
-- **`http://`:** use `https://` for Qlik Sense, as described under "Log messages".
-
-To see which URLs you have, look for `urlSummary=` in the Butler SOS log. The log level must be `verbose`.
+- **`http://` in a screenshot URL:** use `https://` for Qlik Sense, as described under "Log messages".
+- **`http://` in a redirect:** change what sends the redirect, so that it redirects to `https://`. It is often
+  a reverse proxy or load balancer that handles `https` in front of Qlik Sense.
 
 If you want the list of user directories, add the `userTicket` section and restart Butler SOS, or reload the
 config file.
