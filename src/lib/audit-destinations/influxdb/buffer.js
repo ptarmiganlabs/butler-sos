@@ -9,10 +9,12 @@ import {
     writePointsToInfluxV2,
 } from '../../influxdb/shared/utils.js';
 
+import { WaitingEvents } from '../shared/waiting-events.js';
 import { getAuditInfluxClient } from './shared/client.js';
 import { buildAuditInfluxPoint, buildAuditInfluxPointModel } from './shared/mapping.js';
 
-let auditInfluxBuffer = [];
+/** The points that wait to be written. */
+const waiting = new WaitingEvents('AUDIT INFLUX BUFFER');
 let flushTimer = null;
 let flushQueued = false;
 let flushPending = false;
@@ -250,7 +252,7 @@ function requestFlush(_reason) {
         } finally {
             flushEnded();
             // Through the queue again, to let what waits there go first
-            if (flushPending && auditInfluxBuffer.length > 0) requestFlush('pending');
+            if (flushPending && waiting.length > 0) requestFlush('pending');
         }
     };
 
@@ -466,14 +468,15 @@ async function writeBufferedPoints(points, cfg, { written, refused }) {
  * Hybrid behavior:
  * - Buffer points in memory.
  * - Flush at `writeFrequency`.
- * - Flush immediately when buffer reaches `maxBatchSize`.
+ * - Flush immediately when buffer reaches `maxBatchSize`, or takes half of `maxBufferSizeMB`.
+ * - Drop the oldest points when the buffer takes more memory than `maxBufferSizeMB`.
  *
  * @param {unknown} envelope Audit event envelope
  * @param {object} extras Optional handler-produced metadata
  */
 export function bufferAuditInfluxEvent(envelope, extras = {}) {
     if (!getAuditDestinationEnabled()) {
-        auditInfluxBuffer = [];
+        waiting.clear();
         stopFlushTimer();
         return;
     }
@@ -486,7 +489,7 @@ export function bufferAuditInfluxEvent(envelope, extras = {}) {
         globals.logger.warn(
             'AUDIT INFLUX BUFFER: Destination config changed; clearing buffered points to avoid mixing configs.'
         );
-        auditInfluxBuffer = [];
+        waiting.clear();
         stopFlushTimer();
         flushQueued = false;
     }
@@ -512,13 +515,13 @@ export function bufferAuditInfluxEvent(envelope, extras = {}) {
         return;
     }
 
-    auditInfluxBuffer.push(point);
+    waiting.add(point, cfg.maxBufferSizeMB);
 
     const maxBatchSize = cfg.maxBatchSize ?? 1000;
     const writeFrequency = cfg.writeFrequency ?? 0;
 
     // Hybrid: size-triggered flush.
-    if (auditInfluxBuffer.length >= maxBatchSize) {
+    if (waiting.length >= maxBatchSize || waiting.isHalfFull) {
         requestFlush('maxBatchSize');
         return;
     }
@@ -535,7 +538,7 @@ export function bufferAuditInfluxEvent(envelope, extras = {}) {
  * @returns {void}
  */
 export function _resetState() {
-    auditInfluxBuffer = [];
+    waiting.clear();
     stopFlushTimer();
     flushQueued = false;
     flushPending = false;
@@ -560,23 +563,23 @@ export async function flushNow() {
     const cfg = getAuditInfluxConfig();
     if (!cfg) return;
 
-    if (auditInfluxBuffer.length === 0) return;
+    if (waiting.length === 0) return;
 
-    const points = auditInfluxBuffer;
-    auditInfluxBuffer = [];
+    const points = waiting.take();
 
     const written = new Set();
     const refused = new Map();
 
     try {
         await writeBufferedPoints(points, cfg, { written, refused });
+        waiting.logDropped();
         globals.logger.verbose(
             `AUDIT INFLUX BUFFER: Flushed ${points.length} point(s) to InfluxDB`
         );
     } catch (err) {
         const dropped = written.size > 0 ? refused : new Map();
         const kept = points.filter((point) => !written.has(point) && !dropped.has(point));
-        auditInfluxBuffer = [...kept, ...auditInfluxBuffer];
+        waiting.putBack(kept);
 
         // Cut short, as InfluxDB can quote the whole event
         const answer = [...refused.values()].at(-1)?.message.slice(0, 300);
@@ -617,22 +620,28 @@ export async function flushNow() {
 export async function stopAuditInfluxBuffer() {
     stopFlushTimer();
 
+    // Before the wait, as Butler SOS does not wait for long
+    waiting.logDropped();
+
     // Wait for every flush under way, and for any that a full batch asks for meanwhile.
     let running = [...flushesRunning];
     while (running.length > 0) {
         await Promise.all(running);
+        waiting.logDropped();
         running = [...flushesRunning];
     }
 
-    if (auditInfluxBuffer.length > 0) {
+    if (waiting.length > 0) {
         globals.logger.info(
-            `AUDIT INFLUX BUFFER: Writing ${auditInfluxBuffer.length} buffered point(s) before stopping`
+            `AUDIT INFLUX BUFFER: Writing ${waiting.length} buffered point(s) before stopping`
         );
         await flushNow();
     }
 
-    if (auditInfluxBuffer.length > 0) {
-        const lost = auditInfluxBuffer.length;
+    waiting.logDropped();
+
+    if (waiting.length > 0) {
+        const lost = waiting.length;
         globals.logger.error(
             `AUDIT INFLUX BUFFER: ${lost} buffered point(s) could not be written before stopping, and are lost`
         );

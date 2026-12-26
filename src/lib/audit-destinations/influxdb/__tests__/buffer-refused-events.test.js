@@ -31,8 +31,13 @@ jest.unstable_mockModule(path.resolve('src/globals.js'), () => ({
         logger,
         errorTracker,
         getErrorMessage: (err) => err?.message ?? String(err),
-        // Flushes that a full batch asks for are dropped: each test flushes when it wants to
-        auditEventsQueueManager: { addToQueue: async () => false },
+        auditEventsQueueManager: {
+            addToQueue: async (job) => {
+                if (queueIsFull) return false;
+                void job();
+                return true;
+            },
+        },
     },
 }));
 
@@ -51,6 +56,8 @@ let answerAllWith = null;
 let refuseWholeWith = null;
 /** Whether the stand-in has reached the limit on tag values that InfluxDB v1 has. */
 let limitReached = false;
+/** Drops the flushes that a full batch asks for, so that each test flushes when it wants to. */
+let queueIsFull = true;
 
 const eventIdOf = (line) => /eventId=([^, ]+)/.exec(line)?.[1];
 
@@ -150,10 +157,11 @@ afterAll(async () => {
  *
  * @param {number} influxVersion - InfluxDB major version
  * @param {number} [maxBatchSize] - Maximum number of points per request
+ * @param {object} [settings] - More settings for the destination
  *
  * @returns {void}
  */
-function useInfluxVersion(influxVersion, maxBatchSize = 1000) {
+function useInfluxVersion(influxVersion, maxBatchSize = 1000, settings = {}) {
     version = influxVersion;
     config.clear();
     config.set(`${DESTINATION}.enable`, true);
@@ -167,6 +175,7 @@ function useInfluxVersion(influxVersion, maxBatchSize = 1000) {
         v1Config: { auth: { enable: false }, dbName: 'audit' },
         v2Config: { org: 'org', bucket: 'bucket', token: 'test', retentionDuration: '10d' },
         v3Config: { database: 'audit', token: 'test' },
+        ...settings,
     });
 }
 
@@ -358,6 +367,98 @@ describe.each([1, 2, 3])('audit events for InfluxDB v%i', (influxVersion) => {
         addEvent('newer');
         await buffer.flushNow();
         expect(requests.flat().map(eventIdOf)).toEqual(['e-2', 'e-3', 'e-4', 'e-5', 'newer']);
+    });
+
+    describe('when the events that wait reach the limit on memory', () => {
+        // With chart data of 1 MB in each event, 9 fit in 10 MB
+        const addLargeEvents = (prefix, count, context = {}) =>
+            Array.from({ length: count }, (_, i) => {
+                const eventId = `${prefix}-${i}`;
+                addEvent(eventId, { sheetName: 'x'.repeat(1024 * 1024), ...context });
+                return eventId;
+            });
+
+        // Adds up the log lines: there is at most one a minute, also across these tests
+        const droppedInLog = () =>
+            logged('error')
+                .map((line) => /AUDIT INFLUX BUFFER: Dropped (\d+) audit event/.exec(line))
+                .filter(Boolean)
+                .reduce((sum, [, count]) => sum + Number(count), 0);
+
+        beforeEach(() => {
+            useInfluxVersion(influxVersion, 1000, { maxBufferSizeMB: 10 });
+        });
+
+        test('drops the oldest, and stores the others when InfluxDB is back', async () => {
+            answerAllWith = 401;
+            const ids = addLargeEvents('outage', 7);
+            await buffer.flushNow();
+            ids.push(...addLargeEvents('later', 5));
+            await buffer.flushNow();
+
+            answerAllWith = null;
+            await buffer.flushNow();
+            expect(stored).toEqual(ids.slice(3));
+
+            expect(droppedInLog()).toBe(3);
+        });
+
+        test('drops the oldest also when they are being written as new ones come in', async () => {
+            answerAllWith = 401;
+            const ids = addLargeEvents('sending', 9);
+            const flushing = buffer.flushNow();
+            ids.push(...addLargeEvents('meanwhile', 4));
+            await flushing;
+
+            answerAllWith = null;
+            await buffer.flushNow();
+            expect(stored).toEqual(ids.slice(4));
+            expect(droppedInLog()).toBe(4);
+        });
+
+        test('writes the events at half the limit, so that none are dropped', async () => {
+            queueIsFull = false;
+            const ids = [];
+            for (let round = 0; round < 4; round++) {
+                ids.push(...addLargeEvents(`round-${round}`, 5));
+                for (let i = 0; i < 200 && stored.length < ids.length; i++) {
+                    await new Promise((resolve) => {
+                        setTimeout(resolve, 5);
+                    });
+                }
+            }
+            queueIsFull = true;
+
+            expect(stored).toEqual(ids);
+            expect(logged('error')).toEqual([]);
+        });
+
+        test('says how many were dropped also when the stop cannot write the others', async () => {
+            answerAllWith = 401;
+            addLargeEvents('outage', 12);
+
+            await expect(buffer.stopAuditInfluxBuffer()).rejects.toThrow(
+                'audit InfluxDB: 9 buffered point(s) lost'
+            );
+            expect(droppedInLog()).toBe(3);
+        });
+
+        test('is not stuck when InfluxDB refuses every event that waits', async () => {
+            addLargeEvents('odd', 9, { sheetId: REFUSED });
+            answerAllWith = 400;
+            await buffer.flushNow();
+            expect(logged('error').at(-1)).toContain('will retry 9 of 9 point(s) later');
+
+            // InfluxDB takes the new event, which shows that the reason lies with the old ones
+            answerAllWith = null;
+            addEvent('good');
+            await buffer.flushNow();
+            expect([...new Set(stored)]).toEqual(['good']);
+
+            requests = [];
+            await buffer.flushNow();
+            expect(requests).toEqual([]);
+        });
     });
 
     test('says so when an event has no values to store, and does not send it', async () => {

@@ -659,6 +659,46 @@ describe('InfluxDB Audit Buffer', () => {
             expect(writes).toEqual([3, 3]);
         });
 
+        test('says at once how many points were dropped, and at the end how many more', async () => {
+            const large = 'x'.repeat(1024 * 1024);
+            for (let i = 0; i < 17; i++) {
+                mockMapping.buildAuditInfluxPoint.mockReturnValueOnce({ text: large });
+            }
+            const droppedInLog = () =>
+                mockLogger.error.mock.calls
+                    .map(([line]) => /AUDIT INFLUX BUFFER: Dropped (\d+) audit event/.exec(line))
+                    .filter(Boolean)
+                    .reduce((sum, [, count]) => sum + Number(count), 0);
+            const getConfig = mockConfig.get.getMockImplementation();
+            mockConfig.get.mockImplementation((key) =>
+                key === 'Butler-SOS.auditEvents.destination.influxdb.metadata'
+                    ? { ...getConfig(key), maxBufferSizeMB: 10 }
+                    : getConfig(key)
+            );
+            const { endWrite } = useSlowInflux();
+            const refused = Object.assign(new Error('no'), { res: { statusCode: 401 } });
+
+            // 9 of the 12 that come in during the first write have room
+            addEvents(3);
+            await jest.advanceTimersByTimeAsync(0);
+            addEvents(12);
+            const stopping = expect(buffer.stopAuditInfluxBuffer()).rejects.toThrow(
+                'audit InfluxDB: 9 buffered point(s) lost'
+            );
+            expect(droppedInLog()).toBe(3);
+
+            // No room for the first 3 when they come back
+            await endWrite(refused);
+            expect(droppedInLog()).toBe(6);
+
+            // Then two more writes, and 2 events that come in during the last one
+            await endWrite(refused);
+            addEvents(2);
+            await endWrite(refused);
+            await stopping;
+            expect(droppedInLog()).toBe(8);
+        });
+
         test('fails, so that the stop exits with 1, when buffered points are lost', async () => {
             mockClient.getAuditInfluxClient.mockReturnValue({
                 client: { writePoints: jest.fn().mockRejectedValue(new Error('Influx Down')) },

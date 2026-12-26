@@ -14,6 +14,7 @@ import path from 'node:path';
 import globals from '../../../globals.js';
 import { extractAuditEventFields } from './extract-fields.js';
 import { getAuditDestinationEnabled } from './helpers.js';
+import { WaitingEvents } from './waiting-events.js';
 
 /**
  * @typedef {object} CreateAuditDestinationOptions
@@ -46,7 +47,8 @@ export function createAuditDestination({
     writeRows,
 }) {
     const name = displayName ?? label;
-    let buffer = [];
+    /** The rows that wait to be written. */
+    const waiting = new WaitingEvents(`AUDIT ${label}`);
     let flushTimer = null;
     let flushQueued = false;
     let flushPending = false;
@@ -97,7 +99,7 @@ export function createAuditDestination({
      * @returns {Promise<void>}
      */
     async function requestFlush(reason) {
-        if (buffer.length === 0) return;
+        if (waiting.length === 0) return;
 
         if (flushQueued) {
             flushPending = true;
@@ -112,7 +114,7 @@ export function createAuditDestination({
                     flushPending = false;
                     await flushBuffer(flushReason);
                     flushReason = 'pending';
-                } while (flushPending && buffer.length > 0);
+                } while (flushPending && waiting.length > 0);
             } finally {
                 flushQueued = false;
                 flushRunning = null;
@@ -136,22 +138,26 @@ export function createAuditDestination({
         stopped = true;
         stopFlushTimer();
 
+        // Before the wait, as Butler SOS does not wait for long
+        waiting.logDropped();
+
         // A full batch can start another flush while this one is waited for: wait for that too.
         let running = flushRunning;
         while (running !== null) {
             await running;
+            waiting.logDropped();
             running = flushRunning;
         }
 
-        if (buffer.length > 0) {
+        if (waiting.length > 0) {
             globals.logger.info(
-                `AUDIT ${label}: Writing ${buffer.length} buffered events before stopping`
+                `AUDIT ${label}: Writing ${waiting.length} buffered events before stopping`
             );
             await requestFlush('stop');
         }
 
-        if (buffer.length > 0) {
-            const lost = buffer.length;
+        if (waiting.length > 0) {
+            const lost = waiting.length;
             globals.logger.error(
                 `AUDIT ${label}: ${lost} buffered events could not be written before stopping, and are lost`
             );
@@ -166,8 +172,7 @@ export function createAuditDestination({
      * @returns {Promise<void>}
      */
     async function flushBuffer(reason) {
-        const rowsToWrite = [...buffer];
-        buffer = [];
+        const rowsToWrite = waiting.take();
 
         if (rowsToWrite.length === 0) return;
 
@@ -202,6 +207,7 @@ export function createAuditDestination({
 
             // Delegate format-specific persistence
             await writeRows(rowsToWrite, { filePath, exportDir, cfg });
+            waiting.logDropped();
 
             globals.logger.info(
                 `AUDIT ${label}: Wrote ${rowsToWrite.length} events to ${filePath}`
@@ -210,8 +216,7 @@ export function createAuditDestination({
             globals.logger.error(
                 `AUDIT ${label}: Error flushing audit ${name} buffer: ${globals.getErrorMessage(err)}`
             );
-            // Put rows back at the beginning of the buffer
-            buffer = [...rowsToWrite, ...buffer];
+            waiting.putBack(rowsToWrite);
         }
     }
 
@@ -258,10 +263,12 @@ export function createAuditDestination({
         ensureFlushTimer(cfg);
 
         const row = extractAuditEventFields(envelope, extras, staticTagsKey);
-        buffer.push(row);
+        waiting.add(row, cfg.maxBufferSizeMB);
 
-        if (cfg.maxBatchSize > 0 && buffer.length >= cfg.maxBatchSize) {
+        if (cfg.maxBatchSize > 0 && waiting.length >= cfg.maxBatchSize) {
             requestFlush('batchSize');
+        } else if (waiting.isHalfFull) {
+            requestFlush('memory');
         }
     }
 
@@ -283,7 +290,7 @@ export function createAuditDestination({
      * @returns {void}
      */
     function _resetState() {
-        buffer = [];
+        waiting.clear();
         stopFlushTimer();
         flushQueued = false;
         flushPending = false;
