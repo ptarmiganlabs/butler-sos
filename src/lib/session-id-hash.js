@@ -30,12 +30,12 @@ const GUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
  */
 const BEFORE_SESSION_ID = [
     // `session`, `SessionId`, `session_id`, or the cookie: `X-Qlik-Session-sales-HTTPS=`
-    'session(?:[ _-]?id|-[\\w-]{1,64}(?=\\s{0,3}[=:]))?',
+    String.raw`session(?:[ _-]?id|-[\w-]{1,64}(?=\s{0,3}[=:]))?`,
     // `session with id <id>`, `Session ID is <id>`
-    '(?:\\s{1,3}(?:with\\s{1,3}id|is))?',
+    String.raw`(?:\s{1,3}(?:with\s{1,3}id|is))?`,
     // `SessionId: <id>`, `"SessionId":"<id>"`, `session '<id>'`, `/session/<id>`. The quotes have
     // backslashes when the text holds JSON inside a string.
-    '\\\\{0,2}["\']?\\s{0,3}[:=/]?\\s{0,3}\\\\{0,2}["\'({[]?',
+    String.raw`\\{0,2}["']?\s{0,3}[:=/]?\s{0,3}\\{0,2}["'({[]?`,
 ].join('');
 
 /** A session ID in a text: one GUID, or the two that the cookie can hold, with a colon between. */
@@ -47,7 +47,7 @@ const SESSION_GUIDS = `${GUID}(?::${GUID})?`;
  * must be a GUID.
  */
 const SESSION_IN_TEXT = new RegExp(
-    `(for session ')([^';\\s]{1,512})(?=')|(${BEFORE_SESSION_ID})(${SESSION_GUIDS})`,
+    String.raw`(for session ')([^';\s]{1,512})(?=')|(${BEFORE_SESSION_ID})(${SESSION_GUIDS})`,
     'gi'
 );
 
