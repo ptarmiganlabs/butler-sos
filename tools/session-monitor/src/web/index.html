@@ -897,8 +897,8 @@
         <template id="help-timeline" data-title="Reading a user's timeline">
             <p class="lead">
                 Each row is one of the user's sessions, newest at the top, labelled with its virtual
-                proxy and the first characters of its session id. Time runs left to right, and the
-                dashed line is now.
+                proxy and the first characters of the hash of its session id. Time runs left to
+                right, and the dashed line is now.
             </p>
             <figure>
                 <svg class="diagram" viewBox="0 0 640 150" role="img" aria-labelledby="dgTlCap">
@@ -946,7 +946,11 @@
                     <strong>Faded bar:</strong> the time still to go until the slot is free again.
                 </li>
                 <li><strong>Red cross:</strong> a refused session.</li>
-                <li><strong>Hover over a row</strong> for exact times and the full session id.</li>
+                <li><strong>Hover over a row</strong> for exact times and the whole hash.</li>
+                <li>
+                    <strong>Why a hash:</strong> while a session is open, anyone who has its id can
+                    use it to act as that user. The id itself is therefore never shown.
+                </li>
             </ul>
         </template>
 

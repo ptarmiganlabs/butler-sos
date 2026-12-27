@@ -19,6 +19,7 @@ import { findLocalSense } from './local.js';
 import { SenseClient, explain } from './sense.js';
 import { discover, snapshot, licenceOverview, AllocationCache } from './collect.js';
 import { Tracker } from './model.js';
+import { endProxySession } from './end-session.js';
 import { consoleOutput } from './outputs/console.js';
 import { webOutput } from './outputs/web.js';
 import { webhookOutput } from './outputs/webhook.js';
@@ -280,35 +281,14 @@ async function main() {
     }
 
     /**
-     * Ends one proxy session the monitor currently sees, on the proxy and virtual proxy it is on.
-     * Only sessions in the monitor's own list can be ended: the page can't name an arbitrary one.
+     * Ends one proxy session, for the page.
      *
-     * @param {string} sessionId The session.
+     * @param {string} hash The hash of the session's ID.
      * @returns {Promise<{ok: boolean, message: string}>} What happened, for the page.
      */
-    async function endSession(sessionId) {
-        const t = tracker.sessions.get(sessionId);
-        if (!t || t.recordOnly || t.endedAt || !t.proxyHost)
-            return { ok: false, message: 'That session is not open, or has already ended.' };
-        const who = `${t.userDirectory}\\${t.userId}`;
-        // The proxy and virtual proxy it was seen on in the latest poll.
-        const { proxyHost, virtualProxy } = t.seenOn || t;
-        const where = `${proxyHost}${virtualProxy === '/' ? '/' : `/${virtualProxy}`}`;
-        if (site) site.endSession(sessionId);
-        else {
-            const prefix = virtualProxy === '/' ? '' : virtualProxy;
-            const target = targets.find((x) => x.host === proxyHost && x.prefix === prefix);
-            if (!target)
-                return { ok: false, message: `The proxy ${where} is not being polled now.` };
-            try {
-                await client.endSession(target.host, target.port, prefix, sessionId);
-            } catch (err) {
-                log(`ending session ${sessionId} of ${who} on ${where} failed: ${err.message}`);
-                return { ok: false, message: `Sense refused: ${err.message}` };
-            }
-        }
-        // Every session ended from the page is logged, as a record of who lost what and when.
-        log(`ended proxy session ${sessionId} of ${who} on ${where} (from the page)`);
+    async function endSession(hash) {
+        const result = await endProxySession(hash, { tracker, site, client, targets, log });
+        if (!result.ok) return result;
         // Poll again soon, so the page shows it gone without waiting a whole interval. A poll
         // under way picks that up when it finishes; otherwise the waiting one is brought forward.
         if (polling) pollSoon = true;
@@ -316,7 +296,7 @@ async function main() {
             clearTimeout(timer);
             timer = setTimeout(loop, 500);
         }
-        return { ok: true, message: `Ended session ${sessionId.slice(0, 8)} of ${who}.` };
+        return result;
     }
 
     async function publish(snap, only) {

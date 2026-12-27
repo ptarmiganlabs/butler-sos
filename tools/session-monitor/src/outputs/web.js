@@ -37,8 +37,8 @@ const SECURITY_HEADERS = {
  * @param {string} site Shown in the page header (the Repository host).
  * @param {number} pollSeconds Poll interval, so the page can tell when data is stale.
  * @param {object} [actions] What the page may change. Present only with --allow-session-delete.
- * @param {(sessionId: string) => Promise<{ok: boolean, message: string}>} [actions.endSession]
- *     Ends one proxy session the monitor can see.
+ * @param {(hash: string) => Promise<{ok: boolean, message: string}>} [actions.endSession]
+ *     Ends one proxy session the monitor can see, named by the hash of its id.
  * @returns {{name: string, handle: Function, close: Function}} Output.
  */
 export function webOutput(cfg, site, pollSeconds, actions = {}) {
@@ -138,10 +138,11 @@ export function webOutput(cfg, site, pollSeconds, actions = {}) {
             (origin && origin !== `http://${req.headers.host}`)
         )
             return json(res, { ok: false, message: 'Refused: not sent by this page.' }, 403);
-        const id = String(url.searchParams.get('id') || '');
-        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
-            return json(res, { ok: false, message: 'Not a session id.' }, 400);
-        actions.endSession(id).then(
+        // The page never has a session's id, only the hash of it.
+        const hash = String(url.searchParams.get('id') || '');
+        if (!/^[0-9a-f]{16}$/.test(hash))
+            return json(res, { ok: false, message: 'Not the hash of a session id.' }, 400);
+        actions.endSession(hash).then(
             (r) => json(res, r, r.ok ? 200 : 409),
             (err) => json(res, { ok: false, message: err.message }, 502)
         );

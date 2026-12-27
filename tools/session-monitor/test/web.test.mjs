@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { webOutput } from '../src/outputs/web.js';
 
-const ID = '0f8fad5b-d9cb-469f-a165-70867728950e';
+const HASH = '5ef00c0fb4d39eda';
 
 /** Starts the page on a free port with the given actions; returns its address and a closer. */
 async function page(actions) {
@@ -17,7 +17,7 @@ async function page(actions) {
     return { base: `http://127.0.0.1:${port}`, close: () => out.close() };
 }
 
-const post = (base, headers = {}, id = ID) =>
+const post = (base, headers = {}, id = HASH) =>
     fetch(`${base}/api/end-session?id=${id}`, { method: 'POST', headers });
 
 test('ending sessions is refused when the flag is off', async () => {
@@ -30,7 +30,7 @@ test('ending sessions is refused when the flag is off', async () => {
     }
 });
 
-test('ending sessions: only from the page itself, only for a session id', async () => {
+test('ending sessions: only from the page itself, only for the hash of a session id', async () => {
     const ended = [];
     const p = await page({
         endSession: async (id) => (ended.push(id), { ok: true, message: 'ok' }),
@@ -50,12 +50,23 @@ test('ending sessions: only from the page itself, only for a session id', async 
         assert.equal(
             (await post(p.base, { 'X-Session-Monitor': 'end-session' }, '..%2Fx')).status,
             400,
-            'not a session id'
+            'not a hash'
+        );
+        assert.equal(
+            (
+                await post(
+                    p.base,
+                    { 'X-Session-Monitor': 'end-session' },
+                    'aaaaaaaa-1111-4222-8333-444444444444'
+                )
+            ).status,
+            400,
+            'a real session id'
         );
         assert.deepEqual(ended, []);
         const r = await post(p.base, { 'X-Session-Monitor': 'end-session' });
         assert.equal(r.status, 200);
-        assert.deepEqual(ended, [ID]);
+        assert.deepEqual(ended, [HASH]);
     } finally {
         await p.close();
     }

@@ -6,8 +6,11 @@
  * user already has `limit.sessions` licence usage records whose latestActivity is younger than
  * `limit.windowSeconds`. Records are matched to proxy sessions on the session id, an idea taken
  * from Christof Schwarz's sessionTerminator (https://github.com/ChristofSchwarz/qs-OEM-tricks).
+ *
+ * The session ids stay in here: in what update() returns, every `sessionId` is the hash of the id.
  */
 import { userKey } from './collect.js';
+import { hashSessionId } from './session-id.js';
 
 const LEVELS = ['ok', 'warn', 'critical'];
 // Objects keyed by names from Sense (virtual proxy prefixes, node names) must have no inherited
@@ -59,6 +62,17 @@ export class Tracker {
      */
     excluded(key) {
         return this.limit.excludeUsers.includes(key);
+    }
+
+    /**
+     * Finds the sessions that the page can mean by a hash. Two ids with the same hash are not to be
+     * expected, but the caller must not have to guess.
+     *
+     * @param {string} hash The hash of a session id, as in what update() returns.
+     * @returns {object[]} What is known about each session with that hash, real session id included.
+     */
+    sessionsByHash(hash) {
+        return [...this.sessions.values()].filter((t) => t.idHash === hash);
     }
 
     /**
@@ -154,6 +168,7 @@ export class Tracker {
                 t = {
                     ...t,
                     sessionId: s.sessionId,
+                    idHash: hashSessionId(s.sessionId),
                     key,
                     userDirectory: s.userDirectory,
                     userId: s.userId,
@@ -204,7 +219,7 @@ export class Tracker {
                         type: 'session-ended',
                         at: iso(now),
                         ...user(t),
-                        sessionId: t.sessionId,
+                        sessionId: t.idHash,
                         virtualProxy: t.virtualProxy,
                         refused: t.refused,
                     });
@@ -222,6 +237,7 @@ export class Tracker {
                 if (!t) {
                     t = {
                         sessionId: r.sessionId,
+                        idHash: hashSessionId(r.sessionId),
                         key: a.key,
                         userDirectory: a.userDirectory,
                         userId: a.userId,
@@ -273,7 +289,7 @@ export class Tracker {
                     at: iso(now),
                     firstSeen: iso(t.firstSeen),
                     ...user(t),
-                    sessionId: t.sessionId,
+                    sessionId: t.idHash,
                     virtualProxy: t.virtualProxy,
                     proxyHost: t.proxyHost,
                 });
@@ -355,7 +371,7 @@ export class Tracker {
             else if (!t.baseline && allocationByUser.has(t.key)) state = 'pending';
             else state = 'unlicensed';
             u.timeline.push({
-                sessionId: t.sessionId,
+                sessionId: t.idHash,
                 virtualProxy: t.virtualProxy,
                 proxyNode: t.proxyNode,
                 // Where an open session was seen in this poll, for ending it; dropped from the timeline.
@@ -444,7 +460,7 @@ export class Tracker {
                 type: 'licensed',
                 at: iso(now),
                 ...user(t),
-                sessionId: t.sessionId,
+                sessionId: t.idHash,
                 virtualProxy: t.virtualProxy,
                 licence: t.licence,
                 slotsUsed: slot,

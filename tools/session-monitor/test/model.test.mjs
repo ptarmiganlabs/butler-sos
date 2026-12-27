@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Tracker } from '../src/model.js';
+import { hashSessionId as hash } from '../src/session-id.js';
 
 const LIMIT = {
     sessions: 5,
@@ -60,7 +61,7 @@ test('a new session of a licensed user that never gets a record is refused once,
     assert.deepEqual(types(t.update(snap(30, [sess('x')], []))), []); // 15 s after first seen: still inside grace
     const r = t.update(snap(45, [sess('x')], []));
     assert.deepEqual(types(r), ['refused']);
-    assert.equal(r.events[0].sessionId, 'x');
+    assert.equal(r.events[0].sessionId, hash('x'));
     assert.equal(r.users.find((u) => u.userId === 'test1').refusedTotal, 1);
     assert.deepEqual(types(t.update(snap(60, [sess('x')], []))), []); // not repeated
 });
@@ -188,8 +189,8 @@ test('new sessions that get a licence are reported with the slot they took, in o
     assert.deepEqual(
         lic.map((e) => [e.sessionId, e.slotsUsed]),
         [
-            ['b', 2],
-            ['c', 3],
+            [hash('b'), 2],
+            [hash('c'), 3],
         ]
     );
 });
@@ -203,10 +204,10 @@ test('the timeline shows each session state', () => {
     );
     // 'wait' and 'ref' were first seen at 15; at 40 both are past the grace period, so both count as refused.
     const states = Object.fromEntries(r.users[0].timeline.map((e) => [e.sessionId, e.state]));
-    assert.equal(states.base, 'unlicensed');
-    assert.equal(states.ok, 'slot');
-    assert.equal(states.ref, 'refused');
-    const ok = r.users[0].timeline.find((e) => e.sessionId === 'ok');
+    assert.equal(states[hash('base')], 'unlicensed');
+    assert.equal(states[hash('ok')], 'slot');
+    assert.equal(states[hash('ref')], 'refused');
+    const ok = r.users[0].timeline.find((e) => e.sessionId === hash('ok'));
     assert.equal(ok.slotUntil, isoAt(14 + 360));
 });
 
@@ -214,9 +215,9 @@ test('a session inside the grace period is pending, and a swept record shows as 
     const t = new Tracker(LIMIT, 15);
     t.update(snap(0, [sess('a')], [rec('a', 0)]));
     let r = t.update(snap(15, [sess('a'), sess('new')], [rec('a', 0)]));
-    assert.equal(r.users[0].timeline.find((e) => e.sessionId === 'new').state, 'pending');
+    assert.equal(r.users[0].timeline.find((e) => e.sessionId === hash('new')).state, 'pending');
     r = t.update(snap(30, [sess('a'), sess('new')], [])); // sweep removed every record
-    assert.equal(r.users[0].timeline.find((e) => e.sessionId === 'a').state, 'swept');
+    assert.equal(r.users[0].timeline.find((e) => e.sessionId === hash('a')).state, 'swept');
 });
 
 test('a record whose proxy session was never seen still counts and appears in the timeline', () => {
@@ -224,7 +225,7 @@ test('a record whose proxy session was never seen still counts and appears in th
     const r = t.update(snap(30, [], [rec('gone', 20)]));
     const u = r.users.find((x) => x.userId === 'test1');
     assert.equal(u.slotsUsed, 1);
-    assert.equal(u.timeline[0].sessionId, 'gone');
+    assert.equal(u.timeline[0].sessionId, hash('gone'));
     assert.equal(u.timeline[0].state, 'slot');
     assert.equal(u.timeline[0].firstSeen, null);
 });
@@ -286,7 +287,7 @@ test('records that only age past the read window are not a sweep, and show as id
         types(r).filter((x) => x === 'sweep'),
         []
     );
-    const e = r.users[0].timeline.find((x) => x.sessionId === 'a');
+    const e = r.users[0].timeline.find((x) => x.sessionId === hash('a'));
     assert.equal(e.state, 'idle');
     assert.equal(e.latestActivity, isoAt(0));
 });
@@ -500,7 +501,9 @@ test('a session that ends on a working proxy is noticed while another proxy is d
     const r = t.update(
         snap(15, [onB('b')], [rec('a', 0)], { qpsOk: false, failedTargets: ['node2/demoworld'] })
     );
-    const a = r.users.find((u) => u.userId === 'test1').timeline.find((e) => e.sessionId === 'a');
+    const a = r.users
+        .find((u) => u.userId === 'test1')
+        .timeline.find((e) => e.sessionId === hash('a'));
     assert.equal(a.endedAt, isoAt(15));
     const b = r.users.find((u) => u.userId === 'test2');
     assert.equal(b.proxySessions, 1); // the unreadable proxy's session is kept
@@ -528,12 +531,12 @@ test('every open session is listed for ending, even one the capped timeline has 
     const u = r.users.find((x) => x.key === 'corp\\test1');
     assert.equal(u.timeline.length, 40);
     assert.ok(
-        !u.timeline.some((e) => e.sessionId === 'old'),
+        !u.timeline.some((e) => e.sessionId === hash('old')),
         'the oldest session is off the timeline'
     );
     assert.deepEqual(
         u.openSessions.map((e) => e.sessionId),
-        ['old']
+        [hash('old')]
     );
 });
 
