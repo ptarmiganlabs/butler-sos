@@ -3,8 +3,14 @@
  */
 
 import globals from '../../../../globals.js';
-import { isoDateRegex, uuidRegex, formatUserFields } from '../utils/common-utils.js';
+import {
+    isoDateRegex,
+    uuidRegex,
+    formatUserFields,
+    hashProxySessionIdPart,
+} from '../utils/common-utils.js';
 import { sanitizeField } from '../../../udp-queue-manager.js';
+import { hashSessionId } from '../../../session-id-hash.js';
 
 /**
  * Process engine log events
@@ -30,10 +36,16 @@ import { sanitizeField } from '../../../udp-queue-manager.js';
  * 17: Session ID (uuid)
  * 18: App ID (uuid)
  *
- * @param {Array} msg - The message parts
+ * The proxy session ID is replaced by its hash, as it works as the user's session cookie.
+ *
+ * @param {Array} msgParts - The message parts
  * @returns {object} Processed message object
  */
-export function processEngineEvent(msg) {
+export function processEngineEvent(msgParts) {
+    // Semicolons in the message text move the proxy session ID to where another field is read, so
+    // every field is read from parts where it is hashed.
+    const msg = hashProxySessionIdPart(msgParts);
+
     globals.logger.verbose(`LOG EVENT: ${msg[0]}:${msg[5]}:${msg[4]}, ${msg[6]}, Msg: ${msg[8]}`);
 
     // log_row: numeric
@@ -44,7 +56,7 @@ export function processEngineEvent(msg) {
     // subsystem: string
     // windows_user: string
     // message: string
-    // proxy_session_id: uuid
+    // proxy_session_id: hash of a uuid
     // user_directory: string
     // user_id: string
     // engine_ts: ISO8601 date
@@ -67,7 +79,7 @@ export function processEngineEvent(msg) {
         subsystem: sanitizeField(msg[6], 200),
         windows_user: sanitizeField(msg[7], 100),
         message: sanitizeField(msg[8], 1000),
-        proxy_session_id: uuidRegex.test(msg[9]) ? msg[9] : '',
+        proxy_session_id: uuidRegex.test(msgParts[9]) ? hashSessionId(msgParts[9]) : '',
         user_directory: sanitizeField(msg[10], 100),
         user_id: sanitizeField(msg[11], 100),
         engine_ts: sanitizeField(msg[12], 50),

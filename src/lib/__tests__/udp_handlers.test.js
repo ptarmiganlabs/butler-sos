@@ -1,4 +1,4 @@
-import { jest, describe, test, expect, beforeEach } from '@jest/globals';
+import { jest, describe, test, expect, beforeEach, afterEach } from '@jest/globals';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -28,6 +28,7 @@ jest.unstable_mockModule(globalsPath, () => ({
             debug: jest.fn(),
             error: jest.fn(),
             warn: jest.fn(),
+            isLevelEnabled: jest.fn().mockReturnValue(true),
         },
         config: {
             get: jest.fn().mockImplementation((path) => {
@@ -213,6 +214,54 @@ describe('UDP Handlers', () => {
                 expect(globals.logger.info).toHaveBeenCalledWith(
                     '[UDP] Log events server socket closed'
                 );
+            });
+
+            describe('the debug line with the start of the message', () => {
+                // Made-up ID, and its hash computed with `shasum -a 256`
+                const id = 'aaaaaaaa-1111-4222-8333-444444444444';
+                const hash = '5ef00c0fb4d39eda';
+                const event = `/qseow-qix-perf/;1;;;INFO;host;Qix;;${id};CORP;anna`;
+
+                /**
+                 * Sends a message to the server, and returns the debug lines that show its start.
+                 *
+                 * @param {string} text - The message
+                 * @returns {Promise<string[]>} The lines
+                 */
+                const linesFor = async (text) => {
+                    const handlers = {};
+                    globals.udpServerLogEvents.socket.on.mockImplementation((name, handler) => {
+                        handlers[name] = handler;
+                    });
+                    await udpHandlersLogEvents.udpInitLogEventServer();
+                    globals.logger.debug.mockClear();
+                    await handlers.message(Buffer.from(text), { address: '127.0.0.1', port: 1 });
+                    return globals.logger.debug.mock.calls
+                        .map(([line]) => line)
+                        .filter((line) => line.includes('First 200 chars'));
+                };
+
+                afterEach(() => globals.logger.isLevelEnabled.mockReturnValue(true));
+
+                test('shows the hash of a proxy session ID', async () => {
+                    expect(await linesFor(event)).toEqual([
+                        `[UDP LOG EVENT MSG] First 200 chars: ${event.replace(id, hash)}`,
+                    ]);
+                });
+
+                test('shows no part of an ID that the 200 characters would cut off', async () => {
+                    const [line] = await linesFor(`${'x'.repeat(170)} session ${id}`);
+
+                    expect(line).toBe(
+                        `[UDP LOG EVENT MSG] First 200 chars: ${'x'.repeat(170)} session ${hash}`
+                    );
+                });
+
+                test('is not made when the log level is above debug', async () => {
+                    globals.logger.isLevelEnabled.mockReturnValue(false);
+
+                    expect(await linesFor(event)).toEqual([]);
+                });
             });
 
             test('should handle errors in message handler', async () => {

@@ -11,6 +11,7 @@ import { postUserEventToMQTT } from '../../post-to-mqtt.js';
 import { logError } from '../../log-error.js';
 import { formatUserFields } from '../log_events/utils/common-utils.js';
 import { publishToDestinations } from '../utils/event-publisher.js';
+import { hashSessionIdsInText } from '../../session-id-hash.js';
 
 /**
  * Handler for UDP messages relating to user events from Qlik Sense Proxy service.
@@ -28,6 +29,9 @@ import { publishToDestinations } from '../utils/event-publisher.js';
  * - Field 5: Origin
  * - Field 6: Context
  * - Field 7: Message (may contain UserAgent information)
+ *
+ * The message can name the user's proxy session, whose ID works as the session cookie. The ID is
+ * replaced by its hash before anything else is done with the message.
  *
  * @param {Buffer} message - The raw UDP message buffer
  * @param {object} _remote - Information about the remote sender (unused)
@@ -51,11 +55,12 @@ export async function messageEventHandler(message, _remote) {
         // Open connection
         // Close connection
 
-        globals.logger.silly(`USER EVENT (raw): ${message.toString()}`);
+        const rawEvent = hashSessionIdsInText(message.toString());
+        globals.logger.silly(`USER EVENT (raw): ${rawEvent}`);
 
         // First 7 fields are separated by ;
         // 8th field (message) can contain ; and single quotes. Handle with care
-        const msgTmp1 = message.toString().split(';');
+        const msgTmp1 = rawEvent.split(';');
 
         // Get first 7 fields
         const msg = msgTmp1.slice(0, 7);
@@ -84,7 +89,7 @@ export async function messageEventHandler(message, _remote) {
                 msg[0].toLowerCase() !== 'qseow-proxy-session')
         ) {
             // Show warning, include first 512 characters of the message
-            const msgShort = message.toString().substring(0, 512);
+            const msgShort = rawEvent.substring(0, 512);
             globals.logger.warn(
                 `USER EVENT: Received message that is not a recognised user event: ${msgShort}`
             );

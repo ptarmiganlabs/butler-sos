@@ -473,8 +473,8 @@ export async function postHealthMetricsToNewRelic(_host, body, tags) {
  * @returns {Promise<void>} Promise that resolves when data has been posted to New Relic
  */
 export async function postProxySessionsToNewRelic(userSessions) {
-    // Leave out datapointInfluxdb: it holds each session's id, which works as the user's session
-    // cookie (#1696).
+    // Leave out datapointInfluxdb: the details of each session are not sent to New Relic. The ids
+    // in it are hashes, as an id works as the user's session cookie (#1696).
     globals.logger.debug(
         `PROXY SESSIONS NEW RELIC: User sessions: ${JSON.stringify(userSessions, (key, value) =>
             key === 'datapointInfluxdb' ? undefined : value
@@ -1115,7 +1115,8 @@ export async function postLogEventToNewRelic(msg) {
             const payload = { ...attributes };
             payload.eventType = 'qs_logEvent';
 
-            // Leave out the proxy session id: it works as the user's session cookie (#1696).
+            // The proxy session id is left out of this line. It is only a hash of the id here, as the
+            // id itself works as the user's session cookie (#1696).
             globals.logger.debug(
                 `LOG EVENT NEW RELIC: Payload: ${JSON.stringify(
                     { ...payload, qs_proxy_session_id: undefined },

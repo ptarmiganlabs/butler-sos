@@ -4,6 +4,7 @@
 
 import globals from '../../../../globals.js';
 import { sanitizeField } from '../../../udp-queue-manager.js';
+import { hashSessionId, hashSessionIdsInText } from '../../../session-id-hash.js';
 
 /**
  * Regular expression that matches the hyphenated ISO8601 date format used by most QSEoW services.
@@ -36,6 +37,64 @@ const localTimestampRegex = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3}$/;
  * @type {RegExp}
  */
 const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** How many parts an engine log event has, when its message text holds no semicolon. */
+const ENGINE_EVENT_PARTS = 19;
+
+/** Where the proxy session ID is in such an engine log event. */
+const ENGINE_PROXY_SESSION_ID = 9;
+
+/** Where the proxy session ID is in a QIX performance log event. */
+const QIX_PERF_PROXY_SESSION_ID = 8;
+
+/**
+ * Hashes the proxy session ID in the parts of a log event.
+ *
+ * Engine and QIX performance events carry one; the parts of any other event are returned as they
+ * are. In an engine event the ID comes after the message text. The parts are separated by
+ * semicolons, so each semicolon in that text moves the ID one part further on, to where another
+ * field is expected. The ID is hashed there too.
+ *
+ * @param {Array<string>} msgParts - The parts of the event, starting with its source
+ * @returns {Array<string>} A copy of the parts, with the ID hashed
+ */
+export function hashProxySessionIdPart(msgParts) {
+    const parts = [...msgParts];
+    const source = parts[0].toLowerCase().replaceAll('/', '');
+
+    let first;
+    let last;
+    if (source === 'qseow-engine') {
+        first = ENGINE_PROXY_SESSION_ID;
+        last = first + Math.max(0, parts.length - ENGINE_EVENT_PARTS);
+    } else if (source === 'qseow-qix-perf') {
+        first = QIX_PERF_PROXY_SESSION_ID;
+        last = first;
+    } else {
+        return parts;
+    }
+
+    // With semicolons in the text, or in a field after the ID, the ID is somewhere from first to
+    // last. It is nearly always a GUID, so hash every GUID there. An ID of another kind can only be
+    // told by where it is when the semicolons are in the text, so hash that part whatever it holds.
+    for (let i = first; i < last; i++) {
+        if (uuidRegex.test(parts[i])) parts[i] = hashSessionId(parts[i]);
+    }
+    // An event that was cut short has no such part
+    if (last < parts.length) parts[last] = hashSessionId(parts[last]);
+
+    return parts;
+}
+
+/**
+ * Hashes the session IDs in a log event as it arrived over UDP, so that it can be logged.
+ *
+ * @param {string} rawEvent - The event's text
+ * @returns {string} The text, with the session IDs hashed and the rest as it was
+ */
+export function hashSessionIdsInRawEvent(rawEvent) {
+    return hashProxySessionIdPart(hashSessionIdsInText(rawEvent).split(';')).join(';');
+}
 
 /**
  * Formats and normalizes user directory and user ID fields in log events.

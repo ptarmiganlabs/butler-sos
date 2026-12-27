@@ -157,4 +157,68 @@ describe('Log Events Common Utils', () => {
             expect(globals.logger.verbose).toHaveBeenCalledTimes(1);
         });
     });
+
+    describe('session IDs in raw events', () => {
+        // Made-up ID, and its hash computed with `shasum -a 256`
+        const ID = 'aaaaaaaa-1111-4222-8333-444444444444';
+        const HASH = '5ef00c0fb4d39eda';
+
+        /**
+         * An engine event in which only the parts that matter here have a value.
+         *
+         * @param {string} text - The message text
+         * @param {string} proxySession - The proxy session ID
+         * @returns {string} The event
+         */
+        const engineEvent = (text, proxySession) =>
+            `/qseow-engine/;1;;;WARN;host;Engine;;${text};${proxySession};CORP;anna;;;;;;engine-session;app`;
+
+        test.each([
+            ['no semicolon', 'text'],
+            ['one semicolon', 'text;more'],
+            ['several semicolons', 'a;b;c;d;e;f;g;h;i;j;k;l'],
+        ])('hashes the ID of an engine event whose text has %s', (_, text) => {
+            expect(commonUtils.hashSessionIdsInRawEvent(engineEvent(text, ID))).toBe(
+                engineEvent(text, HASH)
+            );
+        });
+
+        test('hashes an ID that is not a GUID when the text holds a GUID between semicolons', () => {
+            const text = 'Closed;dddddddd-1111-4222-8333-777777777777';
+            const hashed = commonUtils.hashSessionIdsInRawEvent(
+                engineEvent(text, 'made-up-session-id')
+            );
+
+            expect(hashed).not.toContain('made-up-session-id');
+            expect(hashed).toContain(';fc5617793cbd9b89;CORP;anna;');
+        });
+
+        test('hashes the ID of a QIX performance event, and no other GUID', () => {
+            const other = 'cccccccc-1111-4222-8333-666666666666';
+            const event = (id) => `/qseow-qix-perf/;1;;;INFO;host;Qix;;${id};CORP;anna;;${other}`;
+
+            expect(commonUtils.hashSessionIdsInRawEvent(event(ID))).toBe(event(HASH));
+        });
+
+        test('leaves the parts of other events as they are', () => {
+            const event = `/qseow-scheduler/;1;;;INFO;host;Scheduler;;text;${ID};more`;
+
+            expect(commonUtils.hashSessionIdsInRawEvent(event)).toBe(event);
+        });
+
+        test('does not make an event that was cut short longer', () => {
+            expect(commonUtils.hashSessionIdsInRawEvent('/qseow-engine/;1;2')).toBe(
+                '/qseow-engine/;1;2'
+            );
+            expect(commonUtils.hashSessionIdsInRawEvent('')).toBe('');
+        });
+
+        test('returns a copy of the parts and leaves the ones it was given', () => {
+            const parts = engineEvent('text', ID).split(';');
+            const hashed = commonUtils.hashProxySessionIdPart(parts);
+
+            expect(hashed[9]).toBe(HASH);
+            expect(parts[9]).toBe(ID);
+        });
+    });
 });

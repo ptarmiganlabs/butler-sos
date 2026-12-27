@@ -6,6 +6,7 @@ import globals from '../../../../globals.js';
 import { uuidRegex, formatUserFields } from '../utils/common-utils.js';
 import { processAppSpecificFilters, processAllAppsFilters } from '../filters/qix-perf-filters.js';
 import { sanitizeField } from '../../../udp-queue-manager.js';
+import { hashSessionId } from '../../../session-id-hash.js';
 
 /**
  * Process QIX performance log events
@@ -37,6 +38,8 @@ import { sanitizeField } from '../../../udp-queue-manager.js';
  * 23: Net RAM. Ex: 123456 bytes
  * 24: Peak RAM. Ex: 123456 byets
  * 25: Object type. Ex: <Unknown>, AppPropsList, SheetList, StoryList, VariableList, linechart, barchart, map, listbox, CurrentSelection
+ *
+ * The proxy session ID is replaced by its hash, as it works as the user's session cookie.
  *
  * @param {Array} msg - The message parts
  * @returns {Promise<object | null>} Processed message object or null if event should be skipped
@@ -186,7 +189,7 @@ export async function processQixPerfEvent(msg) {
         host: sanitizeField(msg[5], 100),
         subsystem: sanitizeField(msg[6], 200),
         windows_user: sanitizeField(msg[7], 100),
-        proxy_session_id: uuidRegex.test(msg[8]) ? msg[8] : '',
+        proxy_session_id: uuidRegex.test(msg[8]) ? hashSessionId(msg[8]) : '',
         user_directory: sanitizeField(msg[9], 100),
         user_id: sanitizeField(msg[10], 100),
         engine_ts: sanitizeField(msg[11], 50),

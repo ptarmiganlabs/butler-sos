@@ -24,6 +24,7 @@ jest.unstable_mockModule(globalsPath, () => ({
             error: jest.fn(),
             warn: jest.fn(),
             silly: jest.fn(),
+            isLevelEnabled: jest.fn(() => true),
         },
         config: {
             get: jest.fn().mockImplementation((path) => {

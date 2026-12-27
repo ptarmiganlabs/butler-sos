@@ -2,6 +2,7 @@
 import globals from '../globals.js';
 import { listeningEventHandler, messageEventHandler } from './udp_handlers/log_events/index.js';
 import { logError } from './log-error.js';
+import { hashSessionIdsInRawEvent } from './udp_handlers/log_events/utils/common-utils.js';
 import { parseAllowedSources, isIpAllowed, createRejectThrottle } from './udp-ip-validator.js';
 
 // Per-source throttle for reject warnings (avoids log flooding from spamming hosts)
@@ -95,9 +96,12 @@ export async function udpInitLogEventServer() {
             globals.logger.debug(`[UDP LOG EVENT MSG] !!! RAW MESSAGE EVENT !!!`);
             globals.logger.debug(`[UDP LOG EVENT MSG] From:  ${remote.address}:${remote.port}`);
             globals.logger.debug(`[UDP LOG EVENT MSG] Length: ${message.length} bytes`);
-            globals.logger.debug(
-                `[UDP LOG EVENT MSG] First 200 chars: ${message.toString().substring(0, 200)}`
-            );
+            // Looking for session IDs takes a little time, so only when the line is written
+            if (globals.logger.isLevelEnabled('debug')) {
+                globals.logger.debug(
+                    `[UDP LOG EVENT MSG] First 200 chars: ${hashSessionIdsInRawEvent(message.toString()).substring(0, 200)}`
+                );
+            }
             globals.logger.debug(`[UDP LOG EVENT MSG] ---`);
 
             // Get queue manager

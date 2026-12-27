@@ -12,11 +12,13 @@ longer do:
 - **Log events.** The line that starts `LOG EVENT NEW RELIC: Payload:` used to hold the event's
   proxy session ID, in the `qs_proxy_session_id` field. It now leaves that field out.
 
-What Butler SOS sends to New Relic is unchanged. Log events still carry `qs_proxy_session_id` in
-New Relic.
+What Butler SOS sends to New Relic did not change with this. Log events still carry
+`qs_proxy_session_id` in New Relic.
 
-Only the New Relic lines change here. Other places that store or log session IDs, such as InfluxDB
-and MQTT, are not affected by this change.
+This change is about the two New Relic lines only. Up to and including Butler SOS 15.8.0, New Relic,
+InfluxDB, MQTT and other log lines still got the session IDs as they are. Later releases replace each ID
+with a hash, a short value that can't be used as a session cookie. The names, such as
+`qs_proxy_session_id`, stay the same.
 
 ---
 
