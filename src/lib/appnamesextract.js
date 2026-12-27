@@ -122,7 +122,7 @@ async function fetchApps(host, signal) {
 
     // Axios hands over an answer that is not JSON as text, without an error.
     if (!Array.isArray(response.data)) {
-        throw new Error(`The answer from ${host}:${QRS_PORT} is not a list of apps`);
+        throw new TypeError(`The answer from ${host}:${QRS_PORT} is not a list of apps`);
     }
 
     return response.data;
@@ -143,8 +143,10 @@ function namesInCertificate(cert) {
     const addresses = [];
     // Such as `DNS:qs1.example.com, IP Address:10.0.0.5`. Node puts a value with a comma or
     // another odd character in quotes, as JSON.
-    const entries = /([^:,]+):("(?:[^"\\]|\\.)*"|[^,]*)(?:, |$)/gy;
-    for (const [, type, value] of String(cert?.subjectaltname ?? '').matchAll(entries)) {
+    const altNames = String(cert?.subjectaltname ?? '');
+    const nextEntry = /([^:,]+):("(?:[^"\\]|\\.)*"|[^,]*)(?:, |$)/y;
+    for (let entry = nextEntry.exec(altNames); entry; entry = nextEntry.exec(altNames)) {
+        const [, type, value] = entry;
         if (type === 'DNS') dnsNames.push(value);
         if (type === 'IP Address') addresses.push(value);
     }
@@ -173,7 +175,8 @@ function explainCertificateProblem(host, err) {
 
     if (code === 'ERR_TLS_CERT_ALTNAME_INVALID') {
         const names = namesInCertificate(err.cause?.cert);
-        return `is not valid for "${host}"${names ? `, only for ${names}` : ''}. Set Butler-SOS.appNames.hostIP to a host name that the certificate is valid for, usually the server's full host name.`;
+        const validFor = names ? `, only for ${names}` : '';
+        return `is not valid for "${host}"${validFor}. Set Butler-SOS.appNames.hostIP to a host name that the certificate is valid for, usually the server's full host name.`;
     }
 
     if (OTHER_CA_CODES.has(code)) {

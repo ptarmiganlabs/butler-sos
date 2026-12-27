@@ -399,6 +399,11 @@ describe("a server's certificate that does not pass the check", () => {
             'qs1',
         ],
         [
+            'nothing after a part that it cannot read',
+            { subjectaltname: 'DNS:qs1.example.com, URI:http://x/,DNS:not-a-name' },
+            'qs1.example.com',
+        ],
+        [
             'a line break in a name',
             { subject: { CN: 'qs1\nerror: made up' } },
             String.raw`qs1\u000aerror: made up`,
