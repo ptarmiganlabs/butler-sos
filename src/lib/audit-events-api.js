@@ -1347,7 +1347,8 @@ async function registerAuditEventRoutes(fastify, { apiToken, corsOrigins, rateLi
      */
     function parseJson(text) {
         let result;
-        parseJsonBody(null, text, (error, value) => {
+        // `void`: its type allows a promise, but Fastify's own parser calls back before it returns.
+        void parseJsonBody(null, text, (error, value) => {
             result = { error, value };
         });
         if (result.error) throw result.error;

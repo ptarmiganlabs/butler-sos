@@ -473,7 +473,7 @@ describe('an envelope that is JSON, but no event', () => {
         ['constructor.prototype', '{"constructor":{"prototype":{"x":1}},'],
     ])('is refused on both routes when it has a %s key', async (_name, key) => {
         await start();
-        const text = JSON.stringify(envelopeOf()).replace('{', key);
+        const text = key + JSON.stringify(envelopeOf()).slice(1);
 
         expect((await sendImage(text, png(4, 4))).status).toBe(400);
         const json = await fetch(`${base}/api/v1/audit-event`, {
