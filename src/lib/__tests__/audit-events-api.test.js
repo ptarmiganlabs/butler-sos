@@ -209,6 +209,45 @@ describe('audit-events-api event types', () => {
         expect(body.reason).toBe('Payload validation failed');
     });
 
+    test('logs text from the event on one line, also when it has line breaks', async () => {
+        const { registerAuditEventRoutes } = await import('../audit-events-api.js');
+        mockGlobals.logger.isLevelEnabled.mockReturnValue(true);
+        const fastify = Fastify({ logger: false });
+        await registerAuditEventRoutes(fastify, { apiToken: '', corsOrigins: ['*'] });
+        const send = (type, event) =>
+            fastify.inject({
+                method: 'POST',
+                url: '/api/v1/audit-event',
+                payload: {
+                    schemaVersion: 1,
+                    eventId: 'a0000000-0000-4000-8000-000000000001',
+                    timestamp: '2025-01-01T00:00:00.000Z',
+                    type,
+                    payload: { context: {}, event },
+                },
+            });
+
+        try {
+            // One that is refused, and one whose object ID is logged at several levels.
+            const refused = await send('made\nup', {});
+            const taken = await send('screenshot.url.received', {
+                objectId: 'made\r\nup',
+                screenshotUrl: 'https://qliksense.company.com/tempcontent/a.png',
+                selectionTxnId: 'a0000000-0000-4000-8000-000000000002',
+            });
+            expect([refused.statusCode, taken.statusCode]).toEqual([422, 202]);
+        } finally {
+            mockGlobals.logger.isLevelEnabled.mockReturnValue(false);
+        }
+
+        const lines = ['debug', 'verbose', 'info', 'warn', 'error'].flatMap((level) =>
+            mockGlobals.logger[level].mock.calls.map(([message]) => String(message))
+        );
+        expect(lines.some((line) => line.includes('made\\u000aup'))).toBe(true);
+        expect(lines.some((line) => line.includes('made\\u000d\\u000aup'))).toBe(true);
+        expect(lines.filter((line) => /[\r\n]/.test(line))).toEqual([]);
+    });
+
     test('handles screenshot.url.received and downloads screenshot', async () => {
         const { registerAuditEventRoutes } = await import('../audit-events-api.js');
         const { downloadScreenshot } = await import('../audit-screenshots.js');

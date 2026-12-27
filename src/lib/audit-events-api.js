@@ -13,6 +13,42 @@ import { checkCompatibility } from './audit-qs-compatibility.js';
 import { downloadScreenshot } from './audit-screenshots.js';
 import { writeAuditEventToDestinations } from './audit-destinations/index.js';
 import { getPort, isHostAllowed, parseAllowedHosts } from './audit-screenshot-hosts.js';
+import { escapeControlCharacters } from './util/log-text.js';
+
+/**
+ * Butler SOS's log, for the messages in this file. An event's text comes from outside Butler SOS,
+ * so a line break in it is written as its code, and each message stays on one line.
+ *
+ * An error with its stack trace has line breaks of its own, and goes to `globals.logger` as it is.
+ */
+const auditLog = {
+    debug: writeOnOneLine('debug'),
+    verbose: writeOnOneLine('verbose'),
+    info: writeOnOneLine('info'),
+    warn: writeOnOneLine('warn'),
+    error: writeOnOneLine('error'),
+    isLevelEnabled: isLogLevelEnabled,
+};
+
+/**
+ * Makes the function that logs at one level.
+ *
+ * @param {'debug' | 'verbose' | 'info' | 'warn' | 'error'} level The log level.
+ * @returns {(message: string) => void} Logs a message, on one line.
+ */
+function writeOnOneLine(level) {
+    return (message) => globals.logger[level](escapeControlCharacters(message));
+}
+
+/**
+ * Tells whether messages of a level are logged at all.
+ *
+ * @param {string} level The log level.
+ * @returns {boolean} True when they are.
+ */
+function isLogLevelEnabled(level) {
+    return globals.logger.isLevelEnabled(level);
+}
 
 /** Regex matching a UUID in 8-4-4-4-12 hex format (case-insensitive). */
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -1125,7 +1161,7 @@ async function registerAuditEventRoutes(fastify, { apiToken, corsOrigins, rateLi
                         0,
                         Math.floor((now - ipStats.firstAt) / 1000)
                     );
-                    globals.logger.warn(
+                    auditLog.warn(
                         `AUDIT API: HTTP rate limit exceeded ip=${ip} url=${req.url} key=${key} ` +
                             `max=${maxPerMinute}/1m ` +
                             `ipViolations=${ipStats.count} ipFirstViolationAgo=${ipFirstViolationAgo}s ` +
@@ -1134,7 +1170,7 @@ async function registerAuditEventRoutes(fastify, { apiToken, corsOrigins, rateLi
                     );
                     ipStats.lastWarnTs = now;
                 } else {
-                    globals.logger.debug(
+                    auditLog.debug(
                         `AUDIT API: HTTP rate limit exceeded (suppressed) ip=${ip} ` +
                             `ipViolations=${ipStats.count} globalViolations=${rateLimitGlobalStats.count}`
                     );
@@ -1162,7 +1198,7 @@ async function registerAuditEventRoutes(fastify, { apiToken, corsOrigins, rateLi
 
         const token = getBearerToken(request.headers.authorization);
         if (!token || !safeStringEqual(token, apiToken)) {
-            globals.logger.warn(
+            auditLog.warn(
                 `AUDIT API: Unauthorized request ip=${request.ip} method=${request.method} url=${request.url}`
             );
             return buildAuditResponse(reply, 401, 'dropped', 'Unauthorized');
@@ -1172,7 +1208,7 @@ async function registerAuditEventRoutes(fastify, { apiToken, corsOrigins, rateLi
     // Auth hook (simple token + CORS)
     fastify.addHook('preHandler', auditEventAuthPreHandler);
 
-    const handlers = createTypeHandlers(globals.logger);
+    const handlers = createTypeHandlers(auditLog);
     const { validatePayloadByType } = createPayloadValidators();
     /** @type {Map<string, { lastWarnTs: number, suppressedCount: number, lastSeenTs: number }>} */
     const missingAuditQsVersionWarnState = new Map();
@@ -1212,7 +1248,7 @@ async function registerAuditEventRoutes(fastify, { apiToken, corsOrigins, rateLi
             : undefined;
         if (!validator) {
             debugLog(
-                globals.logger,
+                auditLog,
                 `AUDIT API: Payload validation skipped type=${envelope?.type} eventId=${envelope?.eventId} reason=no-validator`
             );
             return { valid: true };
@@ -1220,20 +1256,20 @@ async function registerAuditEventRoutes(fastify, { apiToken, corsOrigins, rateLi
 
         const ok = validator(envelope?.payload);
         if (!ok) {
-            globals.logger.warn(
+            auditLog.warn(
                 `AUDIT API: Payload validation failed type=${envelope?.type} eventId=${envelope?.eventId} errors=${JSON.stringify(
                     validator.errors
                 )}`
             );
-            if (globals.logger.isLevelEnabled('debug')) {
-                globals.logger.debug(
+            if (auditLog.isLevelEnabled('debug')) {
+                auditLog.debug(
                     `AUDIT API: Full invalid payload: ${JSON.stringify(envelope?.payload)}`
                 );
             }
             return { valid: false, errors: validator.errors };
         }
         debugLog(
-            globals.logger,
+            auditLog,
             `AUDIT API: Payload validation passed type=${envelope?.type} eventId=${envelope?.eventId}`
         );
         return { valid: true };
@@ -1254,14 +1290,12 @@ async function registerAuditEventRoutes(fastify, { apiToken, corsOrigins, rateLi
         let extras = {};
 
         // Debug log the full incoming payload for all event types
-        globals.logger.debug(
+        auditLog.debug(
             `AUDIT API: Processing envelope type=${envelope.type} eventId=${envelope.eventId} ip=${requestContext.ip}`
         );
-        globals.logger.debug(
-            `AUDIT API: Full envelope payload: ${JSON.stringify(envelope.payload)}`
-        );
+        auditLog.debug(`AUDIT API: Full envelope payload: ${JSON.stringify(envelope.payload)}`);
         debugLog(
-            globals.logger,
+            auditLog,
             `AUDIT API: Handler dispatch type=${envelope.type} eventId=${envelope.eventId} handlerFound=${
                 handler ? 'true' : 'false'
             } payloadKeys=${summarizeKeysForDebug(envelope.payload)} eventKeys=${summarizeKeysForDebug(
@@ -1275,29 +1309,29 @@ async function registerAuditEventRoutes(fastify, { apiToken, corsOrigins, rateLi
                 extras = handlerResult;
             }
             debugLog(
-                globals.logger,
+                auditLog,
                 `AUDIT API: Handler completed type=${envelope.type} eventId=${envelope.eventId} extrasKeys=${summarizeKeysForDebug(
                     extras
                 )}`
             );
         } else {
             verboseLog(
-                globals.logger,
+                auditLog,
                 `AUDIT API: Received audit event type=${envelope.type} eventId=${envelope.eventId} ip=${requestContext.ip}`
             );
             // Log full envelope at debug only — it may contain PII (userAgent, userId, appName, etc.)
-            globals.logger.debug(`AUDIT API: Full envelope: ${JSON.stringify(envelope)}`);
+            auditLog.debug(`AUDIT API: Full envelope: ${JSON.stringify(envelope)}`);
         }
 
         debugLog(
-            globals.logger,
+            auditLog,
             `AUDIT API: Writing audit event to destinations type=${envelope.type} eventId=${envelope.eventId} extrasKeys=${summarizeKeysForDebug(
                 extras
             )}`
         );
         await writeAuditEventToDestinations(envelope, extras);
         debugLog(
-            globals.logger,
+            auditLog,
             `AUDIT API: Finished writing audit event to destinations type=${envelope.type} eventId=${envelope.eventId}`
         );
     }
@@ -1325,13 +1359,13 @@ async function registerAuditEventRoutes(fastify, { apiToken, corsOrigins, rateLi
             lastSeenTs: now,
         };
 
-        globals.logger.debug(
+        auditLog.debug(
             `AUDIT API: Received audit event without version info type=${eventType} eventId=${eventId} ip=${sourceIp} butlerSosVersion=${butlerSosVersion}. Consider upgrading Audit.qs to a version that sends the X-Audit-QS-Version header.`
         );
 
         if (now - state.lastWarnTs >= MISSING_AUDIT_QS_WARN_WINDOW_MS) {
             const missingVersionCount = state.suppressedCount + 1;
-            globals.logger.warn(
+            auditLog.warn(
                 `AUDIT API: Received audit event(s) without version info type=${eventType} eventId=${eventId} ip=${sourceIp} butlerSosVersion=${butlerSosVersion} missingVersionCount=${missingVersionCount} windowSeconds=60. Individual events are logged at DEBUG level.`
             );
             missingAuditQsVersionWarnState.set(sourceIp, {
@@ -1369,7 +1403,7 @@ async function registerAuditEventRoutes(fastify, { apiToken, corsOrigins, rateLi
         };
 
         debugLog(
-            globals.logger,
+            auditLog,
             `AUDIT API: Received POST /api/v1/audit-event type=${envelope?.type} eventId=${envelope?.eventId} correlationId=${
                 envelope?.correlationId || 'n/a'
             } ip=${request.ip} origin=${request.headers.origin || 'n/a'} queueManager=${
@@ -1382,13 +1416,11 @@ async function registerAuditEventRoutes(fastify, { apiToken, corsOrigins, rateLi
         const { valid: constraintsValid, reasons: constraintReasons } =
             validateEnvelopeConstraints(envelope);
         if (!constraintsValid) {
-            globals.logger.warn(
+            auditLog.warn(
                 `AUDIT API: Dropped audit event - constraint violations: ${constraintReasons.join('; ')} [eventId=${envelope?.eventId ?? 'n/a'} type=${envelope?.type ?? 'n/a'}]`
             );
-            if (globals.logger.isLevelEnabled('debug')) {
-                globals.logger.debug(
-                    `AUDIT API: Full invalid envelope: ${JSON.stringify(envelope)}`
-                );
+            if (auditLog.isLevelEnabled('debug')) {
+                auditLog.debug(`AUDIT API: Full invalid envelope: ${JSON.stringify(envelope)}`);
             }
             return buildAuditResponse(reply, 422, 'dropped', 'One or more constraint violations', {
                 errors: constraintReasons.map((r) => ({ message: r })),
@@ -1407,7 +1439,7 @@ async function registerAuditEventRoutes(fastify, { apiToken, corsOrigins, rateLi
         const compatResult = checkCompatibility(butlerSosVersion, auditQsVersion);
 
         if (auditQsVersion && !compatResult.compatible) {
-            globals.logger.warn(
+            auditLog.warn(
                 `AUDIT API: Dropped audit event from incompatible Audit.qs version type=${envelope?.type} eventId=${envelope?.eventId} ip=${request.ip} butlerSosVersion=${butlerSosVersion} auditQsVersion=${auditQsVersion} message=${compatResult.message}`
             );
             return buildAuditResponse(reply, 422, 'dropped', 'Incompatible Audit.qs version', {
@@ -1431,7 +1463,7 @@ async function registerAuditEventRoutes(fastify, { apiToken, corsOrigins, rateLi
         const payloadResult = validatePayload(envelope);
         if (!payloadResult.valid) {
             debugLog(
-                globals.logger,
+                auditLog,
                 `AUDIT API: Rejected audit event due to payload validation failure type=${envelope?.type} eventId=${envelope?.eventId}`
             );
             return buildAuditResponse(reply, 422, 'dropped', 'Payload validation failed', {
@@ -1446,12 +1478,12 @@ async function registerAuditEventRoutes(fastify, { apiToken, corsOrigins, rateLi
                 // Drop on rate limit
                 const rateLimitOk = queueManager.checkRateLimit();
                 debugLog(
-                    globals.logger,
+                    auditLog,
                     `AUDIT API: Queue rate-limit check type=${envelope.type} eventId=${envelope.eventId} allowed=${rateLimitOk}`
                 );
                 if (!rateLimitOk) {
                     await queueManager.handleRateLimitDrop();
-                    globals.logger.warn(
+                    auditLog.warn(
                         `AUDIT API: Dropped audit event due to queue rate limit type=${envelope.type} eventId=${envelope.eventId} ip=${request.ip}`
                     );
                     return buildAuditResponse(reply, 429, 'dropped', 'Rate limit exceeded', {
@@ -1464,12 +1496,12 @@ async function registerAuditEventRoutes(fastify, { apiToken, corsOrigins, rateLi
                 });
 
                 debugLog(
-                    globals.logger,
+                    auditLog,
                     `AUDIT API: Queue add result type=${envelope.type} eventId=${envelope.eventId} queued=${queued}`
                 );
 
                 if (!queued) {
-                    globals.logger.warn(
+                    auditLog.warn(
                         `AUDIT API: Dropped audit event due to full queue type=${envelope.type} eventId=${envelope.eventId} ip=${request.ip}`
                     );
                     return buildAuditResponse(reply, 503, 'dropped', 'Event queue is full');
@@ -1491,7 +1523,7 @@ async function registerAuditEventRoutes(fastify, { apiToken, corsOrigins, rateLi
 
         try {
             debugLog(
-                globals.logger,
+                auditLog,
                 `AUDIT API: Processing audit event inline type=${envelope.type} eventId=${envelope.eventId}`
             );
             await processAuditEventEnvelope(envelope, requestContext);
@@ -1521,22 +1553,22 @@ async function registerAuditEventRoutes(fastify, { apiToken, corsOrigins, rateLi
         const butlerSosVersion = globals.appVersion;
 
         debugLog(
-            globals.logger,
+            auditLog,
             `AUDIT API: test-connection request ip=${request.ip} origin=${request.headers.origin || 'n/a'} auditQsVersion=${auditQsVersion || 'n/a'}`
         );
 
         const compatResult = checkCompatibility(butlerSosVersion, auditQsVersion);
 
         if (compatResult.compatible) {
-            globals.logger.info(
+            auditLog.info(
                 `AUDIT API: Connection test successful ip=${request.ip} origin=${request.headers.origin || 'n/a'} butlerSosVersion=${butlerSosVersion} auditQsVersion=${auditQsVersion || 'n/a'}`
             );
         } else if (auditQsVersion) {
-            globals.logger.warn(
+            auditLog.warn(
                 `AUDIT API: Connection test from incompatible Audit.qs version ip=${request.ip} origin=${request.headers.origin || 'n/a'} butlerSosVersion=${butlerSosVersion} auditQsVersion=${auditQsVersion} message=${compatResult.message}`
             );
         } else {
-            globals.logger.warn(
+            auditLog.warn(
                 `AUDIT API: Connection test without Audit.qs version info ip=${request.ip} origin=${request.headers.origin || 'n/a'} butlerSosVersion=${butlerSosVersion}. Consider upgrading Audit.qs to a version that sends the X-Audit-QS-Version header.`
             );
         }
@@ -1578,7 +1610,7 @@ function warnIfRateLimitsLookInconsistent({ httpMaxPerMinute, queueMaxPerMinute 
         return;
     }
     if (queueMaxPerMinute > httpMaxPerMinute) {
-        globals.logger.warn(
+        auditLog.warn(
             `AUDIT API: auditEvents.queue.rateLimit.maxMessagesPerMinute (${queueMaxPerMinute}) ` +
                 `is higher than auditEvents.rateLimit.maxPerMinute (${httpMaxPerMinute}). ` +
                 'In a single-client deployment, the queue limit is unreachable because the HTTP rate limit runs first; ' +
@@ -1587,7 +1619,7 @@ function warnIfRateLimitsLookInconsistent({ httpMaxPerMinute, queueMaxPerMinute 
         return;
     }
     if (queueMaxPerMinute > 0 && queueMaxPerMinute < httpMaxPerMinute / 2) {
-        globals.logger.warn(
+        auditLog.warn(
             `AUDIT API: auditEvents.queue.rateLimit.maxMessagesPerMinute (${queueMaxPerMinute}) ` +
                 `is less than half of auditEvents.rateLimit.maxPerMinute (${httpMaxPerMinute}). ` +
                 'The queue limit will be the effective ceiling for accepted events; ' +
@@ -1621,10 +1653,10 @@ export async function setupAuditEventsApiServer() {
             globals.config.has('Butler-SOS.auditEvents.enable') &&
             globals.config.get('Butler-SOS.auditEvents.enable') === true;
 
-        debugLog(globals.logger, `AUDIT API: setup enabled=${enabled}`);
+        debugLog(auditLog, `AUDIT API: setup enabled=${enabled}`);
 
         if (!enabled) {
-            globals.logger.info('AUDIT API: Audit events API is disabled.');
+            auditLog.info('AUDIT API: Audit events API is disabled.');
             return;
         }
 
@@ -1634,7 +1666,7 @@ export async function setupAuditEventsApiServer() {
         const httpsOptions = loadAuditEventsTlsOptions(tlsConfig);
 
         debugLog(
-            globals.logger,
+            auditLog,
             `AUDIT API: setup TLS enabled=${Boolean(httpsOptions)} tlsConfigPresent=${Boolean(
                 tlsConfig
             )}`
@@ -1643,9 +1675,9 @@ export async function setupAuditEventsApiServer() {
         if (httpsOptions) {
             const secureTlsVersions = ['TLSv1.2', 'TLSv1.3'];
             const effectiveMinVersion = httpsOptions.minVersion || tls.DEFAULT_MIN_VERSION;
-            globals.logger.info(`AUDIT API: TLS minimum version: ${effectiveMinVersion}`);
+            auditLog.info(`AUDIT API: TLS minimum version: ${effectiveMinVersion}`);
             if (!secureTlsVersions.includes(effectiveMinVersion)) {
-                globals.logger.warn(
+                auditLog.warn(
                     `AUDIT API: TLS minVersion "${effectiveMinVersion}" is below TLS 1.2 — consider upgrading to TLSv1.2 or TLSv1.3.`
                 );
             }
@@ -1669,7 +1701,7 @@ export async function setupAuditEventsApiServer() {
         const rateLimitOpts = globals.config.get('Butler-SOS.auditEvents.rateLimit');
 
         debugLog(
-            globals.logger,
+            auditLog,
             `AUDIT API: setup route config apiTokenConfigured=${Boolean(apiToken)} corsOrigins=${
                 Array.isArray(corsOrigins) ? corsOrigins.length : 'n/a'
             } rateLimit=${JSON.stringify(rateLimitOpts)} fastifyLogLevel=${auditServer.log.level}`
@@ -1704,11 +1736,11 @@ export async function setupAuditEventsApiServer() {
                     message: v.message,
                     params: v.params,
                 }));
-                globals.logger.warn(
+                auditLog.warn(
                     `AUDIT API: Fastify schema validation failed for ip=${request.ip} errors=${JSON.stringify(validationErrors)}`
                 );
-                if (globals.logger.isLevelEnabled('debug')) {
-                    globals.logger.debug(
+                if (auditLog.isLevelEnabled('debug')) {
+                    auditLog.debug(
                         `AUDIT API: Full invalid envelope: ${JSON.stringify(request.body)}`
                     );
                 }
@@ -1754,11 +1786,9 @@ export async function setupAuditEventsApiServer() {
         auditEventsApiServer = auditServer;
 
         const scheme = httpsOptions ? 'https' : 'http';
-        globals.logger.info(
-            `AUDIT API: Listening on ${scheme}://${host}:${port}/api/v1/audit-event`
-        );
+        auditLog.info(`AUDIT API: Listening on ${scheme}://${host}:${port}/api/v1/audit-event`);
         if (!apiToken) {
-            globals.logger.warn(
+            auditLog.warn(
                 'AUDIT API: No apiToken configured. This is not recommended; set Butler-SOS.auditEvents.apiToken.'
             );
         }
@@ -1782,7 +1812,7 @@ export async function stopAuditEventsApiServer() {
     auditEventsApiServer = null;
     if (server) {
         await server.close();
-        globals.logger.info('AUDIT API: Stopped');
+        auditLog.info('AUDIT API: Stopped');
     }
 }
 
