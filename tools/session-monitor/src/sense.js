@@ -1,6 +1,10 @@
 import fs from 'node:fs';
 import https from 'node:https';
 import crypto from 'node:crypto';
+import { hashSessionIdsInText } from './session-id.js';
+
+/** The reads that return session IDs: a proxy's sessions, and the licence usage records. */
+const RETURNS_SESSION_IDS = /^\/qps\/(?:.*\/)?session$|^\/qrs\/license\/\w+usage\//;
 
 /**
  * Minimal client for the Qlik Sense Repository (QRS) and Proxy (QPS) APIs using client certificates.
@@ -47,15 +51,24 @@ export class SenseClient {
     }
 
     /**
-     * Sends a request and parses a JSON reply, if there is one.
+     * Sends a request and parses a JSON reply, if there is one. Errors are printed and shown on the
+     * page, so the session IDs in them, from the path or from Sense's answer, are hashed. An ID need
+     * not be a GUID, so what Sense answered to a read of session IDs is left out.
      *
      * @param {'GET' | 'DELETE'} method HTTP method.
      * @param {string} host Host name.
      * @param {number} port Port (4242 QRS, 4243 QPS).
      * @param {string} path Path including any query string, without the xrfkey.
+     * @param {string} [sessionId] The session in the path, if there is one.
      * @returns {Promise<any>} Parsed JSON body, or null for an empty one.
      */
-    request(method, host, port, path) {
+    request(method, host, port, path, sessionId) {
+        const hashed = (text) => hashSessionIdsInText(text, sessionId);
+        const shownPath = hashed(path);
+        const shownReply = (text) =>
+            method === 'GET' && RETURNS_SESSION_IDS.test(path)
+                ? ''
+                : ` ${hashed(text).slice(0, 200)}`;
         const sep = path.includes('?') ? '&' : '?';
         const fullPath = `${encodeURI(path).replace(/'/g, '%27')}${sep}xrfkey=${this.xrf}`;
         return new Promise((resolve, reject) => {
@@ -83,30 +96,31 @@ export class SenseClient {
                     // A connection that breaks mid-body emits 'error' without 'end'.
                     res.on('error', reject);
                     res.on('aborted', () =>
-                        reject(new Error(`${method} ${path}: response aborted`))
+                        reject(new Error(`${method} ${shownPath}: response aborted`))
                     );
                     res.on('end', () => {
                         const text = Buffer.concat(chunks).toString('utf8');
                         if (res.statusCode < 200 || res.statusCode > 299) {
                             reject(
                                 new Error(
-                                    `${method} https://${host}:${port}${path} -> ${res.statusCode} ${text.slice(0, 200)}`
+                                    `${method} https://${host}:${port}${shownPath} -> ${res.statusCode}${shownReply(text)}`
                                 )
                             );
                             return;
                         }
                         try {
                             resolve(text ? JSON.parse(text) : null);
-                        } catch (err) {
+                        } catch {
                             // A DELETE may answer with something that isn't JSON; it still worked.
                             if (method === 'DELETE') resolve(null);
-                            else reject(new Error(`GET ${path}: invalid JSON (${err.message})`));
+                            // The parser's own message can quote part of the answer: left out.
+                            else reject(new Error(`GET ${shownPath}: invalid JSON`));
                         }
                     });
                 }
             );
             req.on('timeout', () =>
-                req.destroy(new Error(`${method} https://${host}:${port}${path} timed out`))
+                req.destroy(new Error(`${method} https://${host}:${port}${shownPath} timed out`))
             );
             req.on('error', reject);
             req.end();
@@ -139,7 +153,7 @@ export class SenseClient {
      */
     endSession(host, port, prefix, sessionId) {
         const vp = prefix ? `/${prefix}` : '';
-        return this.request('DELETE', host, port, `/qps${vp}/session/${sessionId}`);
+        return this.request('DELETE', host, port, `/qps${vp}/session/${sessionId}`, sessionId);
     }
 
     close() {

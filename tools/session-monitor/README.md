@@ -239,13 +239,40 @@ change it.
   refuses requests that come through a reverse proxy, a different host name or another website.
 - **Only sessions it can see.** End works on the sessions in the monitor's own list, on the proxy and
   virtual proxy where it found them. It can't be pointed at anything else.
-- **Every End is logged** on the console: the time, the session id, the user, and the proxy and
-  virtual proxy.
+- **Every End is logged** on the console: the time, the [hash of the session id](#session-ids-are-shown-as-a-hash),
+  the user, and the proxy and virtual proxy.
 - **Nothing else changes.** No other write reaches Sense, and without the option there's no End
   button and no way to end a session from the page at all.
 
 To end every session of one user on a virtual proxy at once, use the QMC or the Proxy API's
 `DELETE /qps/{virtual proxy}/user/{directory}/{user id}`; this tool doesn't do that.
+
+## Session ids are shown as a hash
+
+While a session is open, its id works as the user's session cookie: anyone who has it can act as that
+user. The monitor therefore never gives an id out. The page, the console, the webhook and MQTT get a
+**hash** instead, 16 characters computed from the id that can't be turned back into it. In the webhook's
+and MQTT's messages about refused sessions it is the value of `sessionId`.
+
+A session keeps the same hash for as long as it exists. It is also the hash that Butler SOS uses from
+the version after 15.8.0, so a session can be looked up there with it.
+
+To find a session whose id you have, for example from a log in Sense, compute the hash: the first 16
+characters of the id's SHA-256 checksum, in lower case. On Linux (on macOS, use `shasum -a 256` in
+place of `sha256sum`):
+
+```bash
+printf '%s' 'aaaaaaaa-1111-4222-8333-444444444444' | sha256sum | cut -c1-16    # 5ef00c0fb4d39eda
+```
+
+In PowerShell:
+
+```powershell
+$id = 'aaaaaaaa-1111-4222-8333-444444444444'
+$bytes = [System.Text.Encoding]::UTF8.GetBytes($id)
+$hash = [System.Security.Cryptography.SHA256]::Create().ComputeHash($bytes)
+-join ($hash[0..7] | ForEach-Object { $_.ToString('x2') })    # 5ef00c0fb4d39eda
+```
 
 ## Showing the page to others
 
