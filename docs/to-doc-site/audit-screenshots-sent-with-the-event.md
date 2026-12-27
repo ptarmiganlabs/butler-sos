@@ -96,6 +96,7 @@ again with the image, for a few minutes.
 | 413         | `The image is larger than 5242880 bytes`    | The image is above the limit.                                                   |
 | 422         | `The image is not a PNG`                    | Something other than a screenshot was sent, or the image was damaged.           |
 | 503         | `Too many images waiting`                   | Images arrive faster than they can be stored. Check the disk they are saved to. |
+| 503         | `Butler SOS is stopping`                    | The upload ended while Butler SOS was being stopped or restarted.               |
 
 For example:
 

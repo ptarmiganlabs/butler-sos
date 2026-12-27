@@ -999,6 +999,44 @@ describe('uploads that are arriving', () => {
         expect(httpServer.requestTimeout).toBe(60_000);
     });
 
+    test('are refused when they end while Butler SOS is stopping, and taken after a restart', async () => {
+        const queue = heldQueue();
+        mockGlobals.auditEventsQueueManager = queue;
+        await start();
+        const envelope = envelopeOf();
+        const form = new FormData();
+        form.append('envelope', JSON.stringify(envelope));
+        form.append('image', new Blob([png(4, 4)]), 'capture.png');
+        const upload = new Response(form);
+        const body = Buffer.from(await upload.arrayBuffer());
+        const socket = net.connect(Number(new URL(base).port), '127.0.0.1');
+        let answer = '';
+        socket.on('data', (data) => {
+            answer += data;
+        });
+        socket.write(
+            'POST /api/v1/audit-event-image HTTP/1.1\r\nHost: x\r\nX-Audit-QS-Version: 0.7.0\r\n' +
+                `Content-Type: ${upload.headers.get('content-type')}\r\n` +
+                `Content-Length: ${body.length}\r\n\r\n`
+        );
+        socket.write(body.subarray(0, 100));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+
+        const stopped = stopAuditEventsApiServer();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        socket.write(body.subarray(100));
+
+        expect(await eventually(async () => answer.includes('Butler SOS is stopping'))).toBe(true);
+        expect(answer).toMatch(/^HTTP\/1\.1 503 /);
+        expect(queue.waiting).toHaveLength(0);
+        socket.destroy();
+        await stopped;
+
+        await start();
+        expect((await sendImage(envelope, png(4, 4))).status).toBe(202);
+        expect(queue.waiting).toHaveLength(1);
+    });
+
     test.each([
         ['ends early', (socket) => socket.end()],
         ['is torn down', (socket) => socket.resetAndDestroy()],

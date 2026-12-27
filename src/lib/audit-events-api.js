@@ -1195,6 +1195,13 @@ async function registerAuditEventRoutes(fastify, { apiToken, corsOrigins, rateLi
     // CORS (browser calls)
     await fastify.register(FastifyCors, buildCorsOptions(corsOrigins));
 
+    // A request that is still arriving when the server closes is not cut off. It can end after the
+    // stop has emptied the queue for the last time.
+    let isClosing = false;
+    fastify.addHook('preClose', async () => {
+        isClosing = true;
+    });
+
     // Per-source-IP rate-limit violation tracking. In-memory only; cleared on Butler SOS restart.
     /** @type {Map<string, { count: number, firstAt: number, lastAt: number, lastWarnTs: number }>} */
     const rateLimitViolationState = new Map();
@@ -1695,6 +1702,16 @@ async function registerAuditEventRoutes(fastify, { apiToken, corsOrigins, rateLi
         // If queue manager is available, enqueue processing and return quickly.
         const queueManager = globals.auditEventsQueueManager;
         if (queueManager) {
+            // Nothing may be left to process it, so the sender must not hear that it was taken.
+            // Audit.qs sends an event again after a 503.
+            if (isClosing) {
+                const reason = 'Butler SOS is stopping';
+                auditLog.warn(
+                    `AUDIT API: Dropped audit event - ${reason} type=${envelope.type} eventId=${envelope.eventId} ip=${request.ip}`
+                );
+                return buildAuditResponse(reply, 503, 'dropped', reason);
+            }
+
             try {
                 // Drop on rate limit
                 const rateLimitOk = queueManager.checkRateLimit();
