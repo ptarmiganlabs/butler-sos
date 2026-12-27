@@ -137,7 +137,8 @@ describe('InfluxDB v2 proxy-session points', () => {
             });
         }
         expect(tagsOf(lines[2])).toMatchObject({
-            user_session_id: 'sess-1',
+            // The hash of 'sess-1': the ID itself works as the user's session cookie (#1696)
+            user_session_id: 'abe633f3a47a2758',
             user_session_user_directory: 'CORP',
             user_session_user_id: 'anna',
         });

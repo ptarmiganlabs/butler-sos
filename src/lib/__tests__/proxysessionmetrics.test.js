@@ -372,6 +372,25 @@ describe('proxysessionmetrics', () => {
             jest.useRealTimers();
         });
 
+        test('logs the servers with the names of their headers, not the values', () => {
+            jest.useFakeTimers();
+            const servers = globals.serverList;
+            globals.serverList = [
+                { serverName: 'server1', headers: { 'X-Sales-User': 'MADE-UP-VALUE' } },
+            ];
+
+            setupUserSessionsTimer();
+
+            globals.serverList = servers;
+            jest.useRealTimers();
+            const line = globals.logger.debug.mock.calls
+                .map(([text]) => text)
+                .find((text) => text.includes('Monitor user sessions for these servers'));
+            expect(line).toContain('server1');
+            expect(line).toContain('X-Sales-User');
+            expect(line).not.toContain('MADE-UP-VALUE');
+        });
+
         test('should prevent overlapping executions', async () => {
             jest.useFakeTimers();
 

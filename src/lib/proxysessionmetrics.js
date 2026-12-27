@@ -15,11 +15,13 @@ import { postProxySessionsToNewRelic } from './post-to-new-relic.js';
 import { applyTagsToPoint3, validateUnsignedField } from './influxdb/shared/utils.js';
 import { postUserSessionsToMQTT } from './post-to-mqtt.js';
 import { getServerTags } from './servertags.js';
+import { serverForLog } from './serverheaders.js';
 import { saveUserSessionMetricsToPrometheus } from './prom-client.js';
 import { getCertificates, createCertificateOptions } from './cert-utils.js';
 import { logError } from './log-error.js';
 import { startIntervalTask } from './util/interval-task.js';
 import { trackWrite } from './util/pending-writes.js';
+import { hashSessionId, sessionsToJson } from './session-id-hash.js';
 
 /** The running user session poller, if there is one. */
 let userSessionsTask = null;
@@ -196,14 +198,18 @@ function prepUserSessionMetrics(serverName, host, virtualProxy, body, tags) {
 
                 if (includeUser === true) {
                     globals.logger.debug(
-                        `PROXY SESSIONS: User session: Body item: ${JSON.stringify(bodyItem)}`
+                        `PROXY SESSIONS: User session: Body item: ${sessionsToJson(bodyItem)}`
                     );
+
+                    // The session's ID works as its user's session cookie, so only a hash of it is
+                    // stored
+                    const sessionIdHash = hashSessionId(bodyItem.SessionId);
 
                     // InfluxDB specific.
                     // Add InfluxDB datapoints
                     const influxTags = { ...userProxySessionsData.tags };
                     // Add extra tags for this body item
-                    influxTags.user_session_id = bodyItem.SessionId;
+                    influxTags.user_session_id = sessionIdHash;
                     influxTags.user_session_user_directory = bodyItem.UserDirectory;
                     influxTags.user_session_user_id = bodyItem.UserId;
 
@@ -215,7 +221,7 @@ function prepUserSessionMetrics(serverName, host, virtualProxy, body, tags) {
                             tags: influxTags,
                             fields: {
                                 // attributes: bodyItem.Attributes,
-                                session_id: bodyItem.SessionId,
+                                session_id: sessionIdHash,
                                 user_directory: bodyItem.UserDirectory,
                                 user_id: bodyItem.UserId,
                             },
@@ -226,7 +232,7 @@ function prepUserSessionMetrics(serverName, host, virtualProxy, body, tags) {
                         // session tags, as v1 writes them
                         sessionDatapoint = tagPointV2(
                             new Point('user_session_details')
-                                .stringField('session_id', bodyItem.SessionId)
+                                .stringField('session_id', sessionIdHash)
                                 .stringField('user_directory', bodyItem.UserDirectory)
                                 .stringField('user_id', bodyItem.UserId),
                             influxTags
@@ -234,14 +240,14 @@ function prepUserSessionMetrics(serverName, host, virtualProxy, body, tags) {
                     } else if (globals.config.get('Butler-SOS.influxdbConfig.version') === 3) {
                         // Create data point for InfluxDB v3
                         sessionDatapoint = new Point3('user_session_details')
-                            .setStringField('session_id', bodyItem.SessionId)
+                            .setStringField('session_id', sessionIdHash)
                             .setStringField('user_directory', bodyItem.UserDirectory)
                             .setStringField('user_id', bodyItem.UserId);
                         // Apply all tags including server tags and session-specific tags
                         applyTagsToPoint3(sessionDatapoint, userProxySessionsData.tags);
                         // Add individual session tags
                         sessionDatapoint
-                            .setTag('user_session_id', bodyItem.SessionId)
+                            .setTag('user_session_id', sessionIdHash)
                             .setTag('user_session_user_directory', bodyItem.UserDirectory)
                             .setTag('user_session_user_id', bodyItem.UserId);
                     }
@@ -332,11 +338,7 @@ export async function getProxySessionStatsFromSense(
 
         if (response.status === 200) {
             globals.logger.debug(
-                `PROXY SESSIONS: Body from ${response.config.url}: ${JSON.stringify(
-                    response.data,
-                    null,
-                    2
-                )}`
+                `PROXY SESSIONS: Body from ${response.config.url}: ${sessionsToJson(response.data, 2)}`
             );
 
             // Post to MQTT
@@ -348,7 +350,7 @@ export async function getProxySessionStatsFromSense(
                         host.split(':')[0],
                         // response.request._headers.xvirtualproxy,
                         virtualProxy,
-                        JSON.stringify(response.data, null, 2)
+                        sessionsToJson(response.data, 2)
                     ),
                     'MQTT'
                 );
@@ -429,7 +431,7 @@ export function setupUserSessionsTimer() {
 
     globals.logger.debug(
         `PROXY SESSIONS: Monitor user sessions for these servers/virtual proxies: ${JSON.stringify(
-            globals.serverList,
+            globals.serverList.map(serverForLog),
             null,
             2
         )}`

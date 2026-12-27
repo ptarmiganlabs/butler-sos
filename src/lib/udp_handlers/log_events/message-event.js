@@ -5,7 +5,9 @@ import { postLogEventToMQTT } from '../../post-to-mqtt.js';
 import { categoriseLogEvent } from '../../log-event-categorise.js';
 import { logError } from '../../log-error.js';
 import { sanitizeField } from '../../udp-queue-manager.js';
+import { hashSessionIdsInText } from '../../session-id-hash.js';
 import { publishToDestinations } from '../utils/event-publisher.js';
+import { hashProxySessionIdPart } from './utils/common-utils.js';
 
 // Import handlers for different log event sources
 import { processEngineEvent } from './handlers/engine-handler.js';
@@ -28,16 +30,23 @@ import { processQixPerfEvent } from './handlers/qix-perf-handler.js';
  * Each log event type is processed by a specialized handler function, then categorized
  * (if enabled), and finally forwarded to configured destinations (MQTT, InfluxDB, New Relic).
  *
+ * Proxy session IDs work as the users' session cookies, so they are hashed before anything is
+ * logged or forwarded: in the texts here, and the proxy session ID field in its handlers.
+ *
  * @param {Buffer} message - The raw UDP message buffer containing the log event
  * @param {object} _remote - Information about the remote sender (unused in this handler)
  * @returns {Promise<void>} A promise that resolves when processing is complete
  */
 export async function messageEventHandler(message, _remote) {
     try {
-        globals.logger.silly(`LOG EVENT (raw): ${message.toString()}`);
-
         // Parse the message
-        const msgParts = message.toString().split(';');
+        const msgParts = hashSessionIdsInText(message.toString()).split(';');
+
+        // The proxy session ID field is hashed for this line, so only when the line is written
+        if (globals.logger.isLevelEnabled('silly')) {
+            const parts = hashProxySessionIdPart(msgParts, { forLogLine: true });
+            globals.logger.silly(`LOG EVENT (raw): ${parts.join(';')}`);
+        }
 
         // Check if any of the log event sources are enabled in the configuration
         if (
