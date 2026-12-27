@@ -6,9 +6,9 @@ are usually there to get past an authenticating proxy or gateway, so their value
 passwords, API keys or tokens.
 
 At `debug` log level, Butler SOS used to write those header values to its log, in full, on every
-health check, and once more at startup when Prometheus is enabled. It no longer does. The log now
-shows only the **names** of the headers. The values are still sent with every request, exactly as
-before.
+health check, and once more at startup when Prometheus or user session monitoring is enabled. It no
+longer does. The log now shows only the **names** of the headers. The values are still sent with
+every request, exactly as before.
 
 ---
 
@@ -25,11 +25,15 @@ All three of these must be true:
    appeared in the console output, which a Windows service wrapper, Docker or a log collector may
    have captured.
 
-Affected versions: Butler SOS **9.10.0 to 15.6.0**, the versions that have custom headers. The fix
-is in 15.6.1.
+Affected versions: Butler SOS **9.10.0 to 15.8.0**. The fix came in two steps:
 
-At `debug` level these lines are written on every health check of every server, so a debug log
-from a busy installation can hold the values thousands of times.
+- **Up to 15.6.0**, the values were written on every health check of every server, so a debug log
+  from a busy installation can hold them thousands of times. 15.6.1 fixed these lines, and the line
+  that Prometheus adds at startup.
+- **15.6.1 to 15.8.0** still wrote the values in one line, when Butler SOS started or reloaded its
+  config with user session monitoring enabled (`Butler-SOS.userSessions.enableSessionExtract`). It
+  begins with `PROXY SESSIONS: Monitor user sessions for these servers/virtual proxies`. Earlier
+  versions wrote it too. The first release after 15.8.0 fixes it.
 
 ---
 
@@ -54,7 +58,9 @@ debug: HEALTH: Found header: Authorization
 ```
 
 When Prometheus is enabled, the `PROM: Server details:` line written at startup changes the same
-way: it lists the header names in place of the headers.
+way: it lists the header names in place of the headers. So does the line that begins with
+`PROXY SESSIONS: Monitor user sessions for these servers/virtual proxies`, from the first release
+after 15.8.0. It shows the whole server list, spread over several lines in the log.
 
 The `SERVERHEADERS: Found header` line used to show the header's value twice where its name was
 meant. It now shows the name.
@@ -69,7 +75,8 @@ The config visualisation page already masked these values when
 1. **Check whether your logs hold header values.** Search the log directory, and any place your
    logs were copied to, for `Server details:`, `SERVERHEADERS: Found header`,
    `HEALTH: Found header` and `Additional headers for server`. Read a hit: if it shows a value
-   after the header name, that value was logged.
+   after the header name, that value was logged. Search for `PROXY SESSIONS: Monitor user sessions`
+   too. There, the values are in the lines that follow, after `"headers"`.
 2. **Replace the values that are credentials.** If a header holds a password, API key or token,
    create a new one where it comes from (the proxy, gateway or service that checks it), put it in
    the Butler SOS config file, restart Butler SOS, and check that health data still arrives. Then

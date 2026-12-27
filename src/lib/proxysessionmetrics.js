@@ -15,6 +15,7 @@ import { postProxySessionsToNewRelic } from './post-to-new-relic.js';
 import { applyTagsToPoint3, validateUnsignedField } from './influxdb/shared/utils.js';
 import { postUserSessionsToMQTT } from './post-to-mqtt.js';
 import { getServerTags } from './servertags.js';
+import { serverForLog } from './serverheaders.js';
 import { saveUserSessionMetricsToPrometheus } from './prom-client.js';
 import { getCertificates, createCertificateOptions } from './cert-utils.js';
 import { logError } from './log-error.js';
@@ -429,7 +430,7 @@ export function setupUserSessionsTimer() {
 
     globals.logger.debug(
         `PROXY SESSIONS: Monitor user sessions for these servers/virtual proxies: ${JSON.stringify(
-            globals.serverList,
+            globals.serverList.map(serverForLog),
             null,
             2
         )}`
