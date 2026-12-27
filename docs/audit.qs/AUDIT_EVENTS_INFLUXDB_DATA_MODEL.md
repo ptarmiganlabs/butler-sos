@@ -98,7 +98,7 @@ Fields are not indexed in InfluxDB. Butler SOS writes only fields that have a us
 | `dataStateId` | number | `payload.event.dataStateId`, otherwise handler extra `dataStateId` | When finite number | High-cardinality data state identifier, often timestamp-like. |
 | `selectionDetails` | string | Handler extra from `selection.state.changed` | When selection details array is non-empty | JSON string. Each item contains the reduced selection fields `qField`, `qSelectedCount`, and `qSelected`. |
 | `screenshotUrl` | string | `payload.event.screenshotUrl` | When non-empty string | URL received from the Qlik Sense extension for `screenshot.url.received`. |
-| `screenshotSavedPaths` | string | Handler extra from screenshot download | When at least one screenshot was saved locally | JSON string containing an array of local file paths. |
+| `screenshotSavedPaths` | string | Handler extra from storing the screenshot, downloaded or received with the event | When at least one screenshot was saved locally | JSON string containing an array of local file paths. |
 | `objectData` | string | `payload.event.objectData` | When `objectData` is an object | JSON string containing extracted visualization data, including dimensions and measures. Can be large. |
 
 Numeric audit event fields are written as floating point values by the v2/v3 audit event writer. Queue metrics use explicit integer fields where appropriate; see [Audit Event Queue Measurement](#audit-event-queue-measurement).
@@ -149,6 +149,7 @@ The audit API has specific payload validation and logging handlers for these eve
 | `selection.state.changed` | Common tags and fields plus `selectionDetails` as a JSON string containing reduced selection details. |
 | `app.model.validated` | Common tags and fields plus `selectionTxnId` and `dataStateId` when present. |
 | `screenshot.url.received` | Common tags and fields plus `objectId`, `dataStateId`, `screenshotUrl`, optional `screenshotSavedPaths`, optional `objectData`, and optional `objectType` tag. |
+| `screenshot.image.received` | As `screenshot.url.received`, without `screenshotUrl`: the image came with the event. |
 | `event.unsupported.visualization` | Common tags and fields plus `objectId`, `selectionTxnId`, and `dataStateId` when present. `vizType`, `title`, and `trigger` are logged but are not written to the InfluxDB audit event point. |
 | `object.view.duration` | Common tags and fields plus `objectId`, `durationMs`, `visible`, `enteredAt`, `leftAt`, `enterSelectionTxnId`, `leaveSelectionTxnId`, `selectionTxnId`, and `dataStateId` when present. |
 | Unknown event types | Accepted by the API and stored using the same generic mapping. Only the common context fields and recognized `payload.event.*` properties listed in this document are written. |
@@ -286,7 +287,7 @@ If the goal is to show active work during short bursts, `queue_running` is usual
 | `messages_dropped_total` | integer | `messagesDroppedTotal` | Total messages dropped since the last successful metrics write. |
 | `messages_dropped_rate_limit` | integer | `messagesDroppedRateLimit` | Messages dropped because audit queue rate limiting rejected them. |
 | `messages_dropped_queue_full` | integer | `messagesDroppedQueueFull` | Messages dropped because the queue was already at or above `queue_max_size`. |
-| `messages_dropped_size` | integer | `messagesDroppedSize` | Messages dropped because they exceeded the configured max message size. For audit HTTP ingest this is normally `0`, because the audit queue config does not set `maxMessageSize`. |
+| `messages_dropped_size` | integer | `messagesDroppedSize` | Messages dropped because they exceeded the configured max message size. For audit events: uploads with an image that were refused because images already took up the 128 MiB of memory they may. Audit.qs sends those again, so one event can be counted more than once. |
 | `processing_time_avg_ms` | float | `processingTimeAvgMs` | Average queue job processing time in milliseconds, based on the processing-time buffer since the last successful metrics write. |
 | `processing_time_p95_ms` | float | `processingTimeP95Ms` | 95th percentile queue job processing time in milliseconds. |
 | `processing_time_max_ms` | float | `processingTimeMaxMs` | Maximum queue job processing time in milliseconds. |
@@ -320,7 +321,7 @@ ORDER BY "eventType";
 -- Find screenshot events for one app.
 SELECT "objectId", "sheetName", "screenshotSavedPaths"
 FROM "audit_event"
-WHERE "eventType" = 'screenshot.url.received' AND "appId" = '9309edac-f38c-4cfc-8e31-3bd19377b370' AND "time" >= $__timeFrom AND "time" <= $__timeTo;
+WHERE "eventType" IN ('screenshot.url.received', 'screenshot.image.received') AND "appId" = '9309edac-f38c-4cfc-8e31-3bd19377b370' AND "time" >= $__timeFrom AND "time" <= $__timeTo;
 
 -- Monitor dropped audit queue messages.
 SELECT "messages_dropped_total", "messages_dropped_queue_full", "messages_dropped_rate_limit"
@@ -442,7 +443,7 @@ LIMIT 50;
 -- Screenshot events with saved paths.
 SELECT "time", "appName", "objectId", "screenshotUrl", "screenshotSavedPaths"
 FROM "audit_event"
-WHERE "eventType" = 'screenshot.url.received' AND "time" >= $__timeFrom AND "time" <= $__timeTo
+WHERE "eventType" IN ('screenshot.url.received', 'screenshot.image.received') AND "time" >= $__timeFrom AND "time" <= $__timeTo
 ORDER BY "time" DESC
 LIMIT 50;
 ```

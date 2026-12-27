@@ -15,13 +15,14 @@ Each audit event that contains `objectData` produces one JSON file. Events witho
 Audit events are received by the Butler SOS audit API:
 
 - `POST /api/v1/audit-event` - Accepts audit event envelopes and returns `202 Accepted`.
+- `POST /api/v1/audit-event-image` - Accepts a screenshot event together with its PNG image.
 - `GET /api/v1/test-connection` - Returns a simple health response for connection tests.
 
 When `Butler-SOS.auditEvents.apiToken` is configured, both endpoints require an `Authorization: Bearer <token>` header. Browser calls also require an allowed origin in `Butler-SOS.auditEvents.cors.allowedOrigins`.
 
 The POST endpoint requires these top-level envelope fields: `schemaVersion`, `eventId`, `timestamp`, `type`, and `payload`. `correlationId` and `source` are optional. `correlationId` is an opaque string: Audit.qs uses `selectionTxnId` when available and otherwise the stringified `currentDataStateId`. The JSON destination looks specifically for `payload.event.objectData`.
 
-Known concrete event types with payload validation are `selection.state.changed`, `app.model.validated`, `screenshot.url.received`, `event.unsupported.visualization`, and `object.view.duration`. The audit API also accepts these additional concrete allow-listed event types: `navigation.sheet.loaded`, `object.visibility.changed`, `event.bookmark`, and `audit.event`. Wildcard `event.{value}` types are also accepted. Event types that are neither in the concrete allow-list nor matched by the `event.*` wildcard are rejected with `422` before they reach this destination.
+Known concrete event types with payload validation are `selection.state.changed`, `app.model.validated`, `screenshot.url.received`, `screenshot.image.received`, `event.unsupported.visualization`, and `object.view.duration`. The audit API also accepts these additional concrete allow-listed event types: `navigation.sheet.loaded`, `object.visibility.changed`, `event.bookmark`, and `audit.event`. Wildcard `event.{value}` types are also accepted. Event types that are neither in the concrete allow-list nor matched by the `event.*` wildcard are rejected with `422` before they reach this destination.
 
 ## Data Flow
 

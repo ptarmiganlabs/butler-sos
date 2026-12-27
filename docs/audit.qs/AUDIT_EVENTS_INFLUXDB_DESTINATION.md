@@ -94,18 +94,20 @@ flowchart LR
 ### Audit ingest
 
 - Butler SOS receives audit events via HTTP POST to `/api/v1/audit-event` (implementation: `src/lib/audit-events-api.js`).
-- Butler SOS also exposes `GET /api/v1/test-connection` for connection tests.
+- `POST /api/v1/audit-event-image` receives a screenshot event together with its PNG image, as `multipart/form-data` with the parts `envelope` (the envelope as JSON) and `image`. It accepts the event type `screenshot.image.received` only, and images up to 5 MiB.
+- Butler SOS also exposes `GET /api/v1/test-connection` for connection tests. Its `capabilities.auditEventImage` is there when images are accepted and would be stored.
 - If `Butler-SOS.auditEvents.apiToken` is configured, requests require `Authorization: Bearer <token>`.
 - Browser requests are controlled by `Butler-SOS.auditEvents.cors.allowedOrigins`.
 - The HTTP layer also applies a Fastify rate limit of 300 requests per minute.
 - The POST body is an envelope with required fields `schemaVersion`, `eventId`, `timestamp`, `type`, and `payload`. `correlationId` and `source` are optional. `correlationId` is an opaque string: Audit.qs uses `selectionTxnId` when available and otherwise the stringified `currentDataStateId`. Additional top-level and payload fields are accepted for forward compatibility.
-- Event types with payload validation include `selection.state.changed`, `app.model.validated`, `screenshot.url.received`, `event.unsupported.visualization`, and `object.view.duration`. The audit API also accepts additional allow-listed event types, including `navigation.sheet.loaded`, `object.visibility.changed`, `event.bookmark`, `audit.event`, and types matching `event.*`. Only event types outside the API allow-list are rejected with `422` before they reach this destination.
+- Event types with payload validation include `selection.state.changed`, `app.model.validated`, `screenshot.url.received`, `screenshot.image.received`, `event.unsupported.visualization`, and `object.view.duration`. The audit API also accepts additional allow-listed event types, including `navigation.sheet.loaded`, `object.visibility.changed`, `event.bookmark`, `audit.event`, and types matching `event.*`. Only event types outside the API allow-list are rejected with `422` before they reach this destination.
 - Events are processed via `globals.auditEventsQueueManager` (a `UdpQueueManager` used for HTTP ingest too).
 
 ### Screenshot download
 
 - Event type: `screenshot.url.received`
 - Butler SOS may download screenshots referenced by events (implementation: `src/lib/audit-screenshots.js`). Filenames are deterministic and include `correlationId` + `eventId`.
+- Event type: `screenshot.image.received`. The image came with the event, so nothing is downloaded. It is cropped, stored and named as a downloaded one is.
 
 ### Extension “view duration” event
 
@@ -308,7 +310,7 @@ Selection-related fields:
 Screenshot-related fields:
 
 - `screenshotUrl` (payload.event.screenshotUrl for `screenshot.url.received`)
-- `screenshotSavedPaths` (string or JSON string) when Butler SOS downloads the screenshot
+- `screenshotSavedPaths` (string or JSON string) when Butler SOS stores the screenshot
 
 Dimension data fields:
 
@@ -328,7 +330,7 @@ Correlation must work even if the screenshot is only stored on disk.
 
 - Always store `eventId` and `correlationId` as tags.
 - Screenshot files use deterministic filenames including `correlationId` and `eventId` (see `src/lib/audit-screenshots.js`).
-- When download is enabled and at least one screenshot file is saved, Butler SOS stores `screenshotSavedPaths` as a JSON-stringified field on the same `screenshot.url.received` point.
+- When download is enabled and at least one screenshot file is saved, Butler SOS stores `screenshotSavedPaths` as a JSON-stringified field on the same `screenshot.url.received` or `screenshot.image.received` point.
 
 ## Implementation Notes (Butler SOS)
 
@@ -342,7 +344,7 @@ Correlation must work even if the screenshot is only stored on disk.
 
 ### Handler extras
 
-- `screenshot.url.received` returns `extras.screenshot.savedPaths: string[]` when screenshot downloads are enabled and files are saved.
+- `screenshot.url.received` and `screenshot.image.received` return `extras.screenshot.savedPaths: string[]` when screenshots are enabled and files are saved.
 
 ### Influx versions
 
