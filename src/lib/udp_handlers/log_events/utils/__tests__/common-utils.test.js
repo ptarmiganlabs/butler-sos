@@ -168,10 +168,11 @@ describe('Log Events Common Utils', () => {
          *
          * @param {string} text - The message text
          * @param {string} proxySession - The proxy session ID
+         * @param {string} [user] - The user ID
          * @returns {string} The event
          */
-        const engineEvent = (text, proxySession) =>
-            `/qseow-engine/;1;;;WARN;host;Engine;;${text};${proxySession};CORP;anna;;;;;;engine-session;app`;
+        const engineEvent = (text, proxySession, user = 'anna') =>
+            `/qseow-engine/;1;;;WARN;host;Engine;;${text};${proxySession};CORP;${user};;;;;;engine-session;app`;
 
         test.each([
             ['no semicolon', 'text'],
@@ -191,6 +192,34 @@ describe('Log Events Common Utils', () => {
 
             expect(hashed).not.toContain('made-up-session-id');
             expect(hashed).toContain(';fc5617793cbd9b89;CORP;anna;');
+        });
+
+        test.each([
+            ['no semicolon', 'Closed the connection'],
+            ['one semicolon', 'Closed the connection;for good'],
+            ['several semicolons', 'Closed;the connection;for good;code=12'],
+        ])(
+            'hashes an ID that is not a GUID when the user ID holds a semicolon and the text holds %s',
+            (_, text) => {
+                const hashed = commonUtils.hashSessionIdsInRawEvent(
+                    engineEvent(text, 'made-up-session-id', 'an;na')
+                );
+
+                expect(hashed).not.toContain('made-up-session-id');
+                expect(hashed).toContain(`;${text};fc5617793cbd9b89;`);
+            }
+        );
+
+        test('hashes only what is surely an ID in the parts that fields are read from', () => {
+            // The user directory is read from part 10, which holds a word of the text here
+            const parts = engineEvent('Closed;a-long-word-in-the-text;more', ID).split(';');
+
+            expect(commonUtils.hashProxySessionIdPart(parts)).toEqual(
+                parts.map((part) => (part === ID ? HASH : part))
+            );
+            expect(commonUtils.hashProxySessionIdPart(parts, { forLogLine: true })[9]).toMatch(
+                /^[0-9a-f]{16}$/
+            );
         });
 
         test('hashes the ID of a QIX performance event, and no other GUID', () => {

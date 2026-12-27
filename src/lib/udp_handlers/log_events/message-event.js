@@ -44,7 +44,8 @@ export async function messageEventHandler(message, _remote) {
 
         // The proxy session ID field is hashed for this line, so only when the line is written
         if (globals.logger.isLevelEnabled('silly')) {
-            globals.logger.silly(`LOG EVENT (raw): ${hashProxySessionIdPart(msgParts).join(';')}`);
+            const parts = hashProxySessionIdPart(msgParts, { forLogLine: true });
+            globals.logger.silly(`LOG EVENT (raw): ${parts.join(';')}`);
         }
 
         // Check if any of the log event sources are enabled in the configuration

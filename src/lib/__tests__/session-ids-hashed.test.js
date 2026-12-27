@@ -446,6 +446,21 @@ describe.each([1, 2, 3])('with InfluxDB v%i', (version) => {
             expectNoRawIds();
         });
 
+        test('a long user directory stays as it is when semicolons follow the ID', async () => {
+            // Two semicolons in the user ID: the event has 21 parts, and the directory is in part 10
+            await receive(
+                engineEvent().replace(';CORP;anna;', ';research-and-development;an;n;a;')
+            );
+
+            expect(JSON.parse(mqttMessages[0].message)).toMatchObject({
+                proxy_session_id: HASH_A,
+                user_directory: 'research-and-development',
+            });
+            expect(pointsOf('log_event')).toHaveLength(1);
+            expect(pointsOf('log_event')[0]).toContain('research-and-development');
+            expectNoRawIds();
+        });
+
         test('a QIX performance event carries the hash of its proxy session ID', async () => {
             await receive(qixPerfEvent());
 
@@ -624,6 +639,18 @@ describe('without a destination', () => {
         );
         expect(logged.join('\n')).not.toContain('made-up-session-id');
         expectNoRawIds();
+    });
+
+    test('the raw UDP line hashes an ID that is not a GUID when the user ID holds a semicolon', async () => {
+        await receive(
+            engineEvent({ proxySession: 'made-up-session-id' }).replace(';anna;', ';an;na;')
+        );
+
+        const raw = logged.find((line) => line.startsWith('silly: LOG EVENT (raw): '));
+        expect(raw).toContain(';Something failed;fc5617793cbd9b89;');
+        expect([logged, influxWrites, newRelicPosts].flat().join('\n')).not.toContain(
+            'made-up-session-id'
+        );
     });
 
     test('the raw UDP line is not made when the log level is above silly', async () => {

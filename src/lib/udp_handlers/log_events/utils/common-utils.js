@@ -4,7 +4,11 @@
 
 import globals from '../../../../globals.js';
 import { sanitizeField } from '../../../udp-queue-manager.js';
-import { hashSessionId, hashSessionIdsInText } from '../../../session-id-hash.js';
+import {
+    hashSessionId,
+    hashSessionIdsInText,
+    SHORTEST_OTHER_ID,
+} from '../../../session-id-hash.js';
 
 /**
  * Regular expression that matches the hyphenated ISO8601 date format used by most QSEoW services.
@@ -38,6 +42,9 @@ const localTimestampRegex = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3}$/;
  */
 const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+/** Matches a part that could be a session ID of another kind: long enough, and without spaces. */
+const possibleIdRegex = new RegExp(String.raw`^\S{${SHORTEST_OTHER_ID},}$`);
+
 /** How many parts an engine log event has, when its message text holds no semicolon. */
 const ENGINE_EVENT_PARTS = 19;
 
@@ -55,10 +62,17 @@ const QIX_PERF_PROXY_SESSION_ID = 8;
  * semicolons, so each semicolon in that text moves the ID one part further on, to where another
  * field is expected. The ID is hashed there too.
  *
+ * A semicolon in a field after the ID, such as the user ID, looks the same as one in the text, so an
+ * ID that is no GUID can't be found for sure then. `forLogLine` hashes everything that could be the
+ * ID, so that the whole event can be logged. That can take a long word of the text or a user name
+ * with it, so it is not for parts that fields are read from.
+ *
  * @param {Array<string>} msgParts - The parts of the event, starting with its source
+ * @param {object} [options] - Options
+ * @param {boolean} [options.forLogLine] - Set when the parts are only used in Butler SOS's own log
  * @returns {Array<string>} A copy of the parts, with the ID hashed
  */
-export function hashProxySessionIdPart(msgParts) {
+export function hashProxySessionIdPart(msgParts, { forLogLine = false } = {}) {
     const parts = [...msgParts];
     const source = parts[0].toLowerCase().replaceAll('/', '');
 
@@ -77,8 +91,9 @@ export function hashProxySessionIdPart(msgParts) {
     // With semicolons in the text, or in a field after the ID, the ID is somewhere from first to
     // last. It is nearly always a GUID, so hash every GUID there. An ID of another kind can only be
     // told by where it is when the semicolons are in the text, so hash that part whatever it holds.
+    const idRegex = forLogLine ? possibleIdRegex : uuidRegex;
     for (let i = first; i < last; i++) {
-        if (uuidRegex.test(parts[i])) parts[i] = hashSessionId(parts[i]);
+        if (idRegex.test(parts[i])) parts[i] = hashSessionId(parts[i]);
     }
     // An event that was cut short has no such part
     if (last < parts.length) parts[last] = hashSessionId(parts[last]);
@@ -93,7 +108,8 @@ export function hashProxySessionIdPart(msgParts) {
  * @returns {string} The text, with the session IDs hashed and the rest as it was
  */
 export function hashSessionIdsInRawEvent(rawEvent) {
-    return hashProxySessionIdPart(hashSessionIdsInText(rawEvent).split(';')).join(';');
+    const parts = hashSessionIdsInText(rawEvent).split(';');
+    return hashProxySessionIdPart(parts, { forLogLine: true }).join(';');
 }
 
 /**
