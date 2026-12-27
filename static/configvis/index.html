@@ -327,7 +327,7 @@
                     'Butler-SOS\\influxdbConfig\\version': 'Is the InfluxDB instance version 1.x or 2.x? Valid values are 1 or 2',
                     'Butler-SOS\\serversToMonitor': 'Configuration for Qlik Sense servers to monitor',
                     'Butler-SOS\\serversToMonitor\\pollingInterval': 'How often (milliseconds) should the healthcheck API be polled?',
-                    'Butler-SOS\\serversToMonitor\\rejectUnauthorized': 'If false, Butler SOS will accept TLS certificates on the server without verifying them with the CA. If true, data will only be retrieved from the Sense server if that servers TLS cert verifies successfully against the list of CAs.',
+                    'Butler-SOS\\serversToMonitor\\rejectUnauthorized': 'If false, Butler SOS will accept TLS certificates on the server without verifying them with the CA. If true, data will only be retrieved from the Sense server if that servers TLS cert was issued by the CA in cert.clientCertCA, is valid for the host name or IP address used in the config file, and has not expired. This applies to health checks, user sessions, app names and audit screenshots that are fetched with a Qlik Sense ticket.',
                     'Butler-SOS\\serversToMonitor\\servers': 'List of Sense servers that should be queried for healthcheck data'
                 }
                 }"

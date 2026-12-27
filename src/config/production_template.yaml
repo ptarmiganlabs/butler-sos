@@ -599,6 +599,8 @@ Butler-SOS:
     appNames:
         enableAppNameExtract: true # Extract app names in addition to app IDs (true/false)?
         extractInterval: 60000 # How often (milliseconds) should app names be extracted?
+        # With serversToMonitor.rejectUnauthorized set to true, hostIP must be a host name that the server's
+        # certificate is valid for, usually its full host name. An IP address works only if the certificate lists it.
         hostIP: <IP or FQDN> # What Sense server should be queried for app names?
 
     # Sessions per virtual proxy
@@ -617,8 +619,10 @@ Butler-SOS:
         pollingInterval: 30000 # How often (milliseconds) should the healthcheck API be polled?
 
         # If false, Butler SOS will accept TLS certificates on the server without verifying them with the CA.
-        # If true, data will only be retrieved from the Sense server if that server's TLS cert verifies
-        # successfully against the list of CAs available on the computer where Butler SOS is running.
+        # If true, data will only be retrieved from the Sense server if that server's TLS cert was issued by the CA
+        # in cert.clientCertCA, is valid for the host name or IP address used in this file, and has not expired.
+        # This applies to health checks, user sessions, app names and audit screenshots that are fetched with a
+        # Qlik Sense ticket.
         rejectUnauthorized: true
 
         # List of extra tags for each server. Useful for creating more advanced Grafana dashboards.
