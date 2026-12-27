@@ -104,6 +104,63 @@ describe('hashSessionIdsInText', () => {
         );
     });
 
+    // 18 characters, and its hash
+    const OTHER = 'made-up-session-id';
+    const HASH_OTHER = 'fc5617793cbd9b89';
+
+    test.each([
+        [`UsageDenied, SessionId: ${OTHER}, SessionCount: 5`],
+        [`session_id=${OTHER}`],
+        [`Proxy Session ID : '${OTHER}'`],
+        [`{"SessionId":"${OTHER}","UserId":"anna"}`],
+        [`{\\"SessionId\\":\\"${OTHER}\\"}`],
+        [`GET /qps/user?SessionId=${OTHER}&xrfkey=0123456789abcdef`],
+        [`Cookie: X-Qlik-Session=${OTHER}; other=1`],
+        [`Cookie: X-Qlik-Session-HTTPS=${OTHER}`],
+        [`Cookie: a=1; X-Qlik-Session-my_proxy-HTTP=${OTHER};`],
+    ])('replaces an ID that is not a GUID after a clear label in: %s', (text) => {
+        expect(hashSessionIdsInText(text)).toBe(text.replace(OTHER, HASH_OTHER));
+    });
+
+    test('replaces an ID after a label from 16 characters on, and leaves a shorter value', () => {
+        expect(hashSessionIdsInText('SessionId: abcdefghijklmnop')).toBe(
+            `SessionId: ${hashSessionId('abcdefghijklmnop')}`
+        );
+        expect(hashSessionIdsInText('SessionId: abcdefghijklmno')).toBe(
+            'SessionId: abcdefghijklmno'
+        );
+    });
+
+    test.each([
+        [`SessionId: X-Qlik-Session-HTTPS = ${ID_A}`],
+        [`SessionId: CloseProxySession ${ID_A}`],
+        [`SessionId: made-up-session-id/session/${ID_A}`],
+        [`SessionId: ServiceUnavailable for session '${ID_A}'`],
+    ])('finds a GUID behind a long word that follows a label in: %s', (text) => {
+        const hashed = hashSessionIdsInText(text);
+
+        expect(hashed).not.toContain(ID_A);
+        expect(hashed).toContain(HASH_A);
+    });
+
+    test('gives a GUID after a clear label the same hash as before', () => {
+        for (const label of ['SessionId: ', 'session_id=', 'X-Qlik-Session-sales-HTTPS=']) {
+            expect(hashSessionIdsInText(`${label}${ID_A}`)).toBe(`${label}${HASH_A}`);
+            expect(hashSessionIdsInText(`${label}${ID_B}:${ID_A}`)).toBe(
+                `${label}${HASH_B}:${HASH_A}`
+            );
+        }
+    });
+
+    test('replaces an ID after a label when a GUID follows it, comes before it, or both', () => {
+        expect(hashSessionIdsInText(`SessionId: ${OTHER} then session ${ID_A} end`)).toBe(
+            `SessionId: ${HASH_OTHER} then session ${HASH_A} end`
+        );
+        expect(hashSessionIdsInText(`session ${ID_A}, SessionId: ${OTHER}, session ${ID_B}`)).toBe(
+            `session ${HASH_A}, SessionId: ${HASH_OTHER}, session ${HASH_B}`
+        );
+    });
+
     test('replaces every ID in the text', () => {
         expect(hashSessionIdsInText(`session ${ID_A} replaced session ${ID_B}`)).toBe(
             `session ${HASH_A} replaced session ${HASH_B}`
@@ -119,6 +176,16 @@ describe('hashSessionIdsInText', () => {
         [`Waited for session 'cleanup of old files'`],
         [`Closed for session 'cut short`],
         [`5 sessions; app ${ID_A}`],
+        ['SessionId: none, SessionId: unknown, SessionId: (null), SessionId: 0, SessionId: -1'],
+        ['SessionId: , SessionCount: 5'],
+        ['SessionId: \nServiceUnavailableException'],
+        ['SessionId: \\nServiceUnavailableException'],
+        [`SessionId: 'cleanup of old files'`],
+        ['session: ServiceUnavailableException'],
+        ['Session=ServiceUnavailableException'],
+        ['Session ServiceUnavailableException'],
+        ['X-My-Session=ServiceUnavailableException'],
+        ['SessionIdentifier: ServiceUnavailableException'],
         [''],
     ])('leaves text without a session ID as it is: %s', (text) => {
         expect(hashSessionIdsInText(text)).toBe(text);
@@ -135,6 +202,11 @@ describe('hashSessionIdsInText', () => {
             'session with id '.repeat(4000),
             "for session '".repeat(5000),
             `for session '${'a'.repeat(65000)}`,
+            'SessionId: '.repeat(6000),
+            'SessionId=abcdefghijklmno '.repeat(2500),
+            `SessionId${' '.repeat(65000)}: x`,
+            'X-Qlik-Session-'.repeat(4400),
+            `X-Qlik-Session-${'a'.repeat(65000)}=`,
         ]) {
             const start = performance.now();
             expect(hashSessionIdsInText(text)).toBe(text);

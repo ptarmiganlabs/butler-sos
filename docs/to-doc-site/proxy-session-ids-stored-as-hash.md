@@ -39,10 +39,12 @@ there too, and leaves the rest of the text as it was. It recognises:
 - An ID in the usual form, `aaaaaaaa-1111-4222-8333-444444444444`, with the word "session" right before
   it. Examples are `SessionId: <ID>`, `session <ID>` and the session cookie, `X-Qlik-Session-HTTPS=<ID>`.
 - An ID in any form in the Qlik Sense proxy's own wording, `for session '<ID>'`.
+- An ID in any form after a clear label, if it has 16 characters or more. The labels are `SessionId`,
+  `session_id` or `Session ID` followed by `:` or `=`, and the name of the session cookie followed by `=`.
 
-An ID that a text gives in another way, for example as the second one in a list, stays as it is. The text
-doesn't say which kind of session it means, so the ID of a session in the Qlik Sense engine is replaced as
-well when it stands right after the word "session".
+An ID that a text gives in another way stays as it is. Examples are the second ID in a list, and an ID in
+an unusual form without such a label. The text doesn't say which kind of session it means, so the ID of a
+session in the Qlik Sense engine is replaced as well when it is given in one of these ways.
 
 These values do **not** change:
 

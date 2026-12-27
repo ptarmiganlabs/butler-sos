@@ -22,6 +22,12 @@ const HASH_LENGTH = 16;
  */
 const NOT_A_SESSION_ID = new Set(['', '0', '-1', '(null)']);
 
+/**
+ * How long a value must be to be taken for an ID when it is no GUID and only its place suggests that
+ * it is one. Words that stand there in place of an ID, such as `none` or `unknown`, are shorter.
+ */
+export const SHORTEST_OTHER_ID = 16;
+
 const GUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 
 /**
@@ -44,10 +50,26 @@ const SESSION_GUIDS = `${GUID}(?::${GUID})?`;
 /**
  * Finds the session IDs in a text. The proxy's own wording, `for session '<id>'`, comes first: it
  * shows where the ID starts and ends, so an ID of any kind is recognised there. Everywhere else it
- * must be a GUID.
+ * must be a GUID, or have a clear label: see LABELLED_ID.
  */
 const SESSION_IN_TEXT = new RegExp(
     String.raw`(for session ')([^';\s]{1,512})(?=')|(${BEFORE_SESSION_ID})(${SESSION_GUIDS})`,
+    'gi'
+);
+
+/**
+ * Finds an ID of any kind after a label that only a session ID can follow: `SessionId:`,
+ * `session_id=`, `"SessionId":"`, or the cookie, `X-Qlik-Session-sales-HTTPS=`. The word `session`
+ * alone is not enough, since an ordinary word can follow it. The ID is on the same line, and goes on
+ * to what ends a value in a text, in JSON or in a URL.
+ */
+const LABELLED_ID = new RegExp(
+    [
+        String.raw`((?:session[ _-]?id\\{0,2}["']?[ \t]{0,3}[:=]`,
+        String.raw`|(?<=x-qlik-)session(?:-[\w-]{1,64})?[ \t]{0,3}=)`,
+        String.raw`[ \t]{0,3}(?:\\{0,2}["'])?)`,
+        String.raw`([^\s"'\x60;,&\\(){}[\]<>]{${SHORTEST_OTHER_ID},512})`,
+    ].join(''),
     'gi'
 );
 
@@ -72,10 +94,26 @@ export function hashSessionId(sessionId) {
 }
 
 /**
+ * Hashes the IDs that follow a clear label.
+ *
+ * This runs on the pieces of text around the IDs that SESSION_IN_TEXT found. In one search for both,
+ * a label without a value would take the next word for its ID, and an ID right behind that word
+ * would be missed.
+ *
+ * @param {string} text - A piece of text
+ *
+ * @returns {string} The text, with each labelled ID replaced by its hash
+ */
+function hashLabelledIds(text) {
+    return text.replace(LABELLED_ID, (_match, label, id) => label + hashSessionId(id));
+}
+
+/**
  * Hashes the session IDs in a free text, such as the message of a log event.
  *
- * Only GUIDs that the text itself calls a session are recognised, and whatever the proxy quotes in
- * `for session '<id>'`. Any other GUID, such as an app's, is left as it is.
+ * Three things are recognised: whatever the proxy quotes in `for session '<id>'`, a GUID that the
+ * text itself calls a session, and any value of 16 characters or more after a clear label, such as
+ * `SessionId:`. Any other GUID, such as an app's, is left as it is.
  *
  * A text doesn't say whether it means a proxy session or a session in the engine, whose ID is no
  * cookie. Both are hashed: an ID hashed for nothing does less harm than a cookie let through.
@@ -85,13 +123,18 @@ export function hashSessionId(sessionId) {
  * @returns {string} The text, with each session ID replaced by its hash
  */
 export function hashSessionIdsInText(text) {
-    return text.replace(SESSION_IN_TEXT, (_match, beforeQuoted, quoted, beforeGuids, guids) => {
+    let hashed = '';
+    let end = 0;
+    for (const match of text.matchAll(SESSION_IN_TEXT)) {
+        const [all, beforeQuoted, quoted, beforeGuids, guids] = match;
         const id = quoted ?? guids;
-        const hash = TWO_GUIDS.test(id)
+        hashed += hashLabelledIds(text.slice(end, match.index) + (beforeQuoted ?? beforeGuids));
+        hashed += TWO_GUIDS.test(id)
             ? id.split(':').map(hashSessionId).join(':')
             : hashSessionId(id);
-        return `${beforeQuoted ?? beforeGuids}${hash}`;
-    });
+        end = match.index + all.length;
+    }
+    return hashed + hashLabelledIds(text.slice(end));
 }
 
 /**

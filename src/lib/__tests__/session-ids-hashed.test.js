@@ -512,6 +512,21 @@ describe.each([1, 2, 3])('with InfluxDB v%i', (version) => {
             expectNoRawIds();
         });
 
+        test('an ID after a label in the message text is hashed when it is not a GUID', async () => {
+            await receive(
+                `/qseow-repository/;3;20261227T081500.028+0100;2026-12-27 08:15:00,028;WARN;sense1;System.Repository;CORP\\svc;UsageDenied SessionId: made-up-session-id, SessionCount: 5;;CORP;anna;;;;`
+            );
+
+            expect(JSON.parse(mqttMessages[0].message).message).toBe(
+                'UsageDenied SessionId: fc5617793cbd9b89, SessionCount: 5'
+            );
+            expect(influxWrites).toHaveLength(1);
+            expect(newRelicPosts).toHaveLength(1);
+            expect(
+                [logged, influxWrites, newRelicPosts, textOf(mqttMessages)].flat().join('\n')
+            ).not.toContain('made-up-session-id');
+        });
+
         test("the engine's own session ID is hashed in a text, and stays as it is in its field", async () => {
             // A text doesn't say which kind of session it means, so every session in it is hashed
             await receive(engineEvent({ message: `Closed session ${ENGINE_SESSION}` }));
