@@ -36,6 +36,12 @@ import { parseQlikUserIdentity } from './util/user-identity.js';
 const { PNG } = pngjs;
 const MAX_SCREENSHOT_REDIRECTS = 5;
 
+/** How many times a screenshot is downloaded, or a received one stored, before giving up. */
+const MAX_SCREENSHOT_ATTEMPTS = 3;
+
+/** Wait before the second attempt; it doubles for each one after that. */
+const SCREENSHOT_RETRY_BASE_DELAY_MS = 500;
+
 /**
  * Minimal logger interface used by this module.
  *
@@ -1429,6 +1435,221 @@ function cropPngBuffer(buffer, crop, logger) {
 }
 
 /**
+ * Crops a screenshot to what the user saw, adds the metadata copy if one is wanted, and stores
+ * both in every enabled storage target.
+ *
+ * @param {Buffer} image The image, as downloaded or received.
+ * @param {object} source Where the image came from.
+ * @param {'downloaded' | 'received'} source.how How Butler SOS got it, for the log.
+ * @param {string} source.url Its URL, or an empty string if it came without one.
+ * @param {string | null} source.contentType Its content type.
+ * @param {AuditEventEnvelope | null | undefined} envelope Envelope of the event it belongs to.
+ * @param {ScreenshotDownloadConfig} config Screenshot configuration.
+ * @param {Logger} logger Logger.
+ * @returns {Promise<{ savedPaths: string[] } | null>} Saved file paths, or null if none was saved.
+ */
+async function storeScreenshot(image, { how, url, contentType }, envelope, config, logger) {
+    const selectionTxnId = envelope?.payload?.event?.selectionTxnId;
+    const targets = enabledStorageTargets(config);
+    const auditCtx = extractAuditContext(envelope);
+    const auditCtxStr = formatContextForLog(auditCtx);
+    let buffer = image;
+
+    // Crop PNG to visible area if the extension provided crop dimensions.
+    // The Printing Service may render more content than what's visible
+    // on screen (e.g. pivot tables with buffered rows beyond the viewport).
+    const ext = extensionFromContentType(contentType) || extensionFromUrl(url);
+    const crop = envelope?.payload?.event?.crop;
+    // Decoded pixels handed over by cropPngBuffer, if it decoded anything. Stays null
+    // when no crop ran or the crop threw, in which case the metadata step decodes.
+    let croppedDecoded = null;
+    // Set when cropPngBuffer refuses to decode the image. The metadata step would refuse
+    // the same bytes for the same reason, so it is skipped rather than logged twice.
+    let notDecodedReason = null;
+
+    const metadataFlags = config?.addInImageMetadata;
+    const shouldAddMetadata =
+        ext === 'png' && metadataFlags?.enable === true && hasAnyEnabledMetadataFlag(metadataFlags);
+    const metadataLines = shouldAddMetadata
+        ? buildScreenshotMetadataLines(envelope, auditCtx, metadataFlags)
+        : [];
+    const wantsMetadata = shouldAddMetadata && metadataLines.length > 0;
+
+    const evtWidth = envelope?.payload?.event?.width;
+    const evtHeight = envelope?.payload?.event?.height;
+    logger.debug(
+        `AUDIT API: Pre-crop check: ext=${ext} eventDims=${evtWidth}x${evtHeight} crop=${JSON.stringify(crop)} selectionTxnId=${selectionTxnId}`
+    );
+    if (
+        ext === 'png' &&
+        crop &&
+        typeof crop.width === 'number' &&
+        typeof crop.height === 'number' &&
+        crop.width > 0 &&
+        crop.height > 0
+    ) {
+        try {
+            const beforeLen = buffer.length;
+            const cropped = cropPngBuffer(buffer, crop, logger);
+            buffer = cropped.bytes;
+            // Carried to addTextHeaderToPng below so it does not decode bytes that were
+            // just encoded here. Null on the header fast path, where nothing was decoded.
+            croppedDecoded = cropped.decoded;
+            logger.debug(
+                `AUDIT API: Cropped screenshot PNG to ${crop.width}x${crop.height} (top=${crop.top ?? 0}, left=${crop.left ?? 0}). selectionTxnId=${selectionTxnId} beforeBytes=${beforeLen} afterBytes=${buffer.length}`
+            );
+        } catch (cropErr) {
+            if (cropErr instanceof PngNotDecodedError) {
+                // A deliberate refusal, not a failure: the screenshot is still stored.
+                notDecodedReason = cropErr.reason;
+                logger.warn(
+                    `AUDIT API: Screenshot stored as ${how}, untrimmed${wantsMetadata ? ' and without its _metadata copy' : ''}: ${cropErr.reason}. selectionTxnId=${selectionTxnId} ${auditCtxStr}`
+                );
+            } else {
+                logger.warn(
+                    `AUDIT API: Failed to crop screenshot PNG. selectionTxnId=${selectionTxnId} error=${formatAxiosError(cropErr)} ${auditCtxStr}`
+                );
+            }
+            // Continue with the uncropped buffer
+        }
+    }
+
+    const filename = buildScreenshotFilename(envelope, url, contentType);
+
+    let metadataBuffer;
+    if (wantsMetadata && notDecodedReason === null) {
+        try {
+            metadataBuffer = addTextHeaderToPng(buffer, metadataLines, {
+                decoded: croppedDecoded,
+                valueMaxChars: 160,
+            });
+        } catch (err) {
+            if (err instanceof PngNotDecodedError) {
+                logger.warn(
+                    `AUDIT API: Screenshot _metadata copy not written: ${err.reason}. selectionTxnId=${selectionTxnId} ${auditCtxStr}`
+                );
+            } else {
+                logger.warn(
+                    `AUDIT API: Failed to add metadata header to screenshot PNG. selectionTxnId=${selectionTxnId}error=${formatAxiosError(
+                        err
+                    )} ${auditCtxStr}`
+                );
+                metadataBuffer = undefined;
+            }
+        }
+    }
+
+    // Released before the storage loop. `croppedDecoded` is a full uncompressed RGBA
+    // frame — 8.3 MB at 1920x1080, 33 MB at 4K, typically 5-20x the encoded buffer
+    // beside it — and holding it in scope across every `await` below kept it alive
+    // through all the disk I/O. Since addInImageMetadata is off by default, on the
+    // shipped configuration it was never read at all, so a burst of concurrent
+    // downloads pinned that much dead heap for nothing.
+    croppedDecoded = null;
+
+    /** @type {string[]} */
+    const savedPaths = [];
+
+    for (const target of targets) {
+        if (target.type !== 'flat') continue;
+
+        const directoryPath = path.resolve(target.directory);
+        await fs.mkdir(directoryPath, { recursive: true });
+
+        const filePath = path.join(directoryPath, filename);
+        await fs.writeFile(filePath, buffer);
+
+        savedPaths.push(filePath);
+
+        if (typeof logger.verbose === 'function') {
+            logger.verbose(
+                `AUDIT API: Saved screenshot, selectionTxnId=${selectionTxnId} file=${filePath}`
+            );
+        } else {
+            debugLog(
+                logger,
+                `AUDIT API: Saved screenshot, selectionTxnId=${selectionTxnId} file=${filePath}`
+            );
+        }
+
+        if (metadataBuffer && metadataBuffer.length > 0) {
+            const metadataFilename = buildMetadataFilename(filename);
+            const metadataFilePath = path.join(directoryPath, metadataFilename);
+            await fs.writeFile(metadataFilePath, metadataBuffer);
+            savedPaths.push(metadataFilePath);
+            if (typeof logger.verbose === 'function') {
+                logger.verbose(
+                    `AUDIT API: Saved screenshot metadata, selectionTxnId=${selectionTxnId} file=${metadataFilePath}`
+                );
+            } else {
+                debugLog(
+                    logger,
+                    `AUDIT API: Saved screenshot metadata, selectionTxnId=${selectionTxnId} file=${metadataFilePath}`
+                );
+            }
+        }
+    }
+
+    return savedPaths.length > 0 ? { savedPaths } : null;
+}
+
+/**
+ * The storage targets that are switched on.
+ *
+ * @param {ScreenshotDownloadConfig} config Screenshot configuration.
+ * @returns {ScreenshotStorageTarget[]} The enabled targets.
+ */
+function enabledStorageTargets(config) {
+    return Array.isArray(config?.storageTargets)
+        ? config.storageTargets.filter((t) => t && t.enable === true)
+        : [];
+}
+
+/**
+ * Stores a PNG image that came with its audit event, as a downloaded one is stored: cropped, with
+ * its metadata copy if one is wanted, and under the same file name.
+ *
+ * Best effort, like the download: a failure is logged, and the event is still recorded.
+ *
+ * @param {Buffer} image The PNG image.
+ * @param {AuditEventEnvelope} envelope Envelope of the event it came with.
+ * @param {ScreenshotDownloadConfig} config Screenshot configuration.
+ * @param {Logger} logger Logger.
+ * @returns {Promise<{ savedPaths: string[] } | null>} Saved file paths, or null if none was saved.
+ */
+export async function storeReceivedScreenshot(image, envelope, config, logger) {
+    if (!config?.enable) return null;
+
+    const selectionTxnId = envelope?.payload?.event?.selectionTxnId;
+    if (enabledStorageTargets(config).length === 0) {
+        logger.warn(
+            `AUDIT API: Screenshot received, but no storageTargets are enabled. selectionTxnId=${selectionTxnId}`
+        );
+        return null;
+    }
+
+    const source = { how: 'received', url: '', contentType: 'image/png' };
+    for (let attempt = 1; ; attempt += 1) {
+        try {
+            return await storeScreenshot(image, source, envelope, config, logger);
+        } catch (err) {
+            const details = `selectionTxnId=${selectionTxnId} error=${formatAxiosError(err)} ${formatContextForLog(extractAuditContext(envelope))}`;
+            if (attempt >= MAX_SCREENSHOT_ATTEMPTS) {
+                logger.error(
+                    `AUDIT API: Received screenshot could not be stored after ${attempt} attempts. ${details}`
+                );
+                return null;
+            }
+            const delayMs = SCREENSHOT_RETRY_BASE_DELAY_MS * 2 ** (attempt - 1);
+            logger.info(
+                `AUDIT API: Storing received screenshot again attempt=${attempt + 1}/${MAX_SCREENSHOT_ATTEMPTS} in ${delayMs}ms ${details}`
+            );
+            await sleep(delayMs);
+        }
+    }
+}
+
+/**
  * Downloads a screenshot URL and stores it to all enabled storage targets.
  *
  * Notes:
@@ -1465,9 +1686,7 @@ export async function downloadScreenshot(url, envelope, config, logger) {
         return null;
     }
 
-    const targets = Array.isArray(config.storageTargets)
-        ? config.storageTargets.filter((t) => t && t.enable === true)
-        : [];
+    const targets = enabledStorageTargets(config);
 
     if (targets.length === 0) {
         logger.warn(
@@ -1485,8 +1704,8 @@ export async function downloadScreenshot(url, envelope, config, logger) {
             : 15000;
 
     const authMode = config?.auth?.mode || 'none';
-    const maxAttempts = 3;
-    const baseDelayMs = 500;
+    const maxAttempts = MAX_SCREENSHOT_ATTEMPTS;
+    const baseDelayMs = SCREENSHOT_RETRY_BASE_DELAY_MS;
     const hasExplicitRedirectHosts = Array.isArray(config.allowedImageDownloadHosts);
     const allowedRedirectHosts = parseAllowedHosts(config.allowedImageDownloadHosts);
 
@@ -1912,144 +2131,13 @@ export async function downloadScreenshot(url, envelope, config, logger) {
                 );
             }
 
-            // Crop PNG to visible area if the extension provided crop dimensions.
-            // The Printing Service may render more content than what's visible
-            // on screen (e.g. pivot tables with buffered rows beyond the viewport).
-            const ext = extensionFromContentType(contentType) || extensionFromUrl(url);
-            const crop = envelope?.payload?.event?.crop;
-            // Decoded pixels handed over by cropPngBuffer, if it decoded anything. Stays null
-            // when no crop ran or the crop threw, in which case the metadata step decodes.
-            let croppedDecoded = null;
-            // Set when cropPngBuffer refuses to decode the image. The metadata step would refuse
-            // the same bytes for the same reason, so it is skipped rather than logged twice.
-            let notDecodedReason = null;
-
-            const metadataFlags = config?.addInImageMetadata;
-            const shouldAddMetadata =
-                ext === 'png' &&
-                metadataFlags?.enable === true &&
-                hasAnyEnabledMetadataFlag(metadataFlags);
-            const metadataLines = shouldAddMetadata
-                ? buildScreenshotMetadataLines(envelope, auditCtx, metadataFlags)
-                : [];
-            const wantsMetadata = shouldAddMetadata && metadataLines.length > 0;
-
-            const evtWidth = envelope?.payload?.event?.width;
-            const evtHeight = envelope?.payload?.event?.height;
-            logger.debug(
-                `AUDIT API: Pre-crop check: ext=${ext} eventDims=${evtWidth}x${evtHeight} crop=${JSON.stringify(crop)} selectionTxnId=${selectionTxnId}`
+            return await storeScreenshot(
+                buffer,
+                { how: 'downloaded', url, contentType },
+                envelope,
+                config,
+                logger
             );
-            if (
-                ext === 'png' &&
-                crop &&
-                typeof crop.width === 'number' &&
-                typeof crop.height === 'number' &&
-                crop.width > 0 &&
-                crop.height > 0
-            ) {
-                try {
-                    const beforeLen = buffer.length;
-                    const cropped = cropPngBuffer(buffer, crop, logger);
-                    buffer = cropped.bytes;
-                    // Carried to addTextHeaderToPng below so it does not decode bytes that were
-                    // just encoded here. Null on the header fast path, where nothing was decoded.
-                    croppedDecoded = cropped.decoded;
-                    logger.debug(
-                        `AUDIT API: Cropped screenshot PNG to ${crop.width}x${crop.height} (top=${crop.top ?? 0}, left=${crop.left ?? 0}). selectionTxnId=${selectionTxnId} beforeBytes=${beforeLen} afterBytes=${buffer.length}`
-                    );
-                } catch (cropErr) {
-                    if (cropErr instanceof PngNotDecodedError) {
-                        // A deliberate refusal, not a failure: the screenshot is still stored.
-                        notDecodedReason = cropErr.reason;
-                        logger.warn(
-                            `AUDIT API: Screenshot stored as downloaded, untrimmed${wantsMetadata ? ' and without its _metadata copy' : ''}: ${cropErr.reason}. selectionTxnId=${selectionTxnId} ${auditCtxStr}`
-                        );
-                    } else {
-                        logger.warn(
-                            `AUDIT API: Failed to crop screenshot PNG. selectionTxnId=${selectionTxnId} error=${formatAxiosError(cropErr)} ${auditCtxStr}`
-                        );
-                    }
-                    // Continue with the uncropped buffer
-                }
-            }
-
-            const filename = buildScreenshotFilename(envelope, url, contentType);
-
-            let metadataBuffer;
-            if (wantsMetadata && notDecodedReason === null) {
-                try {
-                    metadataBuffer = addTextHeaderToPng(buffer, metadataLines, {
-                        decoded: croppedDecoded,
-                        valueMaxChars: 160,
-                    });
-                } catch (err) {
-                    if (err instanceof PngNotDecodedError) {
-                        logger.warn(
-                            `AUDIT API: Screenshot _metadata copy not written: ${err.reason}. selectionTxnId=${selectionTxnId} ${auditCtxStr}`
-                        );
-                    } else {
-                        logger.warn(
-                            `AUDIT API: Failed to add metadata header to screenshot PNG. selectionTxnId=${selectionTxnId}error=${formatAxiosError(
-                                err
-                            )} ${auditCtxStr}`
-                        );
-                        metadataBuffer = undefined;
-                    }
-                }
-            }
-
-            // Released before the storage loop. `croppedDecoded` is a full uncompressed RGBA
-            // frame — 8.3 MB at 1920x1080, 33 MB at 4K, typically 5-20x the encoded buffer
-            // beside it — and holding it in scope across every `await` below kept it alive
-            // through all the disk I/O. Since addInImageMetadata is off by default, on the
-            // shipped configuration it was never read at all, so a burst of concurrent
-            // downloads pinned that much dead heap for nothing.
-            croppedDecoded = null;
-
-            /** @type {string[]} */
-            const savedPaths = [];
-
-            for (const target of targets) {
-                if (target.type !== 'flat') continue;
-
-                const directoryPath = path.resolve(target.directory);
-                await fs.mkdir(directoryPath, { recursive: true });
-
-                const filePath = path.join(directoryPath, filename);
-                await fs.writeFile(filePath, buffer);
-
-                savedPaths.push(filePath);
-
-                if (typeof logger.verbose === 'function') {
-                    logger.verbose(
-                        `AUDIT API: Saved screenshot, selectionTxnId=${selectionTxnId} file=${filePath}`
-                    );
-                } else {
-                    debugLog(
-                        logger,
-                        `AUDIT API: Saved screenshot, selectionTxnId=${selectionTxnId} file=${filePath}`
-                    );
-                }
-
-                if (metadataBuffer && metadataBuffer.length > 0) {
-                    const metadataFilename = buildMetadataFilename(filename);
-                    const metadataFilePath = path.join(directoryPath, metadataFilename);
-                    await fs.writeFile(metadataFilePath, metadataBuffer);
-                    savedPaths.push(metadataFilePath);
-                    if (typeof logger.verbose === 'function') {
-                        logger.verbose(
-                            `AUDIT API: Saved screenshot metadata, selectionTxnId=${selectionTxnId} file=${metadataFilePath}`
-                        );
-                    } else {
-                        debugLog(
-                            logger,
-                            `AUDIT API: Saved screenshot metadata, selectionTxnId=${selectionTxnId} file=${metadataFilePath}`
-                        );
-                    }
-                }
-            }
-
-            return savedPaths.length > 0 ? { savedPaths } : null;
         } catch (err) {
             if (attempt < maxAttempts) {
                 const delayMs = baseDelayMs * 2 ** (attempt - 1);

@@ -34,6 +34,7 @@ jest.unstable_mockModule('../../globals.js', () => ({
 
 jest.unstable_mockModule('../audit-screenshots.js', () => ({
     downloadScreenshot: jest.fn(),
+    storeReceivedScreenshot: jest.fn(),
 }));
 
 jest.unstable_mockModule('../audit-destinations/index.js', () => ({

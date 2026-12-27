@@ -7,6 +7,7 @@ Butler SOS can store audit events received from the Qlik Sense audit extension i
 Audit events are received by the Butler SOS audit API:
 
 - `POST /api/v1/audit-event` - Accepts audit event envelopes and returns `202 Accepted`.
+- `POST /api/v1/audit-event-image` - Accepts a screenshot event together with its PNG image.
 - `GET /api/v1/test-connection` - Returns a simple health response for connection tests.
 
 When `Butler-SOS.auditEvents.apiToken` is configured, both endpoints require an `Authorization: Bearer <token>` header. Browser calls also require an allowed origin in `Butler-SOS.auditEvents.cors.allowedOrigins`. The POST endpoint accepts an envelope with these required top-level fields:
@@ -46,7 +47,7 @@ When `Butler-SOS.auditEvents.apiToken` is configured, both endpoints require an 
 }
 ```
 
-Known event types with payload validation are `selection.transaction.finalized`, `selection.state.changed`, `app.model.validated`, `screenshot.url.received`, `event.unsupported.visualization`, and `object.view.duration`. Unknown event types are accepted and stored using the open envelope/payload model.
+Known event types with payload validation are `selection.transaction.finalized`, `selection.state.changed`, `app.model.validated`, `screenshot.url.received`, `screenshot.image.received`, `event.unsupported.visualization`, and `object.view.duration`. Unknown event types are accepted and stored using the open envelope/payload model.
 
 ## Configuration
 
@@ -119,7 +120,7 @@ The Parquet files use the following schema. All fields are optional (nullable).
 | `leftAt` | `UTF8` | ISO timestamp when object was left. |
 | `dataStateId` | `INT64` | Data state identifier. |
 | `selectionDetails` | `UTF8` | JSON string of selection details. |
-| `screenshotUrl` | `UTF8` | URL to the captured screenshot. |
+| `screenshotUrl` | `UTF8` | URL to the captured screenshot. Empty when the image came with the event (`screenshot.image.received`). |
 | `screenshotSavedPaths` | `UTF8` | JSON string of local paths where screenshots were saved. |
 | `objectData` | `UTF8` | JSON string containing extracted object data (dimensions/measures) from the visualization. See [Object Data](#object-data). |
 | `tags` | `UTF8` | JSON string containing static tags and other metadata. |

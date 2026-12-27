@@ -10,7 +10,16 @@ import tls from 'node:tls';
 
 import globals from '../globals.js';
 import { checkCompatibility } from './audit-qs-compatibility.js';
-import { downloadScreenshot } from './audit-screenshots.js';
+import { downloadScreenshot, storeReceivedScreenshot } from './audit-screenshots.js';
+import {
+    createImageRoom,
+    createReceivedImages,
+    IMAGE_EVENT_TYPE,
+    IMAGE_UPLOAD_BODY_LIMIT,
+    MAX_IMAGE_BYTES,
+    MAX_IMAGE_MEMORY_BYTES,
+    readImageUpload,
+} from './audit-event-image.js';
 import { writeAuditEventToDestinations } from './audit-destinations/index.js';
 import { getPort, isHostAllowed, parseAllowedHosts } from './audit-screenshot-hosts.js';
 import { escapeControlCharacters } from './util/log-text.js';
@@ -70,6 +79,9 @@ const VALID_EVENT_TYPES = new Set([
     'audit.event',
 ]);
 
+/** The one event type accepted by the route that takes the image with the event. */
+const IMAGE_ROUTE_EVENT_TYPES = new Set([IMAGE_EVENT_TYPE]);
+
 /** Matches dynamic `event.{value}` types; requires at least one character after the dot. */
 const EVENT_WILDCARD_REGEX = /^event\..+$/;
 const MISSING_AUDIT_QS_WARN_WINDOW_MS = 60_000;
@@ -80,6 +92,12 @@ const MISSING_AUDIT_QS_WARN_CLEANUP_INTERVAL_MS = 60_000;
 const RATE_LIMIT_WARN_THROTTLE_MS = 60_000;
 const RATE_LIMIT_STATE_TTL_MS = 15 * 60_000;
 const RATE_LIMIT_CLEANUP_INTERVAL_MS = 60_000;
+
+/**
+ * How long a request may take to arrive. Node.js looks every 30 seconds, so one that never ends is
+ * cut off after 60 to 90. Audit.qs itself gives up on an image after 30.
+ */
+const REQUEST_TIMEOUT_MS = 60_000;
 
 /**
  * Compares two strings using a constant-time algorithm to prevent timing attacks.
@@ -161,6 +179,7 @@ function buildAuditResponse(reply, statusCode, outcome, reason, details) {
 /**
  * @typedef {object} AuditRequestContext
  * @property {string} ip - Client IP address.
+ * @property {Buffer} [image] - The PNG image that came with the event, if one did.
  */
 
 /**
@@ -170,9 +189,11 @@ function buildAuditResponse(reply, statusCode, outcome, reason, details) {
  * are surfaced in a single warning rather than requiring multiple retries.
  *
  * @param {AuditEventEnvelope} envelope - Parsed request body (already passed Fastify schema validation).
+ * @param {boolean} hasImage - True for an event that came with its image. Such events have a type of
+ *   their own, which is refused without an image, as every other type is with one.
  * @returns {{ valid: boolean, reasons: string[] }} Result with every failure reason collected.
  */
-function validateEnvelopeConstraints(envelope) {
+function validateEnvelopeConstraints(envelope, hasImage) {
     const reasons = [];
 
     if (envelope.eventId !== undefined && !UUID_REGEX.test(envelope.eventId)) {
@@ -193,7 +214,10 @@ function validateEnvelopeConstraints(envelope) {
         reasons.push(`payload.context.appId is not a valid UUID ("${appId}")`);
     }
 
-    if (!VALID_EVENT_TYPES.has(envelope.type) && !EVENT_WILDCARD_REGEX.test(envelope.type)) {
+    const knownType = hasImage
+        ? IMAGE_ROUTE_EVENT_TYPES.has(envelope.type)
+        : VALID_EVENT_TYPES.has(envelope.type) || EVENT_WILDCARD_REGEX.test(envelope.type);
+    if (!knownType) {
         reasons.push(`type is not a recognised event type ("${envelope.type}")`);
     }
 
@@ -437,6 +461,45 @@ function summarizeScreenshotConfigForDebug(config) {
 }
 
 /**
+ * Tells whether screenshots are to be stored.
+ *
+ * @returns {boolean} True when `auditEvents.destination.screenshots.enable` is set.
+ */
+function areScreenshotsEnabled() {
+    const key = 'Butler-SOS.auditEvents.destination.screenshots.enable';
+    return globals.config.has(key) && globals.config.get(key) === true;
+}
+
+/**
+ * Tells whether an image sent with its event would be stored: screenshots are enabled, and at
+ * least one place to store them in is.
+ *
+ * @returns {boolean} True when it would.
+ */
+function canStoreReceivedImages() {
+    if (!areScreenshotsEnabled()) return false;
+    const targets = globals.config.get(
+        'Butler-SOS.auditEvents.destination.screenshots.storageTargets'
+    );
+    return Array.isArray(targets) && targets.some((target) => target?.enable === true);
+}
+
+/**
+ * Reads the settings that say how a screenshot is stored, however it got here.
+ *
+ * @returns {object} `addInImageMetadata` and `storageTargets` from the config file.
+ */
+function readScreenshotStorageConfig() {
+    const prefix = 'Butler-SOS.auditEvents.destination.screenshots';
+    return {
+        addInImageMetadata: globals.config.has(`${prefix}.addInImageMetadata`)
+            ? globals.config.get(`${prefix}.addInImageMetadata`)
+            : undefined,
+        storageTargets: globals.config.get(`${prefix}.storageTargets`),
+    };
+}
+
+/**
  * Creates per-message-type handlers for audit event envelopes.
  *
  * The API is designed to be extensible: add more keys to the returned object
@@ -533,6 +596,62 @@ function createTypeHandlers(logger) {
     }
 
     /**
+     * Logs the values that were on screen in a captured object, at debug level.
+     *
+     * @param {AuditEventEnvelope} envelope - The received audit event envelope.
+     * @returns {void}
+     */
+    function logObjectData(envelope) {
+        const objectData = envelope?.payload?.event?.objectData ?? null;
+        if (objectData) {
+            logger.debug(
+                `AUDIT API: objectData for eventId=${envelope.eventId}: objectType=${objectData.objectType ?? 'unknown'} dimensions=${objectData.dimensions?.length ?? 0} measures=${objectData.measures?.length ?? 0}`
+            );
+            logger.debug(
+                `AUDIT API: objectData detail for eventId=${envelope.eventId}: ${JSON.stringify(objectData)}`
+            );
+        } else {
+            logger.debug(`AUDIT API: No objectData present for eventId=${envelope.eventId}`);
+        }
+    }
+
+    /**
+     * Handles a screenshot whose image came with the event.
+     *
+     * Nothing is downloaded, so the settings for downloads (timeout, sign-in and
+     * `allowedImageDownloadHosts`) don't apply.
+     *
+     * @param {AuditEventEnvelope} envelope - The received audit event envelope.
+     * @param {AuditRequestContext} requestContext - Minimal request context, with the image.
+     *
+     * @returns {Promise<object | undefined>} Where the image was saved, for downstream destinations.
+     */
+    async function handleScreenshotImageReceived(envelope, requestContext) {
+        const { objectId, selectionTxnId, dataStateId } = envelope.payload.event;
+
+        logger.verbose(
+            `AUDIT API: ${IMAGE_EVENT_TYPE} eventId=${envelope.eventId} objectId=${objectId} selectionTxnId=${selectionTxnId} dataStateId=${dataStateId} imageBytes=${requestContext.image.length} ip=${requestContext.ip}`
+        );
+        logObjectData(envelope);
+
+        if (!areScreenshotsEnabled()) {
+            debugLog(
+                logger,
+                `AUDIT API: Received screenshot not stored eventId=${envelope.eventId} selectionTxnId=${selectionTxnId} reason=disabled`
+            );
+            return undefined;
+        }
+
+        const result = await storeReceivedScreenshot(
+            requestContext.image,
+            envelope,
+            { enable: true, ...readScreenshotStorageConfig() },
+            logger
+        );
+        return result ? { screenshot: { savedPaths: result.savedPaths } } : undefined;
+    }
+
+    /**
      * Handles a screenshot URL notification sent by the audit extension.
      *
      * @param {unknown} envelope - The received audit event envelope.
@@ -563,28 +682,13 @@ function createTypeHandlers(logger) {
             )} eventKeys=${summarizeKeysForDebug(envelope?.payload?.event)}`
         );
 
-        // Log object data at debug level for troubleshooting
-        if (objectData) {
-            logger.debug(
-                `AUDIT API: objectData for eventId=${envelope.eventId}: objectType=${objectData.objectType ?? 'unknown'} dimensions=${objectData.dimensions?.length ?? 0} measures=${objectData.measures?.length ?? 0}`
-            );
-            logger.debug(
-                `AUDIT API: objectData detail for eventId=${envelope.eventId}: ${JSON.stringify(objectData)}`
-            );
-        } else {
-            logger.debug(`AUDIT API: No objectData present for eventId=${envelope.eventId}`);
-        }
+        logObjectData(envelope);
 
-        const screenshotsEnableConfigExists = globals.config.has(
-            'Butler-SOS.auditEvents.destination.screenshots.enable'
-        );
-        const screenshotsEnabled =
-            screenshotsEnableConfigExists &&
-            globals.config.get('Butler-SOS.auditEvents.destination.screenshots.enable') === true;
+        const screenshotsEnabled = areScreenshotsEnabled();
 
         debugLog(
             logger,
-            `AUDIT API: Screenshot download enable check eventId=${envelope.eventId} selectionTxnId=${selectionTxnId} configExists=${screenshotsEnableConfigExists} enabled=${screenshotsEnabled}`
+            `AUDIT API: Screenshot download enable check eventId=${envelope.eventId} selectionTxnId=${selectionTxnId} enabled=${screenshotsEnabled}`
         );
 
         if (!screenshotsEnabled) {
@@ -648,19 +752,10 @@ function createTypeHandlers(logger) {
             downloadTimeoutMs: globals.config.get(
                 'Butler-SOS.auditEvents.destination.screenshots.downloadTimeoutMs'
             ),
-            addInImageMetadata: globals.config.has(
-                'Butler-SOS.auditEvents.destination.screenshots.addInImageMetadata'
-            )
-                ? globals.config.get(
-                      'Butler-SOS.auditEvents.destination.screenshots.addInImageMetadata'
-                  )
-                : undefined,
+            ...readScreenshotStorageConfig(),
             auth: globals.config.has('Butler-SOS.auditEvents.destination.screenshots.auth')
                 ? globals.config.get('Butler-SOS.auditEvents.destination.screenshots.auth')
                 : undefined,
-            storageTargets: globals.config.get(
-                'Butler-SOS.auditEvents.destination.screenshots.storageTargets'
-            ),
             allowedImageDownloadHosts,
         };
 
@@ -763,6 +858,7 @@ function createTypeHandlers(logger) {
         'selection.state.changed': handleSelectionStateChanged,
         'app.model.validated': handleAppModelValidated,
         'screenshot.url.received': handleScreenshotUrlReceived,
+        [IMAGE_EVENT_TYPE]: handleScreenshotImageReceived,
         'event.unsupported.visualization': handleUnsupportedVisualization,
         'object.view.duration': handleObjectViewDuration,
     };
@@ -893,6 +989,25 @@ function createPayloadValidators() {
         },
         required: ['event'],
         additionalProperties: true,
+    };
+
+    /**
+     * Payload schema for screenshot.image.received: as for screenshot.url.received, without the
+     * URL. The image is the request's other part.
+     */
+    const { screenshotUrl: _screenshotUrl, ...imageEventProperties } =
+        screenshotUrlReceivedPayloadSchema.properties.event.properties;
+    const screenshotImageReceivedPayloadSchema = {
+        ...screenshotUrlReceivedPayloadSchema,
+        properties: {
+            ...screenshotUrlReceivedPayloadSchema.properties,
+            event: {
+                type: 'object',
+                properties: imageEventProperties,
+                required: ['selectionTxnId'],
+                additionalProperties: true,
+            },
+        },
     };
 
     /**
@@ -1048,6 +1163,7 @@ function createPayloadValidators() {
             'selection.state.changed': ajv.compile(selectionStateChangedPayloadSchema),
             'app.model.validated': ajv.compile(appModelValidatedPayloadSchema),
             'screenshot.url.received': ajv.compile(screenshotUrlReceivedPayloadSchema),
+            [IMAGE_EVENT_TYPE]: ajv.compile(screenshotImageReceivedPayloadSchema),
             'event.unsupported.visualization': ajv.compile(unsupportedVisualizationPayloadSchema),
             'object.view.duration': ajv.compile(objectViewDurationPayloadSchema),
         },
@@ -1062,6 +1178,10 @@ function createPayloadValidators() {
  * - `@fastify/rate-limit` to reduce abuse
  * - A simple bearer token check (if `apiToken` is configured)
  * - `POST /api/v1/audit-event` route that validates/logs and dispatches by `type`
+ * - `POST /api/v1/audit-event-image` route that does the same for a screenshot event that brings
+ *   its image with it
+ * - `GET /api/v1/test-connection` route that tells Audit.qs whether this server is compatible, and
+ *   whether it takes images
  *
  * @param {import('fastify').FastifyInstance} fastify - Fastify instance to register routes on.
  * @param {object} [options] - Registration options.
@@ -1213,6 +1333,26 @@ async function registerAuditEventRoutes(fastify, { apiToken, corsOrigins, rateLi
     /** @type {Map<string, { lastWarnTs: number, suppressedCount: number, lastSeenTs: number }>} */
     const missingAuditQsVersionWarnState = new Map();
     let lastMissingAuditQsWarnCleanupTs = 0;
+    const receivedImages = createReceivedImages();
+    const imageRoom = createImageRoom(MAX_IMAGE_MEMORY_BYTES);
+    const parseJsonBody = fastify.getDefaultJsonParser('error', 'error');
+
+    /**
+     * Reads JSON as Fastify reads the body of a JSON request, so that an envelope is refused on
+     * both routes or on neither: one with a `__proto__` key, for example.
+     *
+     * @param {string} text The JSON.
+     * @returns {unknown} What it holds.
+     * @throws {Error} When it isn't JSON that Fastify accepts.
+     */
+    function parseJson(text) {
+        let result;
+        parseJsonBody(null, text, (error, value) => {
+            result = { error, value };
+        });
+        if (result.error) throw result.error;
+        return result.value;
+    }
 
     /**
      * Deletes stale per-IP WARN rate-limit entries that have not been seen recently.
@@ -1384,7 +1524,73 @@ async function registerAuditEventRoutes(fastify, { apiToken, corsOrigins, rateLi
     }
 
     /**
-     * Fastify route handler for receiving audit events.
+     * Fastify `preParsing` hook of the image route: takes room in memory for the upload before any
+     * of it is read, and refuses it when there is none. An upload that arrives slowly, or never
+     * ends, takes memory all the while.
+     *
+     * The room is given back when the request ends, however it does, unless the event's image has
+     * gone to the queue by then.
+     *
+     * @param {import('fastify').FastifyRequest} request - Fastify request.
+     * @param {import('fastify').FastifyReply} reply - Fastify reply.
+     *
+     * @returns {Promise<import('fastify').FastifyReply | undefined>} The reply, if there is no room.
+     */
+    async function takeImageRoomPreParsing(request, reply) {
+        const contentLength = Number(request.headers['content-length']);
+        // Fastify answers this one with 413, and reads none of it.
+        if (contentLength > IMAGE_UPLOAD_BODY_LIMIT) return undefined;
+
+        // An upload that doesn't say how large it is may become as large as the limit.
+        const uploadBytes = Number.isInteger(contentLength)
+            ? contentLength
+            : IMAGE_UPLOAD_BODY_LIMIT;
+        const giveBackRoom = imageRoom.take(uploadBytes);
+        if (!giveBackRoom) {
+            const reason = 'Too many images waiting';
+            auditLog.warn(
+                `AUDIT API: Dropped audit event with image - ${reason} ip=${request.ip} bodyBytes=${uploadBytes} heldImageBytes=${imageRoom.held()}`
+            );
+            await globals.auditEventsQueueManager?.handleSizeDrop();
+            return buildAuditResponse(reply, 503, 'dropped', reason);
+        }
+
+        request.giveBackImageRoom = giveBackRoom;
+        reply.raw.once('close', () => request.giveBackImageRoom?.());
+        return undefined;
+    }
+
+    /**
+     * Fastify `preValidation` hook of the image route: takes the upload apart, so that the rest of
+     * the request is handled as any other audit event. The envelope becomes the request's body,
+     * and the image goes beside it.
+     *
+     * @param {import('fastify').FastifyRequest} request - Fastify request.
+     * @param {import('fastify').FastifyReply} reply - Fastify reply.
+     *
+     * @returns {Promise<import('fastify').FastifyReply | undefined>} The reply, if the upload can't be used.
+     */
+    async function readImageUploadPreValidation(request, reply) {
+        const upload = await readImageUpload(
+            request.body,
+            request.headers['content-type'],
+            parseJson
+        );
+        if (upload.problem) {
+            const { statusCode, reason } = upload.problem;
+            auditLog.warn(
+                `AUDIT API: Dropped audit event with image - ${reason} ip=${request.ip} bodyBytes=${request.body?.length ?? 0}`
+            );
+            return buildAuditResponse(reply, statusCode, 'dropped', reason);
+        }
+
+        request.body = upload.envelope;
+        request.auditImage = upload.image;
+        return undefined;
+    }
+
+    /**
+     * Fastify route handler for receiving audit events, with or without an image.
      *
      * Validates the envelope (via JSON schema and semantic constraints), then dispatches
      * allowed `envelope.type` values to their handlers.
@@ -1397,14 +1603,16 @@ async function registerAuditEventRoutes(fastify, { apiToken, corsOrigins, rateLi
     async function handleAuditEventPost(request, reply) {
         /** @type {AuditEventEnvelope} */
         const envelope = request.body;
+        const image = request.auditImage;
 
         const requestContext = {
             ip: request.ip,
+            image,
         };
 
         debugLog(
             auditLog,
-            `AUDIT API: Received POST /api/v1/audit-event type=${envelope?.type} eventId=${envelope?.eventId} correlationId=${
+            `AUDIT API: Received POST ${request.routeOptions.url} type=${envelope?.type} eventId=${envelope?.eventId} correlationId=${
                 envelope?.correlationId || 'n/a'
             } ip=${request.ip} origin=${request.headers.origin || 'n/a'} queueManager=${
                 globals.auditEventsQueueManager ? 'present' : 'absent'
@@ -1413,8 +1621,10 @@ async function registerAuditEventRoutes(fastify, { apiToken, corsOrigins, rateLi
 
         // Validate envelope-level semantic constraints (UUID formats, event type allow-list).
         // All checks run unconditionally so every violation is surfaced in a single warning.
-        const { valid: constraintsValid, reasons: constraintReasons } =
-            validateEnvelopeConstraints(envelope);
+        const { valid: constraintsValid, reasons: constraintReasons } = validateEnvelopeConstraints(
+            envelope,
+            Boolean(image)
+        );
         if (!constraintsValid) {
             auditLog.warn(
                 `AUDIT API: Dropped audit event - constraint violations: ${constraintReasons.join('; ')} [eventId=${envelope?.eventId ?? 'n/a'} type=${envelope?.type ?? 'n/a'}]`
@@ -1471,6 +1681,16 @@ async function registerAuditEventRoutes(fastify, { apiToken, corsOrigins, rateLi
             });
         }
 
+        // Audit.qs sends an image event again, with the image or with a link to it, when it got no
+        // answer. If the first one did arrive, it is not stored a second time.
+        if (receivedImages.has(envelope.eventId)) {
+            verboseLog(
+                auditLog,
+                `AUDIT API: Audit event already received with its image type=${envelope.type} eventId=${envelope.eventId} ip=${request.ip}`
+            );
+            return buildAuditResponse(reply, 202, 'processed');
+        }
+
         // If queue manager is available, enqueue processing and return quickly.
         const queueManager = globals.auditEventsQueueManager;
         if (queueManager) {
@@ -1491,9 +1711,25 @@ async function registerAuditEventRoutes(fastify, { apiToken, corsOrigins, rateLi
                     });
                 }
 
-                const queued = await queueManager.addToQueue(async () => {
-                    await processAuditEventEnvelope(envelope, requestContext);
-                });
+                // From here on, the image waits for the queue and not for this request.
+                const giveBackRoom = request.giveBackImageRoom;
+                request.giveBackImageRoom = null;
+                if (image) receivedImages.add(envelope.eventId);
+                let queued = false;
+                try {
+                    queued = await queueManager.addToQueue(async () => {
+                        try {
+                            await processAuditEventEnvelope(envelope, requestContext);
+                        } finally {
+                            giveBackRoom?.();
+                        }
+                    });
+                } finally {
+                    if (!queued) {
+                        giveBackRoom?.();
+                        if (image) receivedImages.remove(envelope.eventId);
+                    }
+                }
 
                 debugLog(
                     auditLog,
@@ -1521,17 +1757,23 @@ async function registerAuditEventRoutes(fastify, { apiToken, corsOrigins, rateLi
             return buildAuditResponse(reply, 202, 'processed');
         }
 
+        const giveBackRoom = request.giveBackImageRoom;
+        request.giveBackImageRoom = null;
         try {
             debugLog(
                 auditLog,
                 `AUDIT API: Processing audit event inline type=${envelope.type} eventId=${envelope.eventId}`
             );
+            if (image) receivedImages.add(envelope.eventId);
             await processAuditEventEnvelope(envelope, requestContext);
         } catch (err) {
+            if (image) receivedImages.remove(envelope.eventId);
             globals.logger.error(
                 `AUDIT API: Error while handling audit event: ${globals.getErrorMessage(err)}`
             );
             return buildAuditResponse(reply, 500, 'error', 'Internal error while processing event');
+        } finally {
+            giveBackRoom?.();
         }
 
         return buildAuditResponse(reply, 202, 'processed');
@@ -1580,11 +1822,38 @@ async function registerAuditEventRoutes(fastify, { apiToken, corsOrigins, rateLi
             butlerSosVersion,
             auditQsVersion: auditQsVersion || null,
             compatible: compatResult.compatible,
+            // What this server can do beyond what every version with this API can. Audit.qs sends
+            // an image only when it is listed here, and a link to it otherwise.
+            capabilities: canStoreReceivedImages()
+                ? { auditEventImage: { maxImageBytes: MAX_IMAGE_BYTES } }
+                : {},
         });
     }
 
     fastify.get('/api/v1/test-connection', handleTestConnectionGet);
     fastify.post('/api/v1/audit-event', { schema: getAuditEventSchema() }, handleAuditEventPost);
+
+    // Not in a scope of its own: the error handler and the response headers that
+    // setupAuditEventsApiServer adds after this would then not reach every route.
+    fastify.decorateRequest('auditImage', null);
+    fastify.decorateRequest('giveBackImageRoom', null);
+    fastify.addContentTypeParser(
+        'multipart/form-data',
+        { parseAs: 'buffer' },
+        (_request, body, done) => done(null, body)
+    );
+    fastify.post(
+        '/api/v1/audit-event-image',
+        {
+            schema: getAuditEventSchema(),
+            bodyLimit: IMAGE_UPLOAD_BODY_LIMIT,
+            // The token is checked before the body is read, not after it as on the other
+            // routes: these bodies can be large.
+            preParsing: [auditEventAuthPreHandler, takeImageRoomPreParsing],
+            preValidation: readImageUploadPreValidation,
+        },
+        handleAuditEventPost
+    );
 }
 
 /**
@@ -1685,6 +1954,7 @@ export async function setupAuditEventsApiServer() {
 
         const auditServer = Fastify({
             logger: true,
+            requestTimeout: REQUEST_TIMEOUT_MS,
             ...(httpsOptions ? { https: httpsOptions } : {}),
         });
 
@@ -1729,6 +1999,13 @@ export async function setupAuditEventsApiServer() {
             // errors (and avoid the resulting stack trace).
             if (error.statusCode === 429) {
                 return buildAuditResponse(reply, 429, 'dropped', 'Rate limit exceeded');
+            }
+            // The user closed the page, or the network failed. There is nobody left to answer.
+            if (error.code === 'ECONNRESET' && !request.raw.complete) {
+                auditLog.verbose(
+                    `AUDIT API: Connection closed before the whole request had arrived ip=${request.ip ?? 'n/a'} method=${request.method} url=${request.url}`
+                );
+                return buildAuditResponse(reply, 400, 'dropped', 'Connection closed');
             }
             if (error.statusCode === 400 && error.validation) {
                 const validationErrors = error.validation.map((v) => ({
