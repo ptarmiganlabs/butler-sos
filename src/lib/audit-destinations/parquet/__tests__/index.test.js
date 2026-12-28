@@ -116,7 +116,7 @@ describe('Parquet Audit Destination', () => {
         expect(mockHyparquet.parquetWriteBuffer).toHaveBeenCalled();
 
         const callArgs = mockHyparquet.parquetWriteBuffer.mock.calls[0][0];
-        expect(callArgs.columnData).toHaveLength(25);
+        expect(callArgs.columnData).toHaveLength(33);
         expect(callArgs.columnData.find((c) => c.name === 'user').data).toEqual(['user1', 'user1']);
         expect(callArgs.columnData.find((c) => c.name === 'userDirectory').data).toEqual([
             null,

@@ -144,6 +144,14 @@ object data payload:
   "leftAt": null,
   "dataStateId": null,
   "screenshotUrl": "https://qliksense.company.com/.../screenshot.png",
+  "senseVersion": "15.13.14",
+  "printMs": 4200,
+  "imagePath": "printing",
+  "bookmarkAction": null,
+  "bookmarkId": null,
+  "bookmarkName": null,
+  "vizType": null,
+  "vizTitle": null,
   "screenshotSavedPaths": [
     "/data/audit-events/screenshots/20260308T164626.181Z_165c9558-..._cc12e5aa-....png"
   ],
@@ -174,6 +182,14 @@ object data payload:
   }
 }
 ```
+
+`senseVersion`, `printMs`, `imagePath`, and the `bookmark...` and `viz...` fields hold the same values as
+the columns with those names in the [Parquet destination](AUDIT_EVENTS_PARQUET_DESTINATION.md#parquet-schema).
+The last five belong to `event.bookmark` and `event.unsupported.visualization` events. Audit.qs sends those
+without `objectData`, so in these files they are `null`.
+
+`appName` and `sheetName` hold the whole name when Audit.qs has shortened it, unless it is longer than 256
+characters.
 
 ## Configuration
 

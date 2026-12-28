@@ -3,6 +3,7 @@ import { Point as Point3 } from '@influxdata/influxdb3-client';
 
 import globals from '../../../../globals.js';
 import { parseQlikUserIdentity } from '../../../util/user-identity.js';
+import { readSharedEventFields } from '../../shared/event-fields.js';
 
 /**
  * Convert unknown input into a non-empty string.
@@ -57,6 +58,7 @@ export function buildAuditInfluxPointModel(envelope, extras = {}) {
     const context = asObject(payload.context) || {};
     const event = asObject(payload.event) || {};
     const userIdentity = parseQlikUserIdentity(context.user);
+    const shared = readSharedEventFields(envelope);
 
     const measurementName = globals.config.get(
         'Butler-SOS.auditEvents.destination.influxdb.metadata.measurementName'
@@ -88,8 +90,11 @@ export function buildAuditInfluxPointModel(envelope, extras = {}) {
     const appId = readString(context.appId);
     if (appId) tags.appId = appId;
 
-    const appName = readString(context.appName);
-    if (appName) tags.appName = appName;
+    if (shared.appName) tags.appName = shared.appName;
+    if (shared.senseVersion) tags.senseVersion = shared.senseVersion;
+    if (shared.imagePath) tags.imagePath = shared.imagePath;
+    if (shared.bookmarkAction) tags.bookmarkAction = shared.bookmarkAction;
+    if (shared.vizType) tags.vizType = shared.vizType;
 
     // Optional static tags from config
     if (
@@ -114,8 +119,7 @@ export function buildAuditInfluxPointModel(envelope, extras = {}) {
     const sheetId = readString(context.sheetId);
     if (sheetId) fields.sheetId = sheetId;
 
-    const sheetName = readString(context.sheetName);
-    if (sheetName) fields.sheetName = sheetName;
+    if (shared.sheetName) fields.sheetName = shared.sheetName;
 
     const objectId = readString(event.objectId);
     if (objectId) fields.objectId = objectId;
@@ -153,6 +157,13 @@ export function buildAuditInfluxPointModel(envelope, extras = {}) {
     // Screenshot URL
     const screenshotUrl = readString(event.screenshotUrl);
     if (screenshotUrl) fields.screenshotUrl = screenshotUrl;
+
+    // A static tag of the site can have one of these names. It then keeps its place, as InfluxDB 3
+    // refuses a point that has a tag and a field with the same name.
+    const { printMs, bookmarkId, bookmarkName, vizTitle } = shared;
+    for (const [name, value] of Object.entries({ printMs, bookmarkId, bookmarkName, vizTitle })) {
+        if (value !== null && !Object.hasOwn(tags, name)) fields[name] = value;
+    }
 
     // Extras from handlers (e.g. screenshot saved paths)
     const savedPaths = extras?.screenshot?.savedPaths;

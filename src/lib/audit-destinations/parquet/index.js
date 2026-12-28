@@ -81,6 +81,18 @@ const destination = createAuditDestination({
                 data: rowsToWrite.map((r) => r.objectData),
             },
             { name: 'tags', type: 'STRING', data: rowsToWrite.map((r) => r.tags) },
+            { name: 'senseVersion', type: 'STRING', data: rowsToWrite.map((r) => r.senseVersion) },
+            { name: 'printMs', type: 'INT64', data: rowsToWrite.map((r) => r.printMs) },
+            { name: 'imagePath', type: 'STRING', data: rowsToWrite.map((r) => r.imagePath) },
+            {
+                name: 'bookmarkAction',
+                type: 'STRING',
+                data: rowsToWrite.map((r) => r.bookmarkAction),
+            },
+            { name: 'bookmarkId', type: 'STRING', data: rowsToWrite.map((r) => r.bookmarkId) },
+            { name: 'bookmarkName', type: 'STRING', data: rowsToWrite.map((r) => r.bookmarkName) },
+            { name: 'vizType', type: 'STRING', data: rowsToWrite.map((r) => r.vizType) },
+            { name: 'vizTitle', type: 'STRING', data: rowsToWrite.map((r) => r.vizTitle) },
         ];
 
         const buffer = await parquetWriteBuffer({ columnData });
