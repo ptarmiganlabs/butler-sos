@@ -235,3 +235,29 @@ describe('processQixPerfEvent: counting events that are not kept', () => {
         await expect(processQixPerfEvent(perfEvent())).resolves.toBeNull();
     });
 });
+
+describe('processQixPerfEvent: looking up the app name', () => {
+    const LOOKUP = 'Butler-SOS.logEvents.enginePerformanceMonitor.appNameLookup.enable';
+
+    beforeEach(() => {
+        processAllAppsFilters.mockReturnValue(true);
+        settings[LOOKUP] = true;
+    });
+
+    afterEach(() => {
+        settings[LOOKUP] = false;
+        mockGlobals.appNames = [];
+    });
+
+    test.each([
+        ['the name of a known app', [{ id: APP_ID, name: 'Sales' }], 'Sales'],
+        ['no name for an app that is not known', [{ id: 'another app', name: 'Sales' }], ''],
+        ['no name for an app that has none', [{ id: APP_ID }], ''],
+    ])('gives %s', async (_, appNames, expected) => {
+        mockGlobals.appNames = appNames;
+
+        const event = await processQixPerfEvent(perfEvent());
+
+        expect(event.app_name).toBe(expected);
+    });
+});

@@ -137,8 +137,6 @@ export async function processQixPerfEvent(msg) {
 
         if (eventApp?.name) {
             eventAppName = eventApp.name;
-        } else {
-            eventAppName = '';
         }
     }
 
