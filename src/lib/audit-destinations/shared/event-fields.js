@@ -50,7 +50,7 @@ function readName(source, name) {
  * @returns {number | null} The number, or null when it is no number or too large to be exact.
  */
 function readMilliseconds(value) {
-    const rounded = typeof value === 'number' ? Math.round(value) : NaN;
+    const rounded = typeof value === 'number' ? Math.round(value) : Number.NaN;
     return Number.isSafeInteger(rounded) ? rounded : null;
 }
 
