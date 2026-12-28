@@ -12,19 +12,20 @@ import {
 
 /**
  * Regular expression that matches the hyphenated ISO8601 date format used by most QSEoW services.
- * Matches patterns like "2021-11-09T15:37:26.028+0200".
+ * Matches patterns like "2021-11-09T15:37:26.028+0200", with an offset on either side of UTC.
  *
  * @type {RegExp}
  */
-const isoDateRegex = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}\+\d{4}$/;
+const isoDateRegex = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}[+-]\d{4}$/;
 
 /**
  * Regular expression that matches the compact ISO8601 date format used by some QSEoW services.
- * Matches patterns like "20211109T153726.028+0200" (no dashes or colons in the date/time part).
+ * Matches patterns like "20211109T153726.028+0200" (no dashes or colons in the date/time part), with
+ * an offset on either side of UTC.
  *
  * @type {RegExp}
  */
-const isoDateCompactRegex = /^\d{8}T\d{6}\.\d{3}\+\d{4}$/;
+const isoDateCompactRegex = /^\d{8}T\d{6}\.\d{3}[+-]\d{4}$/;
 
 /**
  * Regular expression that matches the local timestamp format used in QSEoW log fields.
@@ -113,6 +114,26 @@ export function hashSessionIdsInRawEvent(rawEvent) {
 }
 
 /**
+ * Reads the ISO8601 timestamp of a log event, `%longIso8601date` in the log appender files.
+ *
+ * @param {string} [part] - The part of the event that holds it
+ * @returns {string} The timestamp, or an empty text when the part is not one
+ */
+export function readIsoTimestamp(part) {
+    return isoDateRegex.test(part) || isoDateCompactRegex.test(part) ? part : '';
+}
+
+/**
+ * Reads the local timestamp of a log event, `%date` in the log appender files.
+ *
+ * @param {string} [part] - The part of the event that holds it
+ * @returns {string} The timestamp, or an empty text when the part is not one
+ */
+export function readLocalTimestamp(part) {
+    return isoDateRegex.test(part) || localTimestampRegex.test(part) ? part : '';
+}
+
+/**
  * Formats and normalizes user directory and user ID fields in log events.
  *
  * This function ensures consistent representation of user information across different
@@ -182,14 +203,8 @@ export function processGenericLogEvent(msg) {
     const msgObj = {
         source: sanitizeField(msg[0], 100),
         log_row: Number.isInteger(parseInt(msg[1], 10)) ? parseInt(msg[1], 10) : -1,
-        ts_iso:
-            isoDateRegex.test(msg[2]) || isoDateCompactRegex.test(msg[2])
-                ? sanitizeField(msg[2], 50)
-                : '',
-        ts_local:
-            isoDateRegex.test(msg[3]) || localTimestampRegex.test(msg[3])
-                ? sanitizeField(msg[3], 50)
-                : '',
+        ts_iso: readIsoTimestamp(msg[2]),
+        ts_local: readLocalTimestamp(msg[3]),
         level: sanitizeField(msg[4], 20),
         host: sanitizeField(msg[5], 100),
         subsystem: sanitizeField(msg[6], 200),
