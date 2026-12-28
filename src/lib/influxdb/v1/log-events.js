@@ -3,6 +3,21 @@ import { getConfigArray } from '../../util/config-utils.js';
 import { isInfluxDbEnabled, writeBatchToInfluxV1 } from '../shared/utils.js';
 
 /**
+ * Leaves out the tags that have no value.
+ *
+ * InfluxDB 1 refuses an event that has an empty tag, and a tag that is undefined would be stored as
+ * the text "undefined".
+ *
+ * @param {object} tags - The tags, by name
+ * @returns {object} The tags that have a value
+ */
+function withoutEmptyTags(tags) {
+    return Object.fromEntries(
+        Object.entries(tags).filter(([, value]) => value !== '' && value !== undefined)
+    );
+}
+
+/**
  * Post log event to InfluxDB v1
  *
  * @description
@@ -186,7 +201,7 @@ export async function storeLogEventV1(msg) {
         const datapoint = [
             {
                 measurement: 'log_event',
-                tags,
+                tags: withoutEmptyTags(tags),
                 fields,
             },
         ];

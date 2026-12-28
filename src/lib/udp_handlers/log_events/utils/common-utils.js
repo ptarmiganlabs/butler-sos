@@ -114,6 +114,23 @@ export function hashSessionIdsInRawEvent(rawEvent) {
 }
 
 /**
+ * Mentions in the debug log when an event has fewer fields than the shipped log appenders send.
+ *
+ * @param {string} eventType - What to start the log line with, such as "LOG EVENT"
+ * @param {string} source - The source of the event
+ * @param {number} received - How many fields the event has
+ * @param {number} expected - How many fields the shipped log appenders send
+ * @returns {void}
+ */
+export function logMissingFields(eventType, source, received, expected) {
+    if (received < expected) {
+        globals.logger.debug(
+            `${eventType}: Event from ${source} has ${received} of ${expected} fields. Leaving the missing ones empty.`
+        );
+    }
+}
+
+/**
  * Reads the ISO8601 timestamp of a log event, `%longIso8601date` in the log appender files.
  *
  * @param {string} [part] - The part of the event that holds it

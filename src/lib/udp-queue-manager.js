@@ -165,11 +165,14 @@ class RateLimiter {
 /**
  * Sanitize input field by removing control characters and limiting length
  *
- * @param {string} field - Field to sanitize
+ * @param {string} [field] - Field to sanitize
  * @param {number} maxLength - Maximum length (default: 500)
- * @returns {string} Sanitized field
+ * @returns {string} Sanitized field. Empty when the field is missing, as in a message that was cut
+ *     short.
  */
 export function sanitizeField(field, maxLength = 500) {
+    if (field === undefined || field === null) return '';
+
     if (typeof field !== 'string') {
         return String(field).slice(0, maxLength);
     }

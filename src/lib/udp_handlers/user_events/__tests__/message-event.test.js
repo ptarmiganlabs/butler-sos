@@ -633,6 +633,56 @@ describe('messageEventHandler', () => {
             );
         });
 
+        test.each([1, 2, 3, 4, 5, 6, 7])(
+            'should leave the missing fields empty when only %i of 8 arrived',
+            async (count) => {
+                globals.config.get.mockImplementation(
+                    (path) =>
+                        path === 'Butler-SOS.mqttConfig.enable' ||
+                        path === 'Butler-SOS.userEvents.sendToMQTT.enable'
+                );
+                const sent = [
+                    '/qseow-proxy-session/',
+                    'sense1',
+                    'Start session',
+                    'LAB',
+                    'goran',
+                    'AppAccess',
+                    '/hub',
+                    'A message',
+                ].slice(0, count);
+
+                await messageEventHandler(Buffer.from(sent.join(';')), {});
+
+                expect(postUserEventToMQTT).toHaveBeenCalledTimes(1);
+                expect(postUserEventToMQTT).toHaveBeenCalledWith({
+                    messageType: 'qseow-proxy-session',
+                    host: sent[1] ?? '',
+                    command: sent[2] ?? '',
+                    user_directory: sent[3] ?? '',
+                    user_id: sent[4] ?? '',
+                    user_full: count > 4 ? 'LAB\\goran' : '',
+                    origin: sent[5] ?? '',
+                    context: sent[6] ?? '',
+                    message: '',
+                });
+                expect(globals.logger.debug).toHaveBeenCalledWith(
+                    `USER EVENT: Event from qseow-proxy-session has ${count} of 8 fields. Leaving the missing ones empty.`
+                );
+            }
+        );
+
+        test('should not mention missing fields for a whole event', async () => {
+            await messageEventHandler(
+                Buffer.from('/qseow-proxy-session/;sense1;Start session;LAB;goran;Origin;/hub;'),
+                {}
+            );
+
+            expect(globals.logger.debug).not.toHaveBeenCalledWith(
+                expect.stringContaining('Leaving the missing ones empty')
+            );
+        });
+
         test('should truncate long messages in warning', async () => {
             const longMessage = 'a'.repeat(600);
             const message = Buffer.from(`/unknown/;${longMessage}`);
