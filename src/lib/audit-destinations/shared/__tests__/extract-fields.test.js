@@ -200,6 +200,35 @@ describe('shared/extract-fields – extractAuditEventFields', () => {
         expect(row.dataStateId).toBe(42n);
     });
 
+    test('sets screenshotUrl to null and preserves objectData for screenshot.url.received without screenshotUrl', () => {
+        const objectData = {
+            objectType: 'barchart',
+            dimensions: [{ fieldName: 'Country', values: ['Sweden'] }],
+            measures: [{ label: 'Sales', values: ['1000'] }],
+        };
+        const envelope = {
+            eventId: 'evt-no-shot',
+            type: 'screenshot.url.received',
+            timestamp: '2025-01-01T00:00:00.000Z',
+            payload: {
+                context: { appId: 'app-1' },
+                event: {
+                    objectId: 'obj-1',
+                    selectionTxnId: 'txn-1',
+                    objectData,
+                },
+            },
+        };
+
+        const row = extractAuditEventFields(envelope, {}, STATIC_TAGS_KEY);
+
+        expect(row.eventType).toBe('screenshot.url.received');
+        expect(row.screenshotUrl).toBeNull();
+        expect(row.screenshotSavedPaths).toBeNull();
+        expect(row.objectType).toBe('barchart');
+        expect(JSON.parse(row.objectData)).toEqual(objectData);
+    });
+
     test('handles a completely empty envelope gracefully', () => {
         expect(() => extractAuditEventFields(null, {}, STATIC_TAGS_KEY)).not.toThrow();
         expect(() => extractAuditEventFields(undefined, {}, STATIC_TAGS_KEY)).not.toThrow();

@@ -1302,6 +1302,240 @@ describe('audit-events-api envelope constraint validation', () => {
         });
     });
 
+    describe('screenshotUrl validation and missing screenshot handling', () => {
+        const OBJECT_DATA = {
+            schemaVersion: 1,
+            objectType: 'barchart',
+            extractedAt: '2025-01-01T00:00:00.000Z',
+            dimensions: [{ fieldName: 'Country', label: 'Country', values: ['Sweden'] }],
+            measures: [{ label: 'Sales', values: ['1000'] }],
+        };
+
+        /**
+         * Configures screenshot download settings for tests in this block.
+         *
+         * @param {{ enable: boolean, allowedHosts?: string[] }} opts - Screenshot config options.
+         */
+        function configureScreenshots({ enable, allowedHosts }) {
+            const prefix = 'Butler-SOS.auditEvents.destination.screenshots';
+            mockGlobals.config.has.mockImplementation((key) => {
+                if (key === `${prefix}.enable`) return true;
+                if (key === `${prefix}.allowedImageDownloadHosts`) {
+                    return allowedHosts !== undefined;
+                }
+                return false;
+            });
+            mockGlobals.config.get.mockImplementation((key) => {
+                if (key === `${prefix}.enable`) return enable;
+                if (key === `${prefix}.allowedImageDownloadHosts`) return allowedHosts;
+                if (key === `${prefix}.storageTargets`) return ['local'];
+                return null;
+            });
+        }
+
+        /**
+         * Posts a screenshot.url.received envelope with the given event overrides.
+         *
+         * @param {object} eventFields - Fields to put on `payload.event`.
+         * @returns {Promise<object>} Fastify inject response.
+         */
+        async function postScreenshotEvent(eventFields) {
+            const { registerAuditEventRoutes } = await import('../audit-events-api.js');
+            const fastify = Fastify({ logger: false });
+            await registerAuditEventRoutes(fastify, { apiToken: 'secret', corsOrigins: ['*'] });
+
+            return fastify.inject({
+                method: 'POST',
+                url: '/api/v1/audit-event',
+                headers: {
+                    origin: 'https://qliksense.company.com',
+                    'content-type': 'application/json',
+                    authorization: 'Bearer secret',
+                    'x-audit-qs-version': '0.3.0',
+                },
+                payload: validEnvelope({
+                    type: 'screenshot.url.received',
+                    payload: {
+                        event: {
+                            objectId: 'obj-1',
+                            selectionTxnId: 'c0000000-0000-4000-8000-000000000001',
+                            ...eventFields,
+                        },
+                    },
+                }),
+            });
+        }
+
+        test('accepts no-screenshot-available, strips screenshotUrl before storing, skips download and logs no warning', async () => {
+            configureScreenshots({ enable: true, allowedHosts: ['example.com'] });
+            const { downloadScreenshot } = await import('../audit-screenshots.js');
+            const { writeAuditEventToDestinations } =
+                await import('../audit-destinations/index.js');
+
+            const res = await postScreenshotEvent({
+                screenshotUrl: 'no-screenshot-available',
+                crop: null,
+                imagePath: 'none',
+                printMs: null,
+                objectData: OBJECT_DATA,
+            });
+
+            expect(res.statusCode).toBe(202);
+            expect(downloadScreenshot).not.toHaveBeenCalled();
+            expect(mockGlobals.logger.warn).not.toHaveBeenCalled();
+            expect(writeAuditEventToDestinations).toHaveBeenCalledTimes(1);
+
+            const [storedEnvelope, storedExtras] = writeAuditEventToDestinations.mock.calls[0];
+            expect(storedEnvelope.payload.event).not.toHaveProperty('screenshotUrl');
+            expect(storedEnvelope.payload.event.objectData).toEqual(OBJECT_DATA);
+            expect(storedEnvelope.payload.event.imagePath).toBe('none');
+            expect(storedExtras).toEqual({});
+        });
+
+        test('accepts absent screenshotUrl, stores event and objectData, skips download and logs no warning', async () => {
+            configureScreenshots({ enable: true, allowedHosts: ['example.com'] });
+            const { downloadScreenshot } = await import('../audit-screenshots.js');
+            const { writeAuditEventToDestinations } =
+                await import('../audit-destinations/index.js');
+
+            const res = await postScreenshotEvent({
+                crop: null,
+                imagePath: 'none',
+                objectData: OBJECT_DATA,
+            });
+
+            expect(res.statusCode).toBe(202);
+            expect(downloadScreenshot).not.toHaveBeenCalled();
+            expect(mockGlobals.logger.warn).not.toHaveBeenCalled();
+            expect(writeAuditEventToDestinations).toHaveBeenCalledTimes(1);
+
+            const [storedEnvelope, storedExtras] = writeAuditEventToDestinations.mock.calls[0];
+            expect(storedEnvelope.payload.event).not.toHaveProperty('screenshotUrl');
+            expect(storedEnvelope.payload.event.objectData).toEqual(OBJECT_DATA);
+            expect(storedExtras).toEqual({});
+        });
+
+        test('strips no-screenshot-available even when screenshot downloads are disabled', async () => {
+            configureScreenshots({ enable: false });
+            const { downloadScreenshot } = await import('../audit-screenshots.js');
+            const { writeAuditEventToDestinations } =
+                await import('../audit-destinations/index.js');
+
+            const res = await postScreenshotEvent({
+                screenshotUrl: 'no-screenshot-available',
+                objectData: OBJECT_DATA,
+            });
+
+            expect(res.statusCode).toBe(202);
+            expect(downloadScreenshot).not.toHaveBeenCalled();
+            expect(mockGlobals.logger.warn).not.toHaveBeenCalled();
+            expect(writeAuditEventToDestinations).toHaveBeenCalledTimes(1);
+            expect(writeAuditEventToDestinations.mock.calls[0][0].payload.event).not.toHaveProperty(
+                'screenshotUrl'
+            );
+            expect(writeAuditEventToDestinations.mock.calls[0][0].payload.event.objectData).toEqual(
+                OBJECT_DATA
+            );
+        });
+
+        test('does not warn about missing allowedImageDownloadHosts when no screenshot is available', async () => {
+            configureScreenshots({ enable: true, allowedHosts: undefined });
+            const { downloadScreenshot } = await import('../audit-screenshots.js');
+            const { writeAuditEventToDestinations } =
+                await import('../audit-destinations/index.js');
+
+            const res = await postScreenshotEvent({
+                screenshotUrl: 'no-screenshot-available',
+            });
+
+            expect(res.statusCode).toBe(202);
+            expect(downloadScreenshot).not.toHaveBeenCalled();
+            expect(mockGlobals.logger.warn).not.toHaveBeenCalled();
+            expect(writeAuditEventToDestinations).toHaveBeenCalledTimes(1);
+            expect(writeAuditEventToDestinations.mock.calls[0][0].payload.event).not.toHaveProperty(
+                'screenshotUrl'
+            );
+        });
+
+        test('strips no-screenshot-available and skips download when processed via the queue manager', async () => {
+            configureScreenshots({ enable: true, allowedHosts: ['example.com'] });
+            mockGlobals.auditEventsQueueManager = {
+                checkRateLimit: jest.fn().mockReturnValue(true),
+                handleRateLimitDrop: jest.fn().mockResolvedValue(true),
+                addToQueue: jest.fn().mockImplementation(async (fn) => {
+                    await fn();
+                    return true;
+                }),
+            };
+            const { downloadScreenshot } = await import('../audit-screenshots.js');
+            const { writeAuditEventToDestinations } =
+                await import('../audit-destinations/index.js');
+
+            const res = await postScreenshotEvent({
+                screenshotUrl: 'no-screenshot-available',
+                objectData: OBJECT_DATA,
+            });
+
+            expect(res.statusCode).toBe(202);
+            expect(mockGlobals.auditEventsQueueManager.addToQueue).toHaveBeenCalledTimes(1);
+            expect(downloadScreenshot).not.toHaveBeenCalled();
+            expect(mockGlobals.logger.warn).not.toHaveBeenCalled();
+            expect(writeAuditEventToDestinations).toHaveBeenCalledTimes(1);
+            expect(writeAuditEventToDestinations.mock.calls[0][0].payload.event).not.toHaveProperty(
+                'screenshotUrl'
+            );
+            expect(writeAuditEventToDestinations.mock.calls[0][0].payload.event.objectData).toEqual(
+                OBJECT_DATA
+            );
+        });
+
+        test('still downloads and stores screenshotUrl when a valid URL is provided', async () => {
+            configureScreenshots({ enable: true, allowedHosts: ['example.com'] });
+            const { downloadScreenshot } = await import('../audit-screenshots.js');
+            const { writeAuditEventToDestinations } =
+                await import('../audit-destinations/index.js');
+            downloadScreenshot.mockResolvedValue({ savedPaths: ['/tmp/shot.png'] });
+
+            const res = await postScreenshotEvent({
+                screenshotUrl: 'https://example.com/screenshot.png',
+            });
+
+            expect(res.statusCode).toBe(202);
+            expect(downloadScreenshot).toHaveBeenCalledTimes(1);
+            expect(mockGlobals.logger.warn).not.toHaveBeenCalled();
+            expect(writeAuditEventToDestinations).toHaveBeenCalledTimes(1);
+            expect(writeAuditEventToDestinations.mock.calls[0][0].payload.event.screenshotUrl).toBe(
+                'https://example.com/screenshot.png'
+            );
+        });
+
+        test.each([
+            ['empty string', ''],
+            ['non-URL string', 'not-a-url'],
+            ['wrong-case sentinel', 'NO-SCREENSHOT-AVAILABLE'],
+            ['sentinel with trailing space', 'no-screenshot-available '],
+            ['sentinel with suffix', 'no-screenshot-available/extra'],
+            ['null', null],
+            ['a number', 123],
+            ['a boolean', true],
+            ['an object', {}],
+            ['an array', ['https://example.com/a.png']],
+            ['an overly long URL', `https://example.com/${'a'.repeat(2040)}`],
+        ])('rejects screenshotUrl with %s', async (_label, screenshotUrl) => {
+            configureScreenshots({ enable: true, allowedHosts: ['example.com'] });
+            const { downloadScreenshot } = await import('../audit-screenshots.js');
+            const { writeAuditEventToDestinations } =
+                await import('../audit-destinations/index.js');
+
+            const res = await postScreenshotEvent({ screenshotUrl });
+
+            expect(res.statusCode).toBe(422);
+            expect(JSON.parse(res.payload).reason).toBe('Payload validation failed');
+            expect(downloadScreenshot).not.toHaveBeenCalled();
+            expect(writeAuditEventToDestinations).not.toHaveBeenCalled();
+        });
+    });
+
     test('accepts wildcard event type "event.custom"', async () => {
         const { registerAuditEventRoutes } = await import('../audit-events-api.js');
         const fastify = Fastify({ logger: false });

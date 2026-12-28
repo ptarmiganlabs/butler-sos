@@ -120,7 +120,7 @@ The Parquet files use the following schema. All fields are optional (nullable).
 | `leftAt` | `UTF8` | ISO timestamp when object was left. |
 | `dataStateId` | `INT64` | Data state identifier. |
 | `selectionDetails` | `UTF8` | JSON string of selection details. |
-| `screenshotUrl` | `UTF8` | URL to the captured screenshot. Empty when the image came with the event (`screenshot.image.received`). |
+| `screenshotUrl` | `UTF8` | URL to the captured screenshot. Empty when the image came with the event (`screenshot.image.received`) or when no screenshot was captured. |
 | `screenshotSavedPaths` | `UTF8` | JSON string of local paths where screenshots were saved. |
 | `objectData` | `UTF8` | JSON string containing extracted object data (dimensions/measures) from the visualization. See [Object Data](#object-data). |
 | `tags` | `UTF8` | JSON string containing static tags and other metadata. |
