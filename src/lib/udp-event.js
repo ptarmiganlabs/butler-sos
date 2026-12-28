@@ -230,7 +230,7 @@ export class UdpEvents {
     /**
      * Retrieves all tracked rejected log events.
      *
-     * @returns {Promise<Array<{source: string, counter: number, appId?: string, appName?: string, method?: string, objectType?: string, processTime?: number}>>} Array of tracked rejected log events
+     * @returns {Promise<Array<{source: string, counter: number, appId?: string, appName?: string, method?: string, objectType?: string, processTime?: number | null}>>} Array of tracked rejected log events. `processTime` is null when no event had a process time.
      */
     async getRejectedLogEvents() {
         const release = await this.rejectedLogMutex.acquire();
@@ -269,7 +269,8 @@ export class UdpEvents {
      * @param {string} [event.appName] - The app name (for performance log events)
      * @param {string} [event.method] - The method name (for performance log events)
      * @param {string} [event.objectType] - The object type (for performance log events)
-     * @param {number} [event.processTime] - The process time (for performance log events)
+     * @param {number | null} [event.processTime] - The process time (for performance log events). An
+     *     event whose process time is no finite number is counted, but adds nothing to the summed time.
      * @returns {Promise<void>}
      */
     async addRejectedLogEvent(event) {
@@ -293,6 +294,8 @@ export class UdpEvents {
         const release = await this.rejectedLogMutex.acquire();
         // Is this a performance log event?
         if (event.source === 'qseow-qix-perf') {
+            const hasProcessTime = Number.isFinite(event.processTime);
+
             try {
                 const found = this.rejectedLogEvents.find((element) => {
                     return (
@@ -306,7 +309,9 @@ export class UdpEvents {
 
                 if (found) {
                     found.counter += 1;
-                    found.processTime += event.processTime;
+                    if (hasProcessTime) {
+                        found.processTime = (found.processTime ?? 0) + event.processTime;
+                    }
                     this.logger.debug(
                         `REJECTED EVENT: Adding another log event: ${JSON.stringify(event)}, new counter value: ${found.counter}`
                     );
@@ -322,7 +327,8 @@ export class UdpEvents {
                         method: event.method,
                         objectType: event.objectType,
                         counter: 1,
-                        processTime: event.processTime,
+                        // Null until there is a number to sum, so that no time is not taken for 0 ms
+                        processTime: hasProcessTime ? event.processTime : null,
                     });
                 }
             } finally {

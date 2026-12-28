@@ -190,8 +190,12 @@ export async function storeRejectedEventCountV1() {
 
                 const fields = {
                     counter: event.counter,
-                    process_time: event.processTime,
                 };
+
+                // Left out when no event had a valid process time. InfluxDB refuses the point otherwise.
+                if (Number.isFinite(event.processTime)) {
+                    fields.process_time = event.processTime;
+                }
 
                 const point = {
                     measurement: measurementName,

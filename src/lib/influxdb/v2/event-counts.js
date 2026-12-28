@@ -152,8 +152,13 @@ export async function storeRejectedEventCountV2() {
                     .tag('app_id', event.appId)
                     .tag('method', event.method)
                     .tag('object_type', event.objectType)
-                    .intField('counter', event.counter)
-                    .floatField('process_time', event.processTime);
+                    .intField('counter', event.counter);
+
+                // Left out when no event had a valid process time. The InfluxDB client throws
+                // otherwise, which loses the counts of every rejected event.
+                if (Number.isFinite(event.processTime)) {
+                    point.floatField('process_time', event.processTime);
+                }
 
                 if (event?.appName?.length > 0) {
                     point.tag('app_name', event.appName).tag('app_name_set', 'true');

@@ -159,75 +159,21 @@ export async function postLogEventToInfluxdbV3(msg) {
                 )
                 .setStringField('app_id_field', msg.app_id || '');
 
-            // Add numeric fields with validation to prevent NaN
-            const processTime = parseFloat(msg.process_time);
-            if (!isNaN(processTime)) {
-                point.setFloatField('process_time', processTime);
-            } else {
-                globals.logger.debug(
-                    `LOG EVENT INFLUXDB V3: Invalid process_time value: ${msg.process_time}`
-                );
+            // A number that is not finite, or an integer that is too large, is left out.
+            // The InfluxDB client refuses the whole event otherwise.
+            for (const name of [
+                'process_time',
+                'work_time',
+                'lock_time',
+                'validate_time',
+                'traverse_time',
+            ]) {
+                const value = parseFloat(msg[name]);
+                if (Number.isFinite(value)) point.setFloatField(name, value);
             }
-
-            const workTime = parseFloat(msg.work_time);
-            if (!isNaN(workTime)) {
-                point.setFloatField('work_time', workTime);
-            } else {
-                globals.logger.debug(
-                    `LOG EVENT INFLUXDB V3: Invalid work_time value: ${msg.work_time}`
-                );
-            }
-
-            const lockTime = parseFloat(msg.lock_time);
-            if (!isNaN(lockTime)) {
-                point.setFloatField('lock_time', lockTime);
-            } else {
-                globals.logger.debug(
-                    `LOG EVENT INFLUXDB V3: Invalid lock_time value: ${msg.lock_time}`
-                );
-            }
-
-            const validateTime = parseFloat(msg.validate_time);
-            if (!isNaN(validateTime)) {
-                point.setFloatField('validate_time', validateTime);
-            } else {
-                globals.logger.debug(
-                    `LOG EVENT INFLUXDB V3: Invalid validate_time value: ${msg.validate_time}`
-                );
-            }
-
-            const traverseTime = parseFloat(msg.traverse_time);
-            if (!isNaN(traverseTime)) {
-                point.setFloatField('traverse_time', traverseTime);
-            } else {
-                globals.logger.debug(
-                    `LOG EVENT INFLUXDB V3: Invalid traverse_time value: ${msg.traverse_time}`
-                );
-            }
-
-            const handle = parseInt(msg.handle, 10);
-            if (!isNaN(handle)) {
-                point.setIntegerField('handle', handle);
-            } else {
-                globals.logger.debug(`LOG EVENT INFLUXDB V3: Invalid handle value: ${msg.handle}`);
-            }
-
-            const netRam = parseInt(msg.net_ram, 10);
-            if (!isNaN(netRam)) {
-                point.setIntegerField('net_ram', netRam);
-            } else {
-                globals.logger.debug(
-                    `LOG EVENT INFLUXDB V3: Invalid net_ram value: ${msg.net_ram}`
-                );
-            }
-
-            const peakRam = parseInt(msg.peak_ram, 10);
-            if (!isNaN(peakRam)) {
-                point.setIntegerField('peak_ram', peakRam);
-            } else {
-                globals.logger.debug(
-                    `LOG EVENT INFLUXDB V3: Invalid peak_ram value: ${msg.peak_ram}`
-                );
+            for (const name of ['handle', 'net_ram', 'peak_ram']) {
+                const value = parseInt(msg[name], 10);
+                if (Number.isSafeInteger(value)) point.setIntegerField(name, value);
             }
 
             // Remove newlines from raw event (not supported in line protocol field values)

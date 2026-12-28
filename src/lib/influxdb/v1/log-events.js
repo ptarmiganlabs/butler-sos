@@ -149,16 +149,25 @@ export async function storeLogEventV1(msg) {
 
             fields = {
                 app_id: msg.app_id,
-                process_time: msg.process_time,
-                work_time: msg.work_time,
-                lock_time: msg.lock_time,
-                validate_time: msg.validate_time,
-                traverse_time: msg.traverse_time,
-                handle: msg.handle,
-                net_ram: msg.net_ram,
-                peak_ram: msg.peak_ram,
                 raw_event: JSON.stringify(msg),
             };
+
+            // A number that is not finite, or an integer that is too large, is left out.
+            // InfluxDB refuses the whole event otherwise.
+            for (const name of [
+                'process_time',
+                'work_time',
+                'lock_time',
+                'validate_time',
+                'traverse_time',
+            ]) {
+                const value = parseFloat(msg[name]);
+                if (Number.isFinite(value)) fields[name] = value;
+            }
+            for (const name of ['handle', 'net_ram', 'peak_ram']) {
+                const value = parseInt(msg[name], 10);
+                if (Number.isSafeInteger(value)) fields[name] = value;
+            }
         }
 
         // Add log event categories to tags if available
