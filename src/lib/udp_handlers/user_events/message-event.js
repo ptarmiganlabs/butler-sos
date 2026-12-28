@@ -97,15 +97,12 @@ export async function messageEventHandler(message, _remote) {
                 `USER EVENT: Received message that is not a recognised user event: ${msgShort}`
             );
 
-            // Is logging of event counts enabled?
-            if (globals.config.get('Butler-SOS.qlikSenseEvents.eventCount.enable') === true) {
-                // Increase counter for log events
-                await globals.udpEvents.addUserEvent({
-                    source: 'Unknown',
-                    host: 'Unknown',
-                    subsystem: 'Unknown',
-                });
-            }
+            // There are only counters if events are counted
+            await globals.udpEvents?.addUserEvent({
+                source: 'Unknown',
+                host: 'Unknown',
+                subsystem: 'Unknown',
+            });
 
             return;
         }
@@ -113,8 +110,8 @@ export async function messageEventHandler(message, _remote) {
         logMissingFields('USER EVENT', msg[0], msgTmp1.length, FIELDS_IN_EVENT);
 
         // Add counter for received user events
-        // Is logging of event counts enabled?
-        if (globals.config.get('Butler-SOS.qlikSenseEvents.eventCount.enable') === true) {
+        // There are only counters if events are counted
+        if (globals.udpEvents) {
             globals.logger.debug(
                 `USER EVENT: Received message that is a recognised user event: ${msg[0]}`
             );

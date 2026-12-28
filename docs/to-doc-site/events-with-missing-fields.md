@@ -38,7 +38,7 @@ A missing field is handled in the same way as a field that is there but empty:
 | **InfluxDB, log events** | The event is stored without that host, log level or subsystem. InfluxDB 3 stores `n/a` for a missing subsystem. |
 | **InfluxDB, engine performance events** | `<Unknown>` in InfluxDB 1 and `Unknown` in InfluxDB 3. In InfluxDB 2 the event is stored without that value. |
 | **InfluxDB, totals of rejected performance events** | The total is stored without that app, method or object type. |
-| **InfluxDB, number of events per host and subsystem** | Log events without a host or subsystem are counted as `Unknown`. |
+| **InfluxDB, number of events per host and subsystem** | Log events without a host or subsystem are counted as `Unknown`. From version 15.9.1, so are user events without a host or origin. |
 | **MQTT** | An empty text, `""`. A log event without a subsystem goes to the base topic with a `/` at the end. |
 | **New Relic** | An empty text. The full user name of a log event without a user is a single `\`. |
 
@@ -48,9 +48,9 @@ refuse. Events with all of their fields are stored and sent just as before.
 User events that lack a host, command, user directory, user ID or origin are not stored in InfluxDB,
 with a warning in the log. This has not changed.
 
-If you count events (`Butler-SOS.qlikSenseEvents.eventCount.enable` is `true`), user events without a
-host or an origin are not counted either. The log then has an error line that starts like this. This
-has not changed either:
+User events without a host or an origin are still counted, if you count events
+(`Butler-SOS.qlikSenseEvents.eventCount.enable` is `true`). The missing value is counted as `Unknown`.
+Before version 15.9.1 they weren't counted, and the log had an error line that started like this:
 
 ```text
 error: USER EVENT TRACKER: User event object must have properties "source", "subsystem" and "host":

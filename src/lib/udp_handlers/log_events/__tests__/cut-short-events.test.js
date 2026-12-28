@@ -173,13 +173,13 @@ describe.each(EVENTS)('%s events with fields missing', (source, service, text) =
         }
     );
 
-    test('are counted as Unknown where the host or the subsystem is missing', async () => {
+    test('are counted without the host or the subsystem that is missing', async () => {
         await messageEventHandler(Buffer.from(parts.slice(0, 6).join(';')), {});
         await messageEventHandler(Buffer.from(parts.slice(0, 5).join(';')), {});
 
         expect(mockGlobals.udpEvents.addLogEvent.mock.calls).toEqual([
-            [{ source, host: 'sense1', subsystem: 'Unknown' }],
-            [{ source, host: 'Unknown', subsystem: 'Unknown' }],
+            [{ source, host: 'sense1', subsystem: '' }],
+            [{ source, host: '', subsystem: '' }],
         ]);
     });
 });

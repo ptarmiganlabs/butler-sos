@@ -91,30 +91,12 @@ export async function processQixPerfEvent(msg) {
             'LOG EVENT: Qix performance monitoring is disabled in the configuration. Skipping event.'
         );
 
-        // Is logging of event counts enabled?
-        if (globals.config.get('Butler-SOS.qlikSenseEvents.eventCount.enable') === true) {
-            // Get source, host and subsystem if they exist, otherwise set to 'Unknown'
-            let source = 'Unknown';
-            let host = 'Unknown';
-            let subsystem = 'Unknown';
-
-            if (msg.length > 0) {
-                source = msg[0].toLowerCase().replace('/', '').replace('/', '');
-            }
-            if (msg.length > 5) {
-                host = msg[5];
-            }
-            if (msg.length > 6) {
-                subsystem = msg[6];
-            }
-
-            // Increase counter for log events when detailed monitoring is disabled
-            await globals.udpEvents.addLogEvent({
-                source: source,
-                host: host,
-                subsystem: subsystem,
-            });
-        }
+        // Count the event also when detailed monitoring is disabled, if log events are counted
+        await globals.udpEvents?.addLogEvent({
+            source: 'qseow-qix-perf',
+            host: msg[5],
+            subsystem: msg[6],
+        });
 
         return null;
     }

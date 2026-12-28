@@ -723,20 +723,19 @@ describe('messageEventHandler', () => {
         });
 
         test('should not increment event count when disabled', async () => {
-            globals.config.get.mockImplementation((path) => {
-                if (path === 'Butler-SOS.qlikSenseEvents.eventCount.enable') {
-                    return false;
-                }
-                return false;
-            });
+            const { udpEvents } = globals;
+            globals.udpEvents = null;
 
             const message = Buffer.from(
                 '/qseow-proxy-connection/;host1;Start session;INTERNAL;testuser;origin;context;message'
             );
 
             await messageEventHandler(message, {});
+            await messageEventHandler(Buffer.from('/something-else/;host1'), {});
+            globals.udpEvents = udpEvents;
 
-            expect(globals.udpEvents.addUserEvent).not.toHaveBeenCalled();
+            expect(udpEvents.addUserEvent).not.toHaveBeenCalled();
+            expect(globals.errorTracker.incrementError).not.toHaveBeenCalled();
         });
     });
 

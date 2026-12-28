@@ -109,48 +109,27 @@ export async function messageEventHandler(message, _remote) {
                 default:
                     globals.logger.warn(`LOG EVENT: Unknown source: ${msgParts[0]}`);
 
-                    // Is logging of event counts enabled?
-                    if (
-                        globals.config.get('Butler-SOS.qlikSenseEvents.eventCount.enable') === true
-                    ) {
-                        // Increase counter for unknown log events
-                        await globals.udpEvents.addLogEvent({
-                            source: 'Unknown',
-                            host: 'Unknown',
-                            subsystem: 'Unknown',
-                        });
-                    }
+                    // Count it as unknown, if events are counted
+                    await globals.udpEvents?.addLogEvent({
+                        source: 'Unknown',
+                        host: 'Unknown',
+                        subsystem: 'Unknown',
+                    });
 
                     return;
             }
 
             // Add counter for received log events
-            // Is logging of event counts enabled?
-            if (globals.config.get('Butler-SOS.qlikSenseEvents.eventCount.enable') === true) {
+            // There are only counters if events are counted
+            if (globals.udpEvents) {
                 globals.logger.debug(
                     `LOG EVENT: Received message that is a recognised log event: ${msgParts[0]}`
                 );
 
-                // Get source, host and subsystem if they exist, otherwise set to 'Unknown'
-                let source = 'Unknown';
-                let host = 'Unknown';
-                let subsystem = 'Unknown';
-
-                if (msgObj.source.length > 0) {
-                    source = msgObj.source;
-                }
-                if (msgObj.host.length > 0) {
-                    host = msgObj.host;
-                }
-                if (msgObj.subsystem.length > 0) {
-                    subsystem = msgObj.subsystem;
-                }
-
-                // Increase counter for log events
                 await globals.udpEvents.addLogEvent({
-                    source: source,
-                    host: host,
-                    subsystem: subsystem,
+                    source: msgObj.source,
+                    host: msgObj.host,
+                    subsystem: msgObj.subsystem,
                 });
             }
 
@@ -189,30 +168,18 @@ export async function messageEventHandler(message, _remote) {
                 `LOG EVENT: Log event source not recognized or not enabled in configuration, skipping message: ${msgParts[0]}`
             );
 
-            // Is logging of event counts enabled?
-            if (globals.config.get('Butler-SOS.qlikSenseEvents.eventCount.enable') === true) {
-                // Get source, host and subsystem if they exist, otherwise set to 'Unknown'
-                let source = 'Unknown';
-                let host = 'Unknown';
-                let subsystem = 'Unknown';
-
-                if (msgParts.length > 0) {
-                    source = msgParts[0].toLowerCase().replace('/', '').replace('/', '');
-                }
-                if (msgParts.length > 1) {
-                    host = msgParts[1];
-                }
-                if (msgParts.length > 5) {
-                    subsystem = msgParts[5];
-                }
-
-                // Increase counter for log events
-                await globals.udpEvents.addLogEvent({
-                    source: source,
-                    host: host,
-                    subsystem: subsystem,
-                });
-            }
+            // Count the event, if events are counted. An event from a source that is turned off is
+            // laid out as when it is on. For other senders there is no layout to go by.
+            const source = msgParts[0].toLowerCase().replace('/', '').replace('/', '');
+            const unknownSource = !Object.hasOwn(FIELDS_IN_EVENT, source);
+            await globals.udpEvents?.addLogEvent(
+                {
+                    source,
+                    host: unknownSource ? msgParts[1] : msgParts[5],
+                    subsystem: unknownSource ? msgParts[5] : msgParts[6],
+                },
+                { unknownSource }
+            );
         }
     } catch (err) {
         await globals.errorTracker.incrementError(

@@ -1,3 +1,5 @@
+import v8 from 'node:v8';
+import vm from 'node:vm';
 import { jest } from '@jest/globals';
 
 // Mock dependencies
@@ -5,6 +7,7 @@ jest.unstable_mockModule('../../globals.js', () => ({
     default: {
         logger: {
             info: jest.fn(),
+            warn: jest.fn(),
             verbose: jest.fn(),
             debug: jest.fn(),
             error: jest.fn(),
@@ -33,6 +36,8 @@ jest.unstable_mockModule('../influxdb/index.js', () => ({
 }));
 
 jest.useFakeTimers();
+
+const { default: globalsWithCounters } = await import('../../globals.js');
 
 describe('udp-event', () => {
     let UdpEvents;
@@ -68,10 +73,10 @@ describe('udp-event', () => {
         jest.clearAllTimers();
     });
 
-    test('UdpEvents constructor should initialize properties correctly', () => {
-        expect(udpEventsInstance.logEvents).toEqual([]);
-        expect(udpEventsInstance.userEvents).toEqual([]);
-        expect(udpEventsInstance.rejectedLogEvents).toEqual([]);
+    test('UdpEvents should start without any counters', async () => {
+        expect(await udpEventsInstance.getLogEvents()).toEqual([]);
+        expect(await udpEventsInstance.getUserEvents()).toEqual([]);
+        expect(await udpEventsInstance.getRejectedLogEvents()).toEqual([]);
         expect(udpEventsInstance.logger).toBe(globals.logger);
     });
 
@@ -107,19 +112,6 @@ describe('udp-event', () => {
         const events = await udpEventsInstance.getLogEvents();
         expect(events).toHaveLength(1);
         expect(events[0].counter).toBe(2);
-    });
-
-    test('addLogEvent should handle missing required properties', async () => {
-        const invalidEvent = {
-            source: 'test-source',
-            // Missing host and subsystem
-        };
-
-        await udpEventsInstance.addLogEvent(invalidEvent);
-
-        const events = await udpEventsInstance.getLogEvents();
-        expect(events).toHaveLength(0);
-        expect(globals.logger.error).toHaveBeenCalled();
     });
 
     test('clearLogEvents should empty the log events array', async () => {
@@ -265,6 +257,230 @@ describe('udp-event', () => {
         expect(events).toHaveLength(0);
     });
 
+    describe.each([
+        ['log', 'addLogEvent', 'getLogEvents'],
+        ['user', 'addUserEvent', 'getUserEvents'],
+    ])('what a %s event is counted by', (_, add, get) => {
+        test.each([
+            ['is missing', undefined],
+            ['is empty', ''],
+            ['holds only control characters', '\u0000\u0007\u001f'],
+        ])('is "Unknown" for a text that %s', async (__, text) => {
+            await udpEventsInstance[add]({ source: text, host: text, subsystem: text });
+
+            expect(await udpEventsInstance[get]()).toEqual([
+                { source: 'Unknown', host: 'Unknown', subsystem: 'Unknown', counter: 1 },
+            ]);
+            expect(globals.logger.error).not.toHaveBeenCalled();
+        });
+
+        test('has no control characters, and is no longer than in the stored event', async () => {
+            await udpEventsInstance[add]({
+                source: `\u0001${'a'.repeat(5000)}`,
+                host: `h\u0007${'b'.repeat(5000)}`,
+                subsystem: `${'c'.repeat(5000)}\n`,
+            });
+
+            expect(await udpEventsInstance[get]()).toEqual([
+                {
+                    source: 'a'.repeat(100),
+                    host: `h${'b'.repeat(99)}`,
+                    subsystem: 'c'.repeat(200),
+                    counter: 1,
+                },
+            ]);
+        });
+
+        test('tells events apart whatever characters the texts hold', async () => {
+            await udpEventsInstance[add]({ source: 'a,b', host: 'c', subsystem: 'd' });
+            await udpEventsInstance[add]({ source: 'a', host: 'b,c', subsystem: 'd' });
+            await udpEventsInstance[add]({ source: 'a","b', host: 'c', subsystem: 'd' });
+            await udpEventsInstance[add]({ source: 'a', host: 'b","c', subsystem: 'd' });
+
+            expect(await udpEventsInstance[get]()).toHaveLength(4);
+        });
+    });
+
+    test('a rejected performance event is counted by clean texts, and empty ones stay empty', async () => {
+        const long = 'x'.repeat(5000);
+        await udpEventsInstance.addRejectedLogEvent({
+            source: 'qseow-qix-perf',
+            appId: `\u0001${long}`,
+            appName: long,
+            method: long,
+            objectType: long,
+            processTime: 5,
+        });
+        await udpEventsInstance.addRejectedLogEvent({ source: 'qseow-qix-perf', appId: 'app1' });
+
+        expect(await udpEventsInstance.getRejectedLogEvents()).toEqual([
+            {
+                source: 'qseow-qix-perf',
+                appId: 'x'.repeat(100),
+                appName: 'x'.repeat(200),
+                method: 'x'.repeat(100),
+                objectType: 'x'.repeat(100),
+                counter: 1,
+                processTime: 5,
+            },
+            {
+                source: 'qseow-qix-perf',
+                appId: 'app1',
+                appName: '',
+                method: '',
+                objectType: '',
+                counter: 1,
+                processTime: null,
+            },
+        ]);
+    });
+
+    describe('the memory that the counters hold', () => {
+        const EVENTS = 200;
+        const MESSAGE_SIZE = 60_000;
+
+        /**
+         * The memory in use, after a garbage collection.
+         *
+         * @returns {number} Bytes
+         */
+        function memoryInUse() {
+            v8.setFlagsFromString('--expose_gc');
+            vm.runInNewContext('gc')();
+            return process.memoryUsage().heapUsed;
+        }
+
+        // A text cut out of a message, with slice() or split(), keeps the whole message in memory. So
+        // does a text that is shortened with slice().
+        test.each([
+            ['log events', 'addLogEvent', 'getLogEvents', ['host', 'subsystem']],
+            ['user events', 'addUserEvent', 'getUserEvents', ['host', 'subsystem']],
+            [
+                'rejected events',
+                'addRejectedLogEvent',
+                'getRejectedLogEvents',
+                ['appId', 'appName', 'method', 'objectType'],
+            ],
+        ])('of %s does not include the messages they came in', async (_, add, get, names) => {
+            const logger = { debug: () => {}, warn: () => {}, error: () => {} };
+            const counters = new UdpEvents(logger);
+            const before = memoryInUse();
+
+            for (let i = 0; i < EVENTS; i++) {
+                // One text to count by is shorter than its limit, the others are longer
+                const message = Buffer.from(`${i}-${'x'.repeat(MESSAGE_SIZE)}`).toString();
+                const texts = names.map((name, n) => [name, message.slice(0, n === 0 ? 50 : 5000)]);
+                await counters[add]({ source: 'qseow-qix-perf', ...Object.fromEntries(texts) });
+            }
+
+            const held = memoryInUse() - before;
+            expect(await counters[get]()).toHaveLength(EVENTS);
+            // The messages are 12 MB
+            expect(held).toBeLessThan((EVENTS * MESSAGE_SIZE) / 4);
+        });
+    });
+
+    describe('the limit on the number of counters', () => {
+        const other = { source: 'Other', host: 'Other', subsystem: 'Other' };
+        const perf = (i) => ({
+            source: 'qseow-qix-perf',
+            appId: `app${i}`,
+            appName: `name${i}`,
+            method: 'method',
+            objectType: 'type',
+            processTime: 2,
+        });
+        const event = (i) => ({ source: 'source', host: `host${i}`, subsystem: 'subsystem' });
+        const KINDS = [
+            {
+                events: 'log events',
+                max: 10_000,
+                add: (i) => udpEventsInstance.addLogEvent(event(i)),
+                get: () => udpEventsInstance.getLogEvents(),
+                clear: () => udpEventsInstance.clearLogEvents(),
+                rest: { ...other, counter: 5 },
+            },
+            {
+                events: 'log events from unknown sources',
+                max: 100,
+                add: (i) => udpEventsInstance.addLogEvent(event(i), { unknownSource: true }),
+                get: () => udpEventsInstance.getLogEvents(),
+                clear: () => udpEventsInstance.clearLogEvents(),
+                rest: { ...other, counter: 5 },
+            },
+            {
+                events: 'user events',
+                max: 10_000,
+                add: (i) => udpEventsInstance.addUserEvent(event(i)),
+                get: () => udpEventsInstance.getUserEvents(),
+                clear: () => udpEventsInstance.clearUserEvents(),
+                rest: { ...other, counter: 5 },
+            },
+            {
+                events: 'rejected events',
+                max: 10_000,
+                add: (i) => udpEventsInstance.addRejectedLogEvent(perf(i)),
+                get: () => udpEventsInstance.getRejectedLogEvents(),
+                clear: () => udpEventsInstance.clearRejectedEvents(),
+                rest: {
+                    source: 'qseow-qix-perf',
+                    appId: 'Other',
+                    appName: 'Other',
+                    method: 'Other',
+                    objectType: 'Other',
+                    counter: 5,
+                    processTime: 10,
+                },
+            },
+        ];
+
+        test.each(KINDS)(
+            '$events: past $max counters the rest are counted as "Other", with one warning',
+            async ({ events, max, add, get, clear, rest }) => {
+                const warning = `EVENT COUNTS: There are more than ${max} different combinations to count for ${events}. The rest are counted together as "Other", until the counts have been stored.`;
+
+                for (let i = 0; i < max; i++) await add(i);
+                // One that has a counter already does not need another
+                await add(0);
+                expect(await get()).toHaveLength(max);
+                expect(globals.logger.warn).not.toHaveBeenCalled();
+
+                for (let i = max; i < max + 5; i++) await add(i);
+                await add(1);
+                const counters = await get();
+                expect(counters).toHaveLength(max + 1);
+                expect(counters.at(-1)).toEqual(rest);
+                expect(counters[0].counter).toBe(2);
+                expect(counters[1].counter).toBe(2);
+                expect(counters.reduce((sum, { counter }) => sum + counter, 0)).toBe(max + 7);
+                expect(globals.logger.warn.mock.calls).toEqual([[warning]]);
+
+                // Once the counts are cleared there is room again, and a new warning when it is used up
+                await clear();
+                for (let i = 0; i < max; i++) await add(max + i);
+                expect(await get()).toHaveLength(max);
+                expect(globals.logger.warn).toHaveBeenCalledTimes(1);
+                await add(0);
+                expect(globals.logger.warn).toHaveBeenCalledTimes(2);
+            }
+        );
+
+        test('events from unknown sources do not take the room of other log events', async () => {
+            for (let i = 0; i < 500; i++) {
+                await udpEventsInstance.addLogEvent(
+                    { source: `junk${i}`, host: 'h', subsystem: 's' },
+                    { unknownSource: true }
+                );
+            }
+            for (let i = 0; i < 10_000; i++) await udpEventsInstance.addLogEvent(event(i));
+
+            const counters = await udpEventsInstance.getLogEvents();
+            expect(counters).toHaveLength(100 + 1 + 10_000);
+            expect(counters.filter(({ source }) => source === 'source')).toHaveLength(10_000);
+            expect(counters.find(({ source }) => source === 'Other').counter).toBe(400);
+        });
+    });
+
     test('setupUdpEventsStorage should set up timer for storing event counts', async () => {
         // Set up a promise that will resolve when the timer callback completes
         const timerCallbackPromise = new Promise((resolve) => {
@@ -341,24 +557,45 @@ describe('udp-event', () => {
         expect(mostAtOnce).toBe(1);
     });
 
-    test('setupUdpEventsStorage should not set up timer if feature is disabled', () => {
-        // Mock config to disable the feature
-        globals.config.get.mockImplementationOnce((path) => {
-            if (path === 'Butler-SOS.influxdbConfig.enable') return false;
-            return undefined;
+    describe('when events are counted', () => {
+        const { udpEvents, rejectedEvents } = globalsWithCounters;
+
+        afterEach(() => {
+            Object.assign(globals, { udpEvents, rejectedEvents });
         });
 
-        // Call the function
-        const intervalId = setupUdpEventsStorage();
+        test.each([
+            ['event counts and rejected event counts', { udpEvents, rejectedEvents }],
+            ['event counts', { udpEvents, rejectedEvents: null }],
+            ['rejected event counts', { udpEvents: null, rejectedEvents }],
+        ])('setupUdpEventsStorage stores %s', async (stored, counters) => {
+            Object.assign(globals, counters);
+            const written = new Promise((resolve) => setupUdpEventsStorage(resolve));
+            jest.advanceTimersByTime(10000);
+            await written;
 
-        // Check that no interval was set up
-        expect(intervalId).toBeUndefined();
+            expect(globals.logger.info).toHaveBeenCalledWith(
+                `EVENT COUNTS: Storing ${stored} in InfluxDB`
+            );
+            expect(influxDBModule.storeEventCountInfluxDB).toHaveBeenCalledTimes(
+                counters.udpEvents ? 1 : 0
+            );
+            expect(influxDBModule.storeRejectedEventCountInfluxDB).toHaveBeenCalledTimes(
+                counters.rejectedEvents ? 1 : 0
+            );
+        });
 
-        // Fast forward timer - this should have no effect since the interval wasn't set up
-        jest.advanceTimersByTime(10000);
+        test('setupUdpEventsStorage sets up no timer when nothing is counted', () => {
+            Object.assign(globals, { udpEvents: null, rejectedEvents: null });
 
-        // Verify that the store functions were not called
-        expect(influxDBModule.storeEventCountInfluxDB).not.toHaveBeenCalled();
-        expect(influxDBModule.storeRejectedEventCountInfluxDB).not.toHaveBeenCalled();
+            expect(setupUdpEventsStorage()).toBeUndefined();
+
+            jest.advanceTimersByTime(10000);
+            expect(influxDBModule.storeEventCountInfluxDB).not.toHaveBeenCalled();
+            expect(influxDBModule.storeRejectedEventCountInfluxDB).not.toHaveBeenCalled();
+            expect(globals.logger.info).toHaveBeenCalledWith(
+                expect.stringContaining('EVENT COUNTS: Feature is disabled in config file')
+            );
+        });
     });
 });

@@ -177,16 +177,19 @@ describe('processQixPerfEvent: numbers that are not numbers', () => {
 
 describe('processQixPerfEvent: counting events that are not kept', () => {
     const TRACKING = 'Butler-SOS.logEvents.enginePerformanceMonitor.trackRejectedEvents.enable';
+    const MONITOR = 'Butler-SOS.logEvents.enginePerformanceMonitor.enable';
     const { rejectedEvents } = mockGlobals;
 
     beforeEach(() => {
         jest.clearAllMocks();
         processAllAppsFilters.mockReturnValue(false);
+        mockGlobals.udpEvents = { addLogEvent: jest.fn() };
     });
 
     afterEach(() => {
         mockGlobals.rejectedEvents = rejectedEvents;
         settings[TRACKING] = true;
+        settings[MONITOR] = true;
     });
 
     test('does nothing with a rejected event when there is no counter for it', async () => {
@@ -207,5 +210,28 @@ describe('processQixPerfEvent: counting events that are not kept', () => {
         rejectedEvents.addRejectedLogEvent.mockRejectedValueOnce(new Error('could not count'));
 
         await expect(processQixPerfEvent(perfEvent())).rejects.toThrow('could not count');
+    });
+
+    test('with performance monitoring off, counts an event by its host and subsystem', async () => {
+        settings[MONITOR] = false;
+
+        await expect(processQixPerfEvent(perfEvent())).resolves.toBeNull();
+
+        expect(mockGlobals.udpEvents.addLogEvent.mock.calls).toEqual([
+            [
+                {
+                    source: 'qseow-qix-perf',
+                    host: 'sense1',
+                    subsystem: 'QixPerformance.Engine.Engine',
+                },
+            ],
+        ]);
+    });
+
+    test('with performance monitoring off, does nothing when events are not counted', async () => {
+        settings[MONITOR] = false;
+        mockGlobals.udpEvents = null;
+
+        await expect(processQixPerfEvent(perfEvent())).resolves.toBeNull();
     });
 });

@@ -112,19 +112,30 @@ describe('initUdp event counters', () => {
         ].map((setting) => [setting, true])
     );
 
-    test('makes counters for rejected events that can be stored', () => {
+    test('makes counters for each kind of event that is counted and can be stored', () => {
         const settings = initWith(ALL_ON);
 
+        expect(settings.udpEvents).toBeInstanceOf(UdpEvents);
         expect(settings.rejectedEvents).toBeInstanceOf(UdpEvents);
         expect(rejectedWarnings(settings)).toEqual([]);
     });
 
-    test.each(STORE)(
-        'makes no counters for rejected events when %s is off, as nothing would store them',
-        (setting) => {
-            expect(initWith({ ...ALL_ON, [setting]: false }).rejectedEvents).toBeNull();
-        }
-    );
+    test.each(STORE)('makes no counters when %s is off, as nothing would store them', (setting) => {
+        const settings = initWith({ ...ALL_ON, [setting]: false });
+
+        expect(settings.udpEvents).toBeNull();
+        expect(settings.rejectedEvents).toBeNull();
+    });
+
+    test('makes the counters for each kind on their own', () => {
+        const onlyRejected = initWith({ ...ALL_ON, [`${EVENTS}.eventCount.enable`]: false });
+        const onlyEvents = initWith({ ...ALL_ON, [`${EVENTS}.rejectedEventCount.enable`]: false });
+
+        expect(onlyRejected.udpEvents).toBeNull();
+        expect(onlyRejected.rejectedEvents).toBeInstanceOf(UdpEvents);
+        expect(onlyEvents.udpEvents).toBeInstanceOf(UdpEvents);
+        expect(onlyEvents.rejectedEvents).toBeNull();
+    });
 
     test.each([`${EVENTS}.rejectedEventCount.enable`, ...STORE])(
         'says once that rejected performance events are not counted while %s is off',

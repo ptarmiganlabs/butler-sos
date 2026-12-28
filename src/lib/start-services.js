@@ -400,11 +400,8 @@ export async function startServices(globals, { reload } = {}) {
 
     await startAuditEvents(globals);
 
-    // Set up rejected user/log events storage, if enabled
-    if (globals.config.get('Butler-SOS.qlikSenseEvents.rejectedEventCount.enable') === true) {
-        globals.logger.info('MAIN: Rejected events storage enabled');
-        setupUdpEventsStorage();
-    }
+    // Set up storage of event counts and rejected event counts, if either is enabled
+    setupUdpEventsStorage();
 
     // Set up UDP queue metrics storage, if enabled
     setupUdpQueueMetricsStorage();
