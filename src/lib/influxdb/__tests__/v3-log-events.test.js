@@ -300,6 +300,10 @@ describe('v3/log-events', () => {
                 'exception_message',
                 'Exception details'
             );
+            expect(mockPoint.setStringField).toHaveBeenCalledWith(
+                'session_id_field',
+                'session-123'
+            );
             expect(utils.writeBatchToInfluxV3).toHaveBeenCalled();
         });
     });

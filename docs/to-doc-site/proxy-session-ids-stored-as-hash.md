@@ -50,8 +50,8 @@ These values do **not** change:
 
 - An empty value, `0` or `-1`, which means that there is no user session, for example for work the engine
   does on its own.
-- `session_id` in log events (`qs_session_id` in New Relic). That is the ID of the session in the Qlik
-  Sense engine, not of the proxy session.
+- `session_id` in log events (`qs_session_id` in New Relic, and `session_id_field` for engine log events
+  in InfluxDB 3). That is the ID of the session in the Qlik Sense engine, not of the proxy session.
 
 ---
 

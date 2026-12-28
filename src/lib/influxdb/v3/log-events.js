@@ -54,8 +54,9 @@ export async function postLogEventToInfluxdbV3(msg) {
 
         // Handle each message type with its specific fields
         if (msg.source === 'qseow-engine') {
-            // Engine fields: message, exception_message, command, result_code_field, origin, context, session_id, raw_event
-            // NOTE: result_code uses _field suffix to avoid conflict with result_code tag
+            // Engine fields: message, exception_message, command, result_code_field, origin, context, session_id_field, raw_event
+            // NOTE: result_code and session_id use _field suffix to avoid conflict with the result_code tag,
+            // and with the session_id tag of performance events
             point = new Point3('log_event')
                 .setTag('host', msg.host)
                 .setTag('level', msg.level)
@@ -68,7 +69,7 @@ export async function postLogEventToInfluxdbV3(msg) {
                 .setStringField('result_code_field', msg.result_code || '')
                 .setStringField('origin', msg.origin || '')
                 .setStringField('context', msg.context || '')
-                .setStringField('session_id', msg.session_id || '')
+                .setStringField('session_id_field', msg.session_id || '')
                 .setStringField('raw_event', JSON.stringify(msg));
 
             // Conditional tags
