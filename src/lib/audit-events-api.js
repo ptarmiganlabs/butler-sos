@@ -1217,6 +1217,15 @@ async function registerAuditEventRoutes(fastify, { apiToken, corsOrigins, rateLi
         isClosing = true;
     });
 
+    // The server closes the connections that are not in use, and waits for the others until the
+    // client closes them. A browser keeps its connection for the next event, so the answer ends it.
+    fastify.addHook('onSend', async (_request, reply, payload) => {
+        if (isClosing) {
+            reply.header('Connection', 'close');
+        }
+        return payload;
+    });
+
     // Per-source-IP rate-limit violation tracking. In-memory only; cleared on Butler SOS restart.
     /** @type {Map<string, { count: number, firstAt: number, lastAt: number, lastWarnTs: number }>} */
     const rateLimitViolationState = new Map();

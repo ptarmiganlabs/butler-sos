@@ -52,7 +52,7 @@ data already accepted is written.
 
 | Step | What Butler SOS does |
 | --- | --- |
-| 1. Stop taking in events | Closes the UDP servers for user events and log events, and the audit events API. A request to the audit API that is being answered finishes first. An audit event that is still arriving when the stop begins is not taken in: see [Audit events that arrive during the stop](#audit-events-that-arrive-during-the-stop). |
+| 1. Stop taking in events | Closes the UDP servers for user events and log events, and the audit events API. A request to the audit API that is being answered finishes first, and its connection is closed once the answer has been sent. An audit event that is still arriving when the stop begins is not taken in: see [Audit events that arrive during the stop](#audit-events-that-arrive-during-the-stop). |
 | 2. Stop the pollers and timers | Stops polling the Qlik Sense health check API, user sessions and app names, and stops the heartbeat, uptime monitor and other timers. A poll that is under way gets half a second to finish, so that what it has fetched is passed on. After that its request to Qlik Sense is cancelled, and the servers it has not reached yet are skipped. If that was the request for app names, Butler SOS keeps the app names it already had. |
 | 3. Process the events already received | Works through the events left in the user event, log event and audit event queues, and waits for the writes to InfluxDB, MQTT and New Relic that these events, the last polls and the uptime monitor started. |
 | 4. Write buffered data | Writes the audit events buffered for InfluxDB, Parquet and QVD, the event counts, and the queue metrics. |
@@ -81,6 +81,25 @@ to store it: the audit events API answers with HTTP status 503 and the reason
 
 Audit.qs sends such an event again a few times over the next minutes. The event is stored if Butler
 SOS is running again by then, and the user still has the page open.
+
+### Browsers that keep their connection open
+
+A browser keeps its connection to the audit events API open after an event, and uses it again for
+the next one. When Butler SOS stops, it closes these connections: at once if nothing is being
+answered on them, and otherwise as soon as the answer has been sent. The browser gets its answer,
+and makes a new connection when Butler SOS is running again.
+
+Before version 15.9.0, Butler SOS left a connection open if it was answering a request on it when
+the stop began, and waited for the browser to close it. The first step then ran out of time, Butler
+SOS logged the warning below, and it exited with code 1. No accepted audit event was lost.
+
+```text
+MAIN: Stop step "stop taking in events" did not finish within 500 ms. Going on with the next one.
+```
+
+The same warning is still logged, and the exit code is still 1, when half a second is not enough for
+a client to finish sending a request it has begun, or when a client has connected but not sent
+anything. Accepted audit events are not lost then either.
 
 ### Pressing Ctrl+C twice
 
@@ -128,7 +147,7 @@ information: the sockets are closed on purpose.
 | `AUDIT API: Dropped audit event - Butler SOS is stopping type=<event type> eventId=<ID> ip=<address>` | warn | An audit event arrived in full after the stop had begun, and was refused with status 503. Audit.qs sends it again later. |
 | `AUDIT API: Stopped` | info | The audit events API takes no more requests. |
 | `INFLUXDB: Error closing the connection to InfluxDB: <reason>` | warn | Closing the InfluxDB connection failed. With InfluxDB v2, the points the connection still held may not have been written. Butler SOS goes on stopping, and exits with code 1. |
-| `MAIN: Stop step "<step>" did not finish within <n> ms. Going on with the next one.` | warn | A step took longer than its time limit, usually because a destination did not answer. Butler SOS goes on with the next step, and exits with code 1. |
+| `MAIN: Stop step "<step>" did not finish within <n> ms. Going on with the next one.` | warn | A step took longer than its time limit, usually because a destination did not answer. For `stop taking in events`, see [Browsers that keep their connection open](#browsers-that-keep-their-connection-open). Butler SOS goes on with the next step, and exits with code 1. |
 | `MAIN: Stop step "<step>" was still waiting for <what>.` | warn | Follows a line saying that a step ran out of time, and names what it was waiting for. For `process the events already received` that can be `writes to MQTT (2), InfluxDB (1)`: those destinations did not answer in time, often because they are down or cannot be reached. Check them rather than the event queues. |
 | `MAIN: Stop step "<step>" failed: <reason>` | error | Something in that step failed. The reason names what. Butler SOS goes on with the next step, and exits with code 1. |
 | `HEALTH: Gave up on the health check of server '<name>' (<host>): Butler SOS is stopping` | verbose | A health check was still waiting for Qlik Sense when Butler SOS stopped, and was cancelled. It is not counted as an error. |
