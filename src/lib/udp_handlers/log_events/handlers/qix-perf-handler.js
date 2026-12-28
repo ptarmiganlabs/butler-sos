@@ -8,6 +8,42 @@ import { processAppSpecificFilters, processAllAppsFilters } from '../filters/qix
 import { sanitizeField } from '../../../udp-queue-manager.js';
 import { hashSessionId } from '../../../session-id-hash.js';
 
+/** The times in the event, in milliseconds, and the message part each one is in. */
+const TIME_PARTS = {
+    process_time: 16,
+    work_time: 17,
+    lock_time: 18,
+    validate_time: 19,
+    traverse_time: 20,
+};
+
+/**
+ * Reads a time from a message part.
+ *
+ * @param {string} [part] - The message part
+ * @returns {number | null} The time, or null when the part does not hold a finite number. It is null
+ *     rather than NaN, which InfluxDB refuses and which turns every sum it is added to into NaN.
+ */
+function readTime(part) {
+    const time = Number.parseFloat(part);
+    return Number.isFinite(time) ? time : null;
+}
+
+/**
+ * Reads an integer from a message part.
+ *
+ * @param {string} [part] - The message part
+ * @param {object} options - Options
+ * @param {number} options.fallback - What to use when the part does not hold a usable integer
+ * @param {number} [options.min] - The lowest usable integer
+ * @returns {number} The integer, or the fallback. An integer that is too large to be exact is not
+ *     usable: InfluxDB refuses an event that holds one it cannot store.
+ */
+function readInteger(part, { fallback, min = Number.MIN_SAFE_INTEGER }) {
+    const integer = Number.parseInt(part, 10);
+    return Number.isSafeInteger(integer) && integer >= min ? integer : fallback;
+}
+
 /**
  * Process QIX performance log events
  *
@@ -170,7 +206,7 @@ export async function processQixPerfEvent(msg) {
                     appName: eventAppName,
                     method: eventMethod,
                     objectType: eventObjectType,
-                    processTime: parseFloat(msg[16]),
+                    processTime: readTime(msg[TIME_PARTS.process_time]),
                 });
             })();
         }
@@ -179,6 +215,16 @@ export async function processQixPerfEvent(msg) {
     }
 
     // Event matches filters in the configuration. Continue.
+    const times = Object.fromEntries(
+        Object.entries(TIME_PARTS).map(([name, part]) => [name, readTime(msg[part])])
+    );
+    const badTimes = Object.keys(times).filter((name) => times[name] === null);
+    if (badTimes.length > 0) {
+        globals.logger.debug(
+            `LOG EVENT: Qix performance event has no valid number for ${badTimes.join(', ')}. Leaving that out.`
+        );
+    }
+
     // Build the event object
     const msgObj = {
         source: sanitizeField(msg[0], 100),
@@ -201,24 +247,14 @@ export async function processQixPerfEvent(msg) {
                 ? parseInt(msg[14], 10)
                 : -99, // Request ID is an integer >= 0, set to -99 otherwise
         method: sanitizeField(msg[15], 100),
-        // Processtime in float milliseconds
-        process_time: parseFloat(msg[16]),
-        work_time: parseFloat(msg[17]),
-        lock_time: parseFloat(msg[18]),
-        validate_time: parseFloat(msg[19]),
-        traverse_time: parseFloat(msg[20]),
+        // The times, in float milliseconds. Null if not a number
+        ...times,
         // Handle is either -1 or a number. Set to -99 if not a number
-        handle: Number.isInteger(parseInt(msg[21], 10)) ? parseInt(msg[21], 10) : -99,
+        handle: readInteger(msg[21], { fallback: -99 }),
         object_id: sanitizeField(msg[22], 100),
         // Positive integer, set to -1 if not am integer >= 0
-        net_ram:
-            Number.isInteger(parseInt(msg[23], 10)) && parseInt(msg[23], 10) >= 0
-                ? parseInt(msg[23], 10)
-                : -1,
-        peak_ram:
-            Number.isInteger(parseInt(msg[24], 10)) && parseInt(msg[24], 10) >= 0
-                ? parseInt(msg[24], 10)
-                : -1,
+        net_ram: readInteger(msg[23], { fallback: -1, min: 0 }),
+        peak_ram: readInteger(msg[24], { fallback: -1, min: 0 }),
         object_type: sanitizeField(msg[25], 100),
         event_activity_source: sanitizeField(eventActivitySource, 50),
     };

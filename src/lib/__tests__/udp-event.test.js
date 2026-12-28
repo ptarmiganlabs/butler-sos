@@ -209,6 +209,35 @@ describe('udp-event', () => {
         });
     });
 
+    describe('the summed process time of rejected performance events', () => {
+        const perfLogEvent = {
+            source: 'qseow-qix-perf',
+            appId: 'test-app-id',
+            appName: 'Test App',
+            method: 'test-method',
+            objectType: 'test-object-type',
+        };
+
+        test.each([
+            ['only good numbers', [10.5, 20, 0], 30.5],
+            ['a bad number in the middle', [10.5, NaN, 20], 30.5],
+            ['a bad number first', [null, 10.5, 20], 30.5],
+            ['a bad number last', [10.5, 20, undefined], 30.5],
+            ['an infinite number', [10.5, Infinity, 20], 30.5],
+            ['0 as the only good number', [null, 0, NaN], 0],
+            ['no good number', [null, NaN, undefined], null],
+            ['one event without a number', [null], null],
+        ])('counts every event and sums the good numbers: %s', async (_, times, sum) => {
+            for (const processTime of times) {
+                await udpEventsInstance.addRejectedLogEvent({ ...perfLogEvent, processTime });
+            }
+
+            expect(await udpEventsInstance.getRejectedLogEvents()).toStrictEqual([
+                { ...perfLogEvent, counter: times.length, processTime: sum },
+            ]);
+        });
+    });
+
     test('addRejectedLogEvent should add a new non-performance log event to the array', async () => {
         const nonPerfLogEvent = {
             source: 'other-source',

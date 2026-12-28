@@ -165,15 +165,25 @@ export async function storeLogEventV2(msg) {
                 .tag('session_id', msg.session_id)
                 .tag('event_activity_source', msg.event_activity_source)
                 .stringField('app_id', msg.app_id || '')
-                .floatField('process_time', parseFloat(msg.process_time))
-                .floatField('work_time', parseFloat(msg.work_time))
-                .floatField('lock_time', parseFloat(msg.lock_time))
-                .floatField('validate_time', parseFloat(msg.validate_time))
-                .floatField('traverse_time', parseFloat(msg.traverse_time))
                 .stringField('handle', msg.handle || '')
-                .intField('net_ram', parseInt(msg.net_ram))
-                .intField('peak_ram', parseInt(msg.peak_ram))
                 .stringField('raw_event', JSON.stringify(msg));
+
+            // A number that is not finite, or an integer that is too large, is left out.
+            // The InfluxDB client refuses the whole event otherwise.
+            for (const name of [
+                'process_time',
+                'work_time',
+                'lock_time',
+                'validate_time',
+                'traverse_time',
+            ]) {
+                const value = Number.parseFloat(msg[name]);
+                if (Number.isFinite(value)) point.floatField(name, value);
+            }
+            for (const name of ['net_ram', 'peak_ram']) {
+                const value = Number.parseInt(msg[name], 10);
+                if (Number.isSafeInteger(value)) point.intField(name, value);
+            }
 
             // Conditional tags
             if (msg?.user_full?.length > 0) point.tag('user_full', msg.user_full);

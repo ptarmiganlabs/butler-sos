@@ -119,6 +119,53 @@ export async function storeEventCountV1() {
 }
 
 /**
+ * The InfluxDB v1 point for one combination of rejected performance events.
+ *
+ * Counter and process_time are fields. There is one point for each unique combination of source,
+ * appId, appName, method and objectType.
+ *
+ * @param {object} event - The counted events, as kept by UdpEvents
+ * @param {string} measurementName - The measurement to write to
+ *
+ * @returns {{measurement: string, tags: object, fields: object}} The point
+ */
+function rejectedPerfEventPoint(event, measurementName) {
+    const tags = {
+        source: event.source,
+        app_id: event.appId,
+        method: event.method,
+        object_type: event.objectType,
+    };
+
+    // Tags that are empty in some cases. Only add if they are non-empty
+    if (event?.appName?.length > 0) {
+        tags.app_name = event.appName;
+        tags.app_name_set = 'true';
+    } else {
+        tags.app_name_set = 'false';
+    }
+
+    // Add static tags from config file
+    for (const item of getConfigArray(
+        globals.config,
+        'Butler-SOS.logEvents.enginePerformanceMonitor.trackRejectedEvents.tags'
+    )) {
+        tags[item.name] = item.value;
+    }
+
+    const fields = {
+        counter: event.counter,
+    };
+
+    // Left out when no event had a valid process time. InfluxDB refuses the point otherwise.
+    if (Number.isFinite(event.processTime)) {
+        fields.process_time = event.processTime;
+    }
+
+    return { measurement: measurementName, tags, fields };
+}
+
+/**
  * Store rejected event counts to InfluxDB v1
  *
  * @description
@@ -163,43 +210,7 @@ export async function storeRejectedEventCountV1() {
         // Use counter and process_time as fields
         for (const event of rejectedLogEvents) {
             if (event.source === 'qseow-qix-perf') {
-                // For each unique combination of source, appId, appName, method and objectType,
-                // write the counter and processTime properties to InfluxDB
-                const tags = {
-                    source: event.source,
-                    app_id: event.appId,
-                    method: event.method,
-                    object_type: event.objectType,
-                };
-
-                // Tags that are empty in some cases. Only add if they are non-empty
-                if (event?.appName?.length > 0) {
-                    tags.app_name = event.appName;
-                    tags.app_name_set = 'true';
-                } else {
-                    tags.app_name_set = 'false';
-                }
-
-                // Add static tags from config file
-                for (const item of getConfigArray(
-                    globals.config,
-                    'Butler-SOS.logEvents.enginePerformanceMonitor.trackRejectedEvents.tags'
-                )) {
-                    tags[item.name] = item.value;
-                }
-
-                const fields = {
-                    counter: event.counter,
-                    process_time: event.processTime,
-                };
-
-                const point = {
-                    measurement: measurementName,
-                    tags,
-                    fields,
-                };
-
-                points.push(point);
+                points.push(rejectedPerfEventPoint(event, measurementName));
             } else {
                 const point = {
                     measurement: measurementName,
