@@ -1186,6 +1186,32 @@ function createPayloadValidators() {
 }
 
 /**
+ * Removes the `no-screenshot-available` sentinel from `screenshot.url.received` events so
+ * handlers and audit destinations treat it the same as an absent `screenshotUrl`.
+ *
+ * @param {AuditEventEnvelope} envelope - Validated audit event envelope.
+ * @returns {AuditEventEnvelope} The envelope as-is, or a shallow copy without `screenshotUrl`.
+ */
+function normalizeScreenshotUrl(envelope) {
+    if (
+        envelope.type !== 'screenshot.url.received' ||
+        envelope.payload.event.screenshotUrl !== NO_SCREENSHOT_AVAILABLE
+    ) {
+        return envelope;
+    }
+
+    const event = { ...envelope.payload.event };
+    delete event.screenshotUrl;
+    return {
+        ...envelope,
+        payload: {
+            ...envelope.payload,
+            event,
+        },
+    };
+}
+
+/**
  * Registers audit event routes and supporting middleware on a Fastify instance.
  *
  * Adds:
@@ -1215,6 +1241,15 @@ async function registerAuditEventRoutes(fastify, { apiToken, corsOrigins, rateLi
     let isClosing = false;
     fastify.addHook('preClose', async () => {
         isClosing = true;
+    });
+
+    // The server closes the connections that are not in use, and waits for the others until the
+    // client closes them. A browser keeps its connection for the next event, so the answer ends it.
+    fastify.addHook('onSend', async (_request, reply, payload) => {
+        if (isClosing) {
+            reply.header('Connection', 'close');
+        }
+        return payload;
     });
 
     // Per-source-IP rate-limit violation tracking. In-memory only; cleared on Butler SOS restart.
@@ -1436,32 +1471,6 @@ async function registerAuditEventRoutes(fastify, { apiToken, corsOrigins, rateLi
             `AUDIT API: Payload validation passed type=${envelope?.type} eventId=${envelope?.eventId}`
         );
         return { valid: true };
-    }
-
-    /**
-     * Removes the `no-screenshot-available` sentinel from `screenshot.url.received` events so
-     * handlers and audit destinations treat it the same as an absent `screenshotUrl`.
-     *
-     * @param {AuditEventEnvelope} envelope - Validated audit event envelope.
-     * @returns {AuditEventEnvelope} The envelope as-is, or a shallow copy without `screenshotUrl`.
-     */
-    function normalizeScreenshotUrl(envelope) {
-        if (
-            envelope.type !== 'screenshot.url.received' ||
-            envelope.payload.event.screenshotUrl !== NO_SCREENSHOT_AVAILABLE
-        ) {
-            return envelope;
-        }
-
-        const event = { ...envelope.payload.event };
-        delete event.screenshotUrl;
-        return {
-            ...envelope,
-            payload: {
-                ...envelope.payload,
-                event,
-            },
-        };
     }
 
     /**
