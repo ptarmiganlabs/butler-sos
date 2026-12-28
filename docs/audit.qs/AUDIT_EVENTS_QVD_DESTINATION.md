@@ -116,6 +116,18 @@ The QVD files use the following schema. All fields are optional (nullable).
 | `screenshotSavedPaths` | `String` | JSON string of local paths where screenshots were saved. |
 | `objectData` | `String` | JSON string containing extracted object data (dimensions/measures) from the visualization. See [Object Data](#object-data). |
 | `tags` | `String` | JSON string containing static tags and other metadata. |
+| `senseVersion` | `String` | Version that Qlik Sense reports about itself, such as `15.13.14`. |
+| `printMs` | `Number` | Time in milliseconds from reading the object's data to the finished screenshot, when the Qlik Sense Printing service was used, whether or not it succeeded. Empty when no print was tried. |
+| `imagePath` | `String` | What made the screenshot: `printing` (the Printing service), `capability-api` or `enigma` (the fallbacks), or `none` (no image). |
+| `bookmarkAction` | `String` | `created` or `removed`. Only for `event.bookmark`. |
+| `bookmarkId` | `String` | Qlik Sense bookmark ID. Only for `event.bookmark`. |
+| `bookmarkName` | `String` | Bookmark title. Only for `event.bookmark`. |
+| `vizType` | `String` | Type of a chart that Audit.qs does not support. Only for `event.unsupported.visualization`. |
+| `vizTitle` | `String` | Title of that chart. Only for `event.unsupported.visualization`. |
+
+A whole name that Audit.qs sends beside a shortened one is stored in the same column: `payload.context.appNameFull` in `appName`, `sheetNameFull` in `sheetName`, `payload.event.vizTypeFull` in `vizType` and `titleFull` in `vizTitle`. If it is longer than 256 characters, the shortened name is stored.
+
+The columns after `tags` were added later than the others. QVD files written before that do not have them.
 
 ## Implementation Details
 

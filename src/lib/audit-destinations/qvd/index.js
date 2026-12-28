@@ -51,6 +51,14 @@ const destination = createAuditDestination({
             'screenshotSavedPaths',
             'objectData',
             'tags',
+            'senseVersion',
+            'printMs',
+            'imagePath',
+            'bookmarkAction',
+            'bookmarkId',
+            'bookmarkName',
+            'vizType',
+            'vizTitle',
         ];
 
         const data = rowsToWrite.map((r) => [
@@ -79,6 +87,14 @@ const destination = createAuditDestination({
             r.screenshotSavedPaths,
             r.objectData,
             r.tags,
+            r.senseVersion,
+            r.printMs !== null ? Number(r.printMs) : null,
+            r.imagePath,
+            r.bookmarkAction,
+            r.bookmarkId,
+            r.bookmarkName,
+            r.vizType,
+            r.vizTitle,
         ]);
 
         const df = await QvdDataFrame.fromDict({ columns, data });

@@ -279,7 +279,11 @@ Always attempt to set these tags:
 - `userDirectory` (parsed from payload.context.user when available)
 - `userId` (parsed from payload.context.user when available)
 - `appId` (payload.context.appId)
-- `appName` (payload.context.appName)
+- `appName` (payload.context.appNameFull if present and at most 256 characters, otherwise payload.context.appName)
+- `senseVersion` (payload.context.senseVersion)
+- `imagePath` (payload.event.imagePath for screenshot events)
+- `bookmarkAction` (payload.event.action, only for `event.bookmark`)
+- `vizType` (payload.event.vizTypeFull or payload.event.vizType, only for `event.unsupported.visualization`)
 - `objectType` (payload.event.objectData.objectType, e.g. `barchart`, `table`; only when `objectData` is present)
 - `auditEventSchemaVersion` (from config, low cardinality)
 
@@ -290,7 +294,7 @@ The top-level envelope `source` object is accepted by the API for forward compat
 Common fields:
 
 - `sheetId` (payload.context.sheetId)
-- `sheetName` (payload.context.sheetName)
+- `sheetName` (payload.context.sheetNameFull or payload.context.sheetName, as for `appName`)
 - `objectId` (payload.event.objectId)
 
 Duration-related fields:
@@ -311,6 +315,16 @@ Screenshot-related fields:
 
 - `screenshotUrl` (payload.event.screenshotUrl for `screenshot.url.received`)
 - `screenshotSavedPaths` (string or JSON string) when Butler SOS stores the screenshot
+- `printMs` (payload.event.printMs)
+
+Bookmark fields, only for `event.bookmark`:
+
+- `bookmarkId` (payload.event.id)
+- `bookmarkName` (payload.event.name)
+
+Unsupported chart fields, only for `event.unsupported.visualization`:
+
+- `vizTitle` (payload.event.titleFull or payload.event.title)
 
 Dimension data fields:
 

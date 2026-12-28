@@ -3,6 +3,7 @@ import path from 'node:path';
 import globals from '../../../globals.js';
 import { parseQlikUserIdentity } from '../../util/user-identity.js';
 import { countDroppedEvents } from '../shared/dropped-events.js';
+import { readSharedEventFields } from '../shared/event-fields.js';
 
 /**
  * Convert unknown input into a non-empty string.
@@ -170,6 +171,8 @@ export async function writeAuditEventToJson(envelope, extras = {}) {
             );
         }
 
+        const { appName, sheetName, ...otherFields } = readSharedEventFields(envelope);
+
         // Build the JSON document
         const doc = {
             eventId: readString(env.eventId) ?? null,
@@ -180,9 +183,9 @@ export async function writeAuditEventToJson(envelope, extras = {}) {
             userDirectory: userIdentity.userDirectory,
             userId: userIdentity.userId,
             appId: readString(context.appId) ?? null,
-            appName: readString(context.appName) ?? null,
+            appName,
             sheetId: readString(context.sheetId) ?? null,
-            sheetName: readString(context.sheetName) ?? null,
+            sheetName,
             objectId: readString(event.objectId) ?? null,
             objectType: readString(objectData.objectType) ?? null,
             selectionTxnId: readString(event.selectionTxnId) ?? null,
@@ -192,6 +195,7 @@ export async function writeAuditEventToJson(envelope, extras = {}) {
             leftAt: readString(event.leftAt) ?? null,
             dataStateId: readNumber(event.dataStateId) ?? readNumber(extras.dataStateId) ?? null,
             screenshotUrl: readString(event.screenshotUrl) ?? null,
+            ...otherFields,
         };
 
         // Screenshot saved paths

@@ -74,9 +74,13 @@ Tags are indexed in InfluxDB and should be used for filtering and grouping. Butl
 | `userDirectory` | Parsed from `payload.context.user` | When parsing succeeds | Qlik Sense user directory. |
 | `userId` | Parsed from `payload.context.user` | When parsing succeeds | Qlik Sense user ID. |
 | `appId` | `payload.context.appId` | When non-empty string | Qlik Sense app ID. |
-| `appName` | `payload.context.appName` | When non-empty string | Qlik Sense app name. |
+| `appName` | `payload.context.appNameFull`, otherwise `payload.context.appName` | When non-empty string | Qlik Sense app name. Audit.qs shortens long names, and sends the whole one in `appNameFull`. A whole name longer than 256 characters is not used. |
+| `senseVersion` | `payload.context.senseVersion` | When non-empty string of at most 256 characters | Version that Qlik Sense reports about itself, for example `15.13.14`. |
+| `imagePath` | `payload.event.imagePath` | When non-empty string of at most 256 characters | What made the screenshot: `printing` (the Qlik Sense Printing service), `capability-api` or `enigma` (the fallbacks), or `none` (no image). |
+| `bookmarkAction` | `payload.event.action` | For `event.bookmark`, when non-empty string of at most 256 characters | `created` or `removed`. |
+| `vizType` | `payload.event.vizTypeFull`, otherwise `payload.event.vizType` | For `event.unsupported.visualization`, when non-empty string | Type of a chart that Audit.qs does not support. The whole type is used as the whole app name is. |
 | `objectType` | `payload.event.objectData.objectType` | When `objectData` exists and contains `objectType` | Visualization type, for example `barchart`, `table`, or `pivot-table`. |
-| Configured static tags | `Butler-SOS.auditEvents.destination.influxdb.metadata.staticTags[]` | When configured | Each `{name, value}` pair is written as a tag. Static tags can overwrite earlier tag values if the same name is reused. |
+| Configured static tags | `Butler-SOS.auditEvents.destination.influxdb.metadata.staticTags[]` | When configured | Each `{name, value}` pair is written as a tag. Static tags can overwrite earlier tag values if the same name is reused. A static tag called `printMs`, `bookmarkId`, `bookmarkName`, or `vizTitle` takes the place of the field with that name. |
 
 Backslashes at the end of a tag value are removed, as InfluxDB cannot store them there. For InfluxDB v1, line breaks in tag values and string fields are replaced with a space.
 
@@ -87,7 +91,7 @@ Fields are not indexed in InfluxDB. Butler SOS writes only fields that have a us
 | Field | Influx type | Source | When written | Notes |
 | :--- | :--- | :--- | :--- | :--- |
 | `sheetId` | string | `payload.context.sheetId` | When non-empty string | Qlik Sense sheet ID. |
-| `sheetName` | string | `payload.context.sheetName` | When non-empty string | Qlik Sense sheet name. |
+| `sheetName` | string | `payload.context.sheetNameFull`, otherwise `payload.context.sheetName` | When non-empty string | Qlik Sense sheet name. The whole name is used as the whole app name is. |
 | `objectId` | string | `payload.event.objectId` | When non-empty string | Qlik Sense object ID. |
 | `durationMs` | number | `payload.event.duration` | When finite number | Mainly used by `object.view.duration`. Stored as a numeric field. |
 | `visible` | boolean | `payload.event.visible` | When boolean | Mainly used by `object.view.duration`; usually `false` when the object leaves view. |
@@ -99,6 +103,10 @@ Fields are not indexed in InfluxDB. Butler SOS writes only fields that have a us
 | `selectionDetails` | string | Handler extra from `selection.state.changed` | When selection details array is non-empty | JSON string. Each item contains the reduced selection fields `qField`, `qSelectedCount`, and `qSelected`. |
 | `screenshotUrl` | string | `payload.event.screenshotUrl` | When a URL is present | URL received from the Qlik Sense extension for `screenshot.url.received`. Omitted when no screenshot was captured (`no-screenshot-available` or absent). |
 | `screenshotSavedPaths` | string | Handler extra from storing the screenshot, downloaded or received with the event | When at least one screenshot was saved locally | JSON string containing an array of local file paths. |
+| `printMs` | number | `payload.event.printMs` | When finite number | Time in milliseconds from reading the object's data to the finished screenshot, when the Qlik Sense Printing service was used, whether or not it succeeded. Rounded to whole milliseconds, and `0` is a real value. Not written when no print was tried. |
+| `bookmarkId` | string | `payload.event.id` | For `event.bookmark`, when non-empty string | Qlik Sense bookmark ID. |
+| `bookmarkName` | string | `payload.event.name` | For `event.bookmark`, when non-empty string | Bookmark title. |
+| `vizTitle` | string | `payload.event.titleFull`, otherwise `payload.event.title` | For `event.unsupported.visualization`, when non-empty string | Title of a chart that Audit.qs does not support. The whole title is used as the whole app name is. |
 | `objectData` | string | `payload.event.objectData` | When `objectData` is an object | JSON string containing extracted visualization data, including dimensions and measures. Can be large. |
 
 Numeric audit event fields are written as floating point values by the v2/v3 audit event writer. Queue metrics use explicit integer fields where appropriate; see [Audit Event Queue Measurement](#audit-event-queue-measurement).
@@ -150,9 +158,12 @@ The audit API has specific payload validation and logging handlers for these eve
 | `app.model.validated` | Common tags and fields plus `selectionTxnId` and `dataStateId` when present. |
 | `screenshot.url.received` | Common tags and fields plus `objectId`, `dataStateId`, optional `screenshotUrl`, optional `screenshotSavedPaths`, optional `objectData`, and optional `objectType` tag. |
 | `screenshot.image.received` | As `screenshot.url.received`, without `screenshotUrl`: the image came with the event. |
-| `event.unsupported.visualization` | Common tags and fields plus `objectId`, `selectionTxnId`, and `dataStateId` when present. `vizType`, `title`, and `trigger` are logged but are not written to the InfluxDB audit event point. |
+| `event.unsupported.visualization` | Common tags and fields plus `objectId`, `selectionTxnId`, `dataStateId`, `vizTitle`, and the `vizType` tag when present. `trigger` is logged but is not written to the InfluxDB audit event point. |
+| `event.bookmark` | Common tags and fields plus `bookmarkId`, `bookmarkName`, and the `bookmarkAction` tag when present. |
 | `object.view.duration` | Common tags and fields plus `objectId`, `durationMs`, `visible`, `enteredAt`, `leftAt`, `enterSelectionTxnId`, `leaveSelectionTxnId`, `selectionTxnId`, and `dataStateId` when present. |
 | Unknown event types | Accepted by the API and stored using the same generic mapping. Only the common context fields and recognized `payload.event.*` properties listed in this document are written. |
+
+Screenshot events of both types also have the `printMs` field and the `imagePath` tag when Audit.qs sends them. The `senseVersion` tag can be there for every event type.
 
 ### Accepted But Not Stored
 
@@ -164,8 +175,6 @@ Notable examples that are validated or logged but not stored as Influx fields to
 - `payload.event.beforeSelections`
 - `payload.event.afterSelections`
 - `payload.event.captureScheduled`
-- `payload.event.vizType`
-- `payload.event.title`
 - `payload.event.trigger`
 - Any other custom fields that are not listed in [Audit Event Fields](#audit-event-fields)
 
