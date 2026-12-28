@@ -1,5 +1,55 @@
 # Changelog
 
+## [15.9.0](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.8.0...butler-sos-v15.9.0) (2026-12-28)
+
+
+### Features
+
+* accept audit screenshots as images, not only as links ([02c3419](https://github.com/ptarmiganlabs/butler-sos/commit/02c34198616c035017bed03ce70f0e2e3eab8290)), closes [#1728](https://github.com/ptarmiganlabs/butler-sos/issues/1728)
+* add limits to the userTicket sign-in for audit screenshots ([e16fa62](https://github.com/ptarmiganlabs/butler-sos/commit/e16fa626b3e58a8431671b9fcd32d9cae5a8ad30))
+* allow a port in allowedImageDownloadHosts ([a614108](https://github.com/ptarmiganlabs/butler-sos/commit/a6141081da48e7f9cb1719003ad2f867479506c7))
+* store more of what Audit.qs sends with its audit events ([1a62530](https://github.com/ptarmiganlabs/butler-sos/commit/1a62530d281e11df746f42584f638e6a3403c1b9))
+
+
+### Bug Fixes
+
+* accept screenshot.url.received events without an image ([f742ca0](https://github.com/ptarmiganlabs/butler-sos/commit/f742ca04beb30e834f87b304697ce6a6518743e6))
+* accept screenshot.url.received events without an image ([9292e44](https://github.com/ptarmiganlabs/butler-sos/commit/9292e441b53da0e6989738cf89c6d03903dc38d4)), closes [#1753](https://github.com/ptarmiganlabs/butler-sos/issues/1753)
+* check the server's certificate when reading app names ([40632b0](https://github.com/ptarmiganlabs/butler-sos/commit/40632b0d48f2d90d9b2d28e490391c8e7a84b75b)), closes [#1548](https://github.com/ptarmiganlabs/butler-sos/issues/1548)
+* close kept connections to the audit events API at a stop ([3bedf32](https://github.com/ptarmiganlabs/butler-sos/commit/3bedf327a2bf617f9d4b831e62503b3ef43ef8d4))
+* hash session IDs of any form after a clear label ([257b781](https://github.com/ptarmiganlabs/butler-sos/commit/257b781d009b1eea655ab413902c761daf7ede16)), closes [#1696](https://github.com/ptarmiganlabs/butler-sos/issues/1696)
+* hash session IDs of any form in the raw log event lines ([3f5403d](https://github.com/ptarmiganlabs/butler-sos/commit/3f5403d7794c8e0cfc71316bc5d8582c6c6f53cd)), closes [#1696](https://github.com/ptarmiganlabs/butler-sos/issues/1696)
+* hold qpsTicket screenshots to https and listed ports ([62146bb](https://github.com/ptarmiganlabs/butler-sos/commit/62146bb3a1779a040f5047472886d3357576af46))
+* hold userTicket screenshots to https, listed ports and exact names ([846330e](https://github.com/ptarmiganlabs/butler-sos/commit/846330ead87072f8a81f2f3918c10e0d30deb7a1))
+* keep each audit events API log message on one line ([2f778b2](https://github.com/ptarmiganlabs/butler-sos/commit/2f778b25c0bbcf5a16c189c38dd99cf5f0d6021b)), closes [#1728](https://github.com/ptarmiganlabs/butler-sos/issues/1728)
+* keep each audit screenshot log message on one line ([a6f7fdc](https://github.com/ptarmiganlabs/butler-sos/commit/a6f7fdcfd31168aa330b36f80bb36021d99f574f))
+* keep performance events that have a bad number ([cda001a](https://github.com/ptarmiganlabs/butler-sos/commit/cda001a32c52e26239c7129fdef20a94173f5ba1)), closes [#1534](https://github.com/ptarmiganlabs/butler-sos/issues/1534)
+* keep the timestamps of engine and scheduler log events ([eb6697f](https://github.com/ptarmiganlabs/butler-sos/commit/eb6697f1266576208512664c6343821500f5774f)), closes [#1531](https://github.com/ptarmiganlabs/butler-sos/issues/1531)
+* leave missing fields in log and user events empty ([60a193b](https://github.com/ptarmiganlabs/butler-sos/commit/60a193b34719dfa18bd2a0211096658a35cc3698)), closes [#1535](https://github.com/ptarmiganlabs/butler-sos/issues/1535)
+* leave server header values out of the user session debug line ([2a49318](https://github.com/ptarmiganlabs/butler-sos/commit/2a49318e538f2dc5663cdfc28fe8574bd1c6bfa2)), closes [#1696](https://github.com/ptarmiganlabs/butler-sos/issues/1696)
+* refuse audit events that arrive in full while Butler SOS is stopping ([15241ec](https://github.com/ptarmiganlabs/butler-sos/commit/15241eced33652b79ec196768784f3ddc074aaf4)), closes [#1728](https://github.com/ptarmiganlabs/butler-sos/issues/1728)
+* replace a cached screenshot session that Qlik Sense has ended ([16ca7c5](https://github.com/ptarmiganlabs/butler-sos/commit/16ca7c57558d4ea92cd6558982c73921898ca205))
+* show a hash instead of the session ID in the session monitor ([3482cfc](https://github.com/ptarmiganlabs/butler-sos/commit/3482cfceb52f9fbee10d8892934f249f144dd4a9)), closes [#1696](https://github.com/ptarmiganlabs/butler-sos/issues/1696)
+* store and send a hash instead of the proxy session ID ([a9dc3e0](https://github.com/ptarmiganlabs/butler-sos/commit/a9dc3e020c3a72d44d251e67bb65dd79be512a37)), closes [#1696](https://github.com/ptarmiganlabs/butler-sos/issues/1696)
+* store engine and performance events together in InfluxDB 3 ([e8b5a3d](https://github.com/ptarmiganlabs/butler-sos/commit/e8b5a3dbe67b50571cad1ab47b94106e3e4f8195)), closes [#1762](https://github.com/ptarmiganlabs/butler-sos/issues/1762)
+
+
+### Refactoring
+
+* clear SonarCloud's findings in the app names code ([a633673](https://github.com/ptarmiganlabs/butler-sos/commit/a633673d0f278016941d1918422620645e33be77)), closes [#1548](https://github.com/ptarmiganlabs/butler-sos/issues/1548)
+* clear SonarCloud's findings on the performance event numbers ([9b7a0ce](https://github.com/ptarmiganlabs/butler-sos/commit/9b7a0ce8752159b43d07c06b31a5649eaf8cf5e4))
+* move normalizeScreenshotUrl to the outer scope ([c806ecd](https://github.com/ptarmiganlabs/butler-sos/commit/c806ecd79810060d0a69c538d943eb67acb4d7d1))
+* split the function that stores a screenshot into smaller ones ([fbc7e9f](https://github.com/ptarmiganlabs/butler-sos/commit/fbc7e9f0cd705271ea41870d91b3a416b002a16a)), closes [#1728](https://github.com/ptarmiganlabs/butler-sos/issues/1728)
+* use Number.NaN in the shared audit event fields ([6d108e1](https://github.com/ptarmiganlabs/butler-sos/commit/6d108e1372933a4fc46e424b4c035604b330a5fa))
+
+
+### Documentation
+
+* explain how to find failed screenshot captures ([93e1e39](https://github.com/ptarmiganlabs/butler-sos/commit/93e1e397a0c1d5a286ea818d3b91045bbef4a57c))
+* say what happens to audit events that arrive during a stop ([e4ea59d](https://github.com/ptarmiganlabs/butler-sos/commit/e4ea59d57c7c804c6f89256122d508d835330b74))
+* say what rejectUnauthorized checks and covers ([9f1ae2d](https://github.com/ptarmiganlabs/butler-sos/commit/9f1ae2ddb7a110c99c45a1efa08350c077a4333b)), closes [#1548](https://github.com/ptarmiganlabs/butler-sos/issues/1548)
+* tell administrators to check for screenshot redirects before upgrading ([532048e](https://github.com/ptarmiganlabs/butler-sos/commit/532048e45109a6b03b8d0754248fa71d8ecf3e75))
+
 ## [15.8.0](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.7.2...butler-sos-v15.8.0) (2026-12-26)
 
 
