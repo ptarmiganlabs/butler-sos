@@ -25,7 +25,7 @@ const TIME_PARTS = {
  *     rather than NaN, which InfluxDB refuses and which turns every sum it is added to into NaN.
  */
 function readTime(part) {
-    const time = parseFloat(part);
+    const time = Number.parseFloat(part);
     return Number.isFinite(time) ? time : null;
 }
 
@@ -40,7 +40,7 @@ function readTime(part) {
  *     usable: InfluxDB refuses an event that holds one it cannot store.
  */
 function readInteger(part, { fallback, min = Number.MIN_SAFE_INTEGER }) {
-    const integer = parseInt(part, 10);
+    const integer = Number.parseInt(part, 10);
     return Number.isSafeInteger(integer) && integer >= min ? integer : fallback;
 }
 

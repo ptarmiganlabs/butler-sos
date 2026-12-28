@@ -177,11 +177,11 @@ export async function storeLogEventV2(msg) {
                 'validate_time',
                 'traverse_time',
             ]) {
-                const value = parseFloat(msg[name]);
+                const value = Number.parseFloat(msg[name]);
                 if (Number.isFinite(value)) point.floatField(name, value);
             }
             for (const name of ['net_ram', 'peak_ram']) {
-                const value = parseInt(msg[name], 10);
+                const value = Number.parseInt(msg[name], 10);
                 if (Number.isSafeInteger(value)) point.intField(name, value);
             }
 
