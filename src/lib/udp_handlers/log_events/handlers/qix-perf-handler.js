@@ -191,24 +191,22 @@ export async function processQixPerfEvent(msg) {
             'LOG EVENT: Qix performance event does not match filters in the configuration. Skipping event.'
         );
 
-        // Is logging of rejected performance log events enabled?
+        // Count the event, if rejected performance events are tracked. Counting rejected events is a
+        // setting of its own, and there are no counters when it is off.
         if (
-            globals.config.get('Butler-SOS.logEvents.enginePerformanceMonitor.enable') === true &&
+            globals.rejectedEvents &&
             globals.config.get(
                 'Butler-SOS.logEvents.enginePerformanceMonitor.trackRejectedEvents.enable'
             ) === true
         ) {
-            // Increase counter for rejected performance log events
-            (async () => {
-                await globals.rejectedEvents.addRejectedLogEvent({
-                    source: 'qseow-qix-perf',
-                    appId: eventAppId,
-                    appName: eventAppName,
-                    method: eventMethod,
-                    objectType: eventObjectType,
-                    processTime: readTime(msg[TIME_PARTS.process_time]),
-                });
-            })();
+            await globals.rejectedEvents.addRejectedLogEvent({
+                source: 'qseow-qix-perf',
+                appId: eventAppId,
+                appName: eventAppName,
+                method: eventMethod,
+                objectType: eventObjectType,
+                processTime: readTime(msg[TIME_PARTS.process_time]),
+            });
         }
 
         return null;

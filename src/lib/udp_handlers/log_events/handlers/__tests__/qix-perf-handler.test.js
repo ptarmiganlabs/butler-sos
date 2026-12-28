@@ -1,4 +1,4 @@
-import { jest, describe, test, expect, beforeEach } from '@jest/globals';
+import { jest, describe, test, expect, beforeEach, afterEach } from '@jest/globals';
 
 const settings = {
     'Butler-SOS.logEvents.enginePerformanceMonitor.enable': true,
@@ -172,5 +172,40 @@ describe('processQixPerfEvent: numbers that are not numbers', () => {
             objectType: 'barchart',
             processTime,
         });
+    });
+});
+
+describe('processQixPerfEvent: counting events that are not kept', () => {
+    const TRACKING = 'Butler-SOS.logEvents.enginePerformanceMonitor.trackRejectedEvents.enable';
+    const { rejectedEvents } = mockGlobals;
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        processAllAppsFilters.mockReturnValue(false);
+    });
+
+    afterEach(() => {
+        mockGlobals.rejectedEvents = rejectedEvents;
+        settings[TRACKING] = true;
+    });
+
+    test('does nothing with a rejected event when there is no counter for it', async () => {
+        mockGlobals.rejectedEvents = null;
+
+        await expect(processQixPerfEvent(perfEvent())).resolves.toBeNull();
+    });
+
+    test('does not count a rejected event when tracking is off', async () => {
+        settings[TRACKING] = false;
+
+        await processQixPerfEvent(perfEvent());
+
+        expect(rejectedEvents.addRejectedLogEvent).not.toHaveBeenCalled();
+    });
+
+    test('is done only once the rejected event has been counted, and passes on a failure', async () => {
+        rejectedEvents.addRejectedLogEvent.mockRejectedValueOnce(new Error('could not count'));
+
+        await expect(processQixPerfEvent(perfEvent())).rejects.toThrow('could not count');
     });
 });

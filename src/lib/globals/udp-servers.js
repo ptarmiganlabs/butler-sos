@@ -140,11 +140,31 @@ export function initUdp(settings, { keepErrorTracker = false } = {}) {
     }
 
     // ------------------------------------
-    // Track rejected user and log events
-    if (settings.config.get('Butler-SOS.qlikSenseEvents.rejectedEventCount.enable') === true) {
-        settings.rejectedEvents = new UdpEvents(settings.logger);
-    } else {
-        settings.rejectedEvents = null;
+    // Track rejected user and log events, if the counts can be stored: nothing else reads them, or
+    // clears them
+    /**
+     * Whether a setting is on.
+     *
+     * @param {string} setting - The setting, as a dotted path
+     * @returns {boolean} True when it is on
+     */
+    const isOn = (setting) => settings.config.get(setting) === true;
+    const countRejected = [
+        'Butler-SOS.influxdbConfig.enable',
+        'Butler-SOS.qlikSenseEvents.influxdb.enable',
+        'Butler-SOS.qlikSenseEvents.rejectedEventCount.enable',
+    ];
+    settings.rejectedEvents = countRejected.every(isOn) ? new UdpEvents(settings.logger) : null;
+
+    // Rejected performance events are counted with the other rejected events, so tracking them does
+    // nothing on its own. Say so once here, rather than for every event.
+    const perfMonitor = 'Butler-SOS.logEvents.enginePerformanceMonitor';
+    const trackRejected = `${perfMonitor}.trackRejectedEvents.enable`;
+    if (!settings.rejectedEvents && isOn(`${perfMonitor}.enable`) && isOn(trackRejected)) {
+        const off = countRejected.filter((setting) => !isOn(setting));
+        settings.logger.warn(
+            `CONFIG: Rejected performance events are not counted. ${trackRejected} is on, but also needs ${off.join(' and ')} to be on.`
+        );
     }
 
     // ------------------------------------
