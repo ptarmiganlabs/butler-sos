@@ -90,6 +90,14 @@ describe('audit JSON destination logging', () => {
         });
 
         expect(mockFs.writeFileSync).toHaveBeenCalledTimes(1);
+        const writtenDoc = JSON.parse(mockFs.writeFileSync.mock.calls[0][1]);
+        expect(writtenDoc.screenshotUrl).toBeNull();
+        expect(writtenDoc.screenshotSavedPaths).toBeNull();
+        expect(writtenDoc.objectData).toEqual({
+            objectType: 'barchart',
+            dimensions: [],
+            measures: [],
+        });
         expect(mockGlobals.logger.verbose).toHaveBeenCalledWith(
             expect.stringContaining('AUDIT JSON: Wrote objectData to')
         );

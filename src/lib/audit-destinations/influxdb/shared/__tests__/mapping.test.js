@@ -358,6 +358,8 @@ describe('audit-destinations/influxdb/shared/mapping', () => {
 
         expect(model.tags.objectType).toBe('barchart');
         expect(model.fields.objectData).toBeDefined();
+        expect(model.fields.screenshotUrl).toBeUndefined();
+        expect('screenshotUrl' in model.fields).toBe(false);
     });
 
     test('builds version-specific InfluxDB points from shared model', async () => {

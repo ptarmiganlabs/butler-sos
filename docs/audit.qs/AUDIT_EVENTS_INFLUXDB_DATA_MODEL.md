@@ -97,7 +97,7 @@ Fields are not indexed in InfluxDB. Butler SOS writes only fields that have a us
 | `leaveSelectionTxnId` | string | `payload.event.leaveSelectionTxnId` | When non-empty string | Selection transaction ID snapshot from when the object left view. |
 | `dataStateId` | number | `payload.event.dataStateId`, otherwise handler extra `dataStateId` | When finite number | High-cardinality data state identifier, often timestamp-like. |
 | `selectionDetails` | string | Handler extra from `selection.state.changed` | When selection details array is non-empty | JSON string. Each item contains the reduced selection fields `qField`, `qSelectedCount`, and `qSelected`. |
-| `screenshotUrl` | string | `payload.event.screenshotUrl` | When non-empty string | URL received from the Qlik Sense extension for `screenshot.url.received`. |
+| `screenshotUrl` | string | `payload.event.screenshotUrl` | When a URL is present | URL received from the Qlik Sense extension for `screenshot.url.received`. Omitted when no screenshot was captured (`no-screenshot-available` or absent). |
 | `screenshotSavedPaths` | string | Handler extra from storing the screenshot, downloaded or received with the event | When at least one screenshot was saved locally | JSON string containing an array of local file paths. |
 | `objectData` | string | `payload.event.objectData` | When `objectData` is an object | JSON string containing extracted visualization data, including dimensions and measures. Can be large. |
 
@@ -148,7 +148,7 @@ The audit API has specific payload validation and logging handlers for these eve
 | `selection.transaction.finalized` | `eventType`, `eventId`, `correlationId`, `selectionTxnId`, user/app/sheet tags and fields when present. The full before/after selection arrays are accepted by the API but are not written to the InfluxDB audit event point. |
 | `selection.state.changed` | Common tags and fields plus `selectionDetails` as a JSON string containing reduced selection details. |
 | `app.model.validated` | Common tags and fields plus `selectionTxnId` and `dataStateId` when present. |
-| `screenshot.url.received` | Common tags and fields plus `objectId`, `dataStateId`, `screenshotUrl`, optional `screenshotSavedPaths`, optional `objectData`, and optional `objectType` tag. |
+| `screenshot.url.received` | Common tags and fields plus `objectId`, `dataStateId`, optional `screenshotUrl`, optional `screenshotSavedPaths`, optional `objectData`, and optional `objectType` tag. |
 | `screenshot.image.received` | As `screenshot.url.received`, without `screenshotUrl`: the image came with the event. |
 | `event.unsupported.visualization` | Common tags and fields plus `objectId`, `selectionTxnId`, and `dataStateId` when present. `vizType`, `title`, and `trigger` are logged but are not written to the InfluxDB audit event point. |
 | `object.view.duration` | Common tags and fields plus `objectId`, `durationMs`, `visible`, `enteredAt`, `leftAt`, `enterSelectionTxnId`, `leaveSelectionTxnId`, `selectionTxnId`, and `dataStateId` when present. |

@@ -112,7 +112,7 @@ The QVD files use the following schema. All fields are optional (nullable).
 | `leftAt` | `String` | ISO timestamp when object was left. |
 | `dataStateId` | `Number` | Data state identifier. |
 | `selectionDetails` | `String` | JSON string of selection details. |
-| `screenshotUrl` | `String` | URL to the captured screenshot. Empty when the image came with the event (`screenshot.image.received`). |
+| `screenshotUrl` | `String` | URL to the captured screenshot. Empty when the image came with the event (`screenshot.image.received`) or when no screenshot was captured. |
 | `screenshotSavedPaths` | `String` | JSON string of local paths where screenshots were saved. |
 | `objectData` | `String` | JSON string containing extracted object data (dimensions/measures) from the visualization. See [Object Data](#object-data). |
 | `tags` | `String` | JSON string containing static tags and other metadata. |

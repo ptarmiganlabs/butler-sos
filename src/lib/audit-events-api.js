@@ -82,6 +82,12 @@ const VALID_EVENT_TYPES = new Set([
 /** The one event type accepted by the route that takes the image with the event. */
 const IMAGE_ROUTE_EVENT_TYPES = new Set([IMAGE_EVENT_TYPE]);
 
+/**
+ * Value Audit.qs sends in `payload.event.screenshotUrl` when it could not capture an image of a
+ * chart. Accepted by the API and cleared before handling and storage so destinations record no URL.
+ */
+const NO_SCREENSHOT_AVAILABLE = 'no-screenshot-available';
+
 /** Matches dynamic `event.{value}` types; requires at least one character after the dot. */
 const EVENT_WILDCARD_REGEX = /^event\..+$/;
 const MISSING_AUDIT_QS_WARN_WINDOW_MS = 60_000;
@@ -699,8 +705,9 @@ function createTypeHandlers(logger) {
             return;
         }
         if (typeof screenshotUrl !== 'string' || screenshotUrl.length === 0) {
-            logger.warn(
-                `AUDIT API: Screenshot download enabled, but screenshotUrl is missing eventId=${envelope.eventId}`
+            debugLog(
+                logger,
+                `AUDIT API: Screenshot download skipped eventId=${envelope.eventId} selectionTxnId=${selectionTxnId} reason=no-screenshot`
             );
             return;
         }
@@ -958,7 +965,10 @@ function createPayloadValidators() {
     /**
      * Payload schema for screenshot.url.received.
      *
-     * Expected shape: { event: { screenshotUrl: string, objectId?: string, crop?: object | null } }
+     * Expected shape: { event: { screenshotUrl?: string, objectId?: string, crop?: object | null } }
+     *
+     * `screenshotUrl` may be absent or the sentinel `no-screenshot-available` when Audit.qs could
+     * not capture an image for the chart; any other value must be a valid URI.
      */
     const screenshotUrlReceivedPayloadSchema = {
         type: 'object',
@@ -978,12 +988,17 @@ function createPayloadValidators() {
             event: {
                 type: 'object',
                 properties: {
-                    screenshotUrl: { type: 'string', minLength: 1, maxLength: 2048, format: 'uri' },
+                    screenshotUrl: {
+                        anyOf: [
+                            { type: 'string', minLength: 1, maxLength: 2048, format: 'uri' },
+                            { const: NO_SCREENSHOT_AVAILABLE },
+                        ],
+                    },
                     objectId: { type: ['string', 'null'], maxLength: 64 },
                     selectionTxnId: { type: 'string', minLength: 1, maxLength: 36, format: 'uuid' },
                     crop: cropSchema,
                 },
-                required: ['screenshotUrl', 'selectionTxnId'],
+                required: ['selectionTxnId'],
                 additionalProperties: true,
             },
         },
@@ -1424,6 +1439,32 @@ async function registerAuditEventRoutes(fastify, { apiToken, corsOrigins, rateLi
     }
 
     /**
+     * Removes the `no-screenshot-available` sentinel from `screenshot.url.received` events so
+     * handlers and audit destinations treat it the same as an absent `screenshotUrl`.
+     *
+     * @param {AuditEventEnvelope} envelope - Validated audit event envelope.
+     * @returns {AuditEventEnvelope} The envelope as-is, or a shallow copy without `screenshotUrl`.
+     */
+    function normalizeScreenshotUrl(envelope) {
+        if (
+            envelope.type !== 'screenshot.url.received' ||
+            envelope.payload.event.screenshotUrl !== NO_SCREENSHOT_AVAILABLE
+        ) {
+            return envelope;
+        }
+
+        const event = { ...envelope.payload.event };
+        delete event.screenshotUrl;
+        return {
+            ...envelope,
+            payload: {
+                ...envelope.payload,
+                event,
+            },
+        };
+    }
+
+    /**
      * Processes an audit event envelope by dispatching to a type-specific handler.
      *
      * @param {AuditEventEnvelope} envelope - The received audit event envelope
@@ -1431,56 +1472,57 @@ async function registerAuditEventRoutes(fastify, { apiToken, corsOrigins, rateLi
      * @returns {Promise<void>}
      */
     async function processAuditEventEnvelope(envelope, requestContext) {
-        const handler = Object.hasOwn(handlers, envelope.type)
-            ? handlers[envelope.type]
+        const normalizedEnvelope = normalizeScreenshotUrl(envelope);
+        const handler = Object.hasOwn(handlers, normalizedEnvelope.type)
+            ? handlers[normalizedEnvelope.type]
             : undefined;
         /** @type {object} */
         let extras = {};
 
         // Debug log the full incoming payload for all event types
         auditLog.debug(
-            `AUDIT API: Processing envelope type=${envelope.type} eventId=${envelope.eventId} ip=${requestContext.ip}`
+            `AUDIT API: Processing envelope type=${normalizedEnvelope.type} eventId=${normalizedEnvelope.eventId} ip=${requestContext.ip}`
         );
         auditLog.debug(`AUDIT API: Full envelope payload: ${JSON.stringify(envelope.payload)}`);
         debugLog(
             auditLog,
-            `AUDIT API: Handler dispatch type=${envelope.type} eventId=${envelope.eventId} handlerFound=${
+            `AUDIT API: Handler dispatch type=${normalizedEnvelope.type} eventId=${normalizedEnvelope.eventId} handlerFound=${
                 handler ? 'true' : 'false'
-            } payloadKeys=${summarizeKeysForDebug(envelope.payload)} eventKeys=${summarizeKeysForDebug(
-                envelope.payload?.event
+            } payloadKeys=${summarizeKeysForDebug(normalizedEnvelope.payload)} eventKeys=${summarizeKeysForDebug(
+                normalizedEnvelope.payload?.event
             )}`
         );
 
         if (handler) {
-            const handlerResult = await handler(envelope, requestContext);
+            const handlerResult = await handler(normalizedEnvelope, requestContext);
             if (handlerResult && typeof handlerResult === 'object') {
                 extras = handlerResult;
             }
             debugLog(
                 auditLog,
-                `AUDIT API: Handler completed type=${envelope.type} eventId=${envelope.eventId} extrasKeys=${summarizeKeysForDebug(
+                `AUDIT API: Handler completed type=${normalizedEnvelope.type} eventId=${normalizedEnvelope.eventId} extrasKeys=${summarizeKeysForDebug(
                     extras
                 )}`
             );
         } else {
             verboseLog(
                 auditLog,
-                `AUDIT API: Received audit event type=${envelope.type} eventId=${envelope.eventId} ip=${requestContext.ip}`
+                `AUDIT API: Received audit event type=${normalizedEnvelope.type} eventId=${normalizedEnvelope.eventId} ip=${requestContext.ip}`
             );
             // Log full envelope at debug only — it may contain PII (userAgent, userId, appName, etc.)
-            auditLog.debug(`AUDIT API: Full envelope: ${JSON.stringify(envelope)}`);
+            auditLog.debug(`AUDIT API: Full envelope: ${JSON.stringify(normalizedEnvelope)}`);
         }
 
         debugLog(
             auditLog,
-            `AUDIT API: Writing audit event to destinations type=${envelope.type} eventId=${envelope.eventId} extrasKeys=${summarizeKeysForDebug(
+            `AUDIT API: Writing audit event to destinations type=${normalizedEnvelope.type} eventId=${normalizedEnvelope.eventId} extrasKeys=${summarizeKeysForDebug(
                 extras
             )}`
         );
-        await writeAuditEventToDestinations(envelope, extras);
+        await writeAuditEventToDestinations(normalizedEnvelope, extras);
         debugLog(
             auditLog,
-            `AUDIT API: Finished writing audit event to destinations type=${envelope.type} eventId=${envelope.eventId}`
+            `AUDIT API: Finished writing audit event to destinations type=${normalizedEnvelope.type} eventId=${normalizedEnvelope.eventId}`
         );
     }
 
