@@ -52,7 +52,7 @@ data already accepted is written.
 
 | Step | What Butler SOS does |
 | --- | --- |
-| 1. Stop taking in events | Closes the UDP servers for user events and log events, and the audit events API. A request to the audit API that is being answered finishes first. |
+| 1. Stop taking in events | Closes the UDP servers for user events and log events, and the audit events API. A request to the audit API that is being answered finishes first. An audit event that is still arriving when the stop begins is not taken in: see [Audit events that arrive during the stop](#audit-events-that-arrive-during-the-stop). |
 | 2. Stop the pollers and timers | Stops polling the Qlik Sense health check API, user sessions and app names, and stops the heartbeat, uptime monitor and other timers. A poll that is under way gets half a second to finish, so that what it has fetched is passed on. After that its request to Qlik Sense is cancelled, and the servers it has not reached yet are skipped. If that was the request for app names, Butler SOS keeps the app names it already had. |
 | 3. Process the events already received | Works through the events left in the user event, log event and audit event queues, and waits for the writes to InfluxDB, MQTT and New Relic that these events, the last polls and the uptime monitor started. |
 | 4. Write buffered data | Writes the audit events buffered for InfluxDB, Parquet and QVD, the event counts, and the queue metrics. |
@@ -71,6 +71,16 @@ afterwards takes at most 2 seconds more.
 That keeps Butler SOS more than a second inside the 10 seconds `docker stop` waits by default
 before it kills a container, and well inside the 15 seconds the Windows service waits. You do
 not need to raise `stop_grace_period` in Docker Compose, or `--stop-timeout` with `docker run`.
+
+### Audit events that arrive during the stop
+
+An audit event that has arrived in full when the stop begins is accepted, and is stored as
+described above. One that arrives in full only after that is refused, as there may be nothing left
+to store it: the audit events API answers with HTTP status 503 and the reason
+`Butler SOS is stopping`, and logs a warning.
+
+Audit.qs sends such an event again a few times over the next minutes. The event is stored if Butler
+SOS is running again by then, and the user still has the page open.
 
 ### Pressing Ctrl+C twice
 
@@ -115,6 +125,7 @@ information: the sockets are closed on purpose.
 | `AUDIT PARQUET: An audit event came in after the buffered events were written at stop, and is lost. Any more are logged at verbose.` | error | An audit event was still being processed when the time for processing the received events ran out, and reached the Parquet destination after it had written its buffer. That event is not written. The same message exists for `AUDIT QVD`. Butler SOS exits with code 1. |
 | `AUDIT PARQUET: An audit event came in after the buffered events were written at stop, and is lost (<n> so far)` | verbose | The same, for each further event that came in too late, with how many were lost so far. Only the first one is logged as an error, so that a full queue does not fill the log with errors. |
 | `EVENT COUNTS: Storing the last event counts before stopping` | verbose | The event counts gathered since the last write are written to InfluxDB. |
+| `AUDIT API: Dropped audit event - Butler SOS is stopping type=<event type> eventId=<ID> ip=<address>` | warn | An audit event arrived in full after the stop had begun, and was refused with status 503. Audit.qs sends it again later. |
 | `AUDIT API: Stopped` | info | The audit events API takes no more requests. |
 | `INFLUXDB: Error closing the connection to InfluxDB: <reason>` | warn | Closing the InfluxDB connection failed. With InfluxDB v2, the points the connection still held may not have been written. Butler SOS goes on stopping, and exits with code 1. |
 | `MAIN: Stop step "<step>" did not finish within <n> ms. Going on with the next one.` | warn | A step took longer than its time limit, usually because a destination did not answer. Butler SOS goes on with the next step, and exits with code 1. |

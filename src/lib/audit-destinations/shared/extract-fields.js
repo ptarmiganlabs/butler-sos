@@ -7,6 +7,7 @@
  */
 
 import globals from '../../../globals.js';
+import { readSharedEventFields } from './event-fields.js';
 import { readString, readBoolean, asObject } from './helpers.js';
 import { parseQlikUserIdentity } from '../../util/user-identity.js';
 
@@ -50,6 +51,7 @@ export function extractAuditEventFields(envelope, extras = {}, staticTagsKey) {
     const context = asObject(payload.context) || {};
     const event = asObject(payload.event) || {};
     const userIdentity = parseQlikUserIdentity(context.user);
+    const { appName, sheetName, printMs, ...otherFields } = readSharedEventFields(envelope);
 
     // Map to schema
     const row = {
@@ -60,9 +62,9 @@ export function extractAuditEventFields(envelope, extras = {}, staticTagsKey) {
         userDirectory: userIdentity.userDirectory,
         userId: userIdentity.userId,
         appId: readString(context.appId) ?? null,
-        appName: readString(context.appName) ?? null,
+        appName,
         sheetId: readString(context.sheetId) ?? null,
-        sheetName: readString(context.sheetName) ?? null,
+        sheetName,
         objectId: readString(event.objectId) ?? null,
         selectionTxnId: readString(event.selectionTxnId) ?? null,
         durationMs: readIntegerBigInt(event.duration),
@@ -71,6 +73,8 @@ export function extractAuditEventFields(envelope, extras = {}, staticTagsKey) {
         leftAt: readString(event.leftAt) ?? null,
         dataStateId: readIntegerBigInt(event.dataStateId) ?? readIntegerBigInt(extras?.dataStateId),
         screenshotUrl: readString(event.screenshotUrl) ?? null,
+        printMs: printMs === null ? null : BigInt(printMs),
+        ...otherFields,
     };
 
     // Selection details
