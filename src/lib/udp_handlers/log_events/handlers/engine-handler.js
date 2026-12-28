@@ -4,10 +4,11 @@
 
 import globals from '../../../../globals.js';
 import {
-    isoDateRegex,
     uuidRegex,
     formatUserFields,
     hashProxySessionIdPart,
+    readIsoTimestamp,
+    readLocalTimestamp,
 } from '../utils/common-utils.js';
 import { sanitizeField } from '../../../udp-queue-manager.js';
 import { hashSessionId } from '../../../session-id-hash.js';
@@ -72,8 +73,8 @@ export function processEngineEvent(msgParts) {
             Number.isInteger(parseInt(msg[1], 10)) && parseInt(msg[1], 10) > 0
                 ? parseInt(msg[1], 10)
                 : -1,
-        ts_iso: isoDateRegex.test(msg[2]) ? sanitizeField(msg[2], 50) : '',
-        ts_local: isoDateRegex.test(msg[3]) ? sanitizeField(msg[3], 50) : '',
+        ts_iso: readIsoTimestamp(msg[2]),
+        ts_local: readLocalTimestamp(msg[3]),
         level: sanitizeField(msg[4], 20),
         host: sanitizeField(msg[5], 100),
         subsystem: sanitizeField(msg[6], 200),

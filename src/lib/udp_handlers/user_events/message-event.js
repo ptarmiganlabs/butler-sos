@@ -9,9 +9,12 @@ import { postUserEventToNewRelic } from '../../post-to-new-relic.js';
 import { getConfigArray } from '../../util/config-utils.js';
 import { postUserEventToMQTT } from '../../post-to-mqtt.js';
 import { logError } from '../../log-error.js';
-import { formatUserFields } from '../log_events/utils/common-utils.js';
+import { formatUserFields, logMissingFields } from '../log_events/utils/common-utils.js';
 import { publishToDestinations } from '../utils/event-publisher.js';
 import { hashSessionIdsInText } from '../../session-id-hash.js';
+
+/** How many fields the shipped log appenders send in a user event. */
+const FIELDS_IN_EVENT = 8;
 
 /**
  * Handler for UDP messages relating to user events from Qlik Sense Proxy service.
@@ -106,6 +109,8 @@ export async function messageEventHandler(message, _remote) {
 
             return;
         }
+
+        logMissingFields('USER EVENT', msg[0], msgTmp1.length, FIELDS_IN_EVENT);
 
         // Add counter for received user events
         // Is logging of event counts enabled?

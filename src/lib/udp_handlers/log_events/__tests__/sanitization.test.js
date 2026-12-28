@@ -256,14 +256,14 @@ describe('Log Event Handler Sanitization', () => {
     });
 
     describe('sanitizeField edge cases', () => {
-        it('should handle null values', () => {
+        it('should return an empty text for null', () => {
             const result = sanitizeField(null);
-            expect(result).toBe('null');
+            expect(result).toBe('');
         });
 
-        it('should handle undefined values', () => {
+        it('should return an empty text for undefined, not the word "undefined"', () => {
             const result = sanitizeField(undefined);
-            expect(result).toBe('undefined');
+            expect(result).toBe('');
         });
 
         it('should handle numbers', () => {

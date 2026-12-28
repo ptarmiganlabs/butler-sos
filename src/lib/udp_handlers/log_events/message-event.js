@@ -7,7 +7,7 @@ import { logError } from '../../log-error.js';
 import { sanitizeField } from '../../udp-queue-manager.js';
 import { hashSessionIdsInText } from '../../session-id-hash.js';
 import { publishToDestinations } from '../utils/event-publisher.js';
-import { hashProxySessionIdPart } from './utils/common-utils.js';
+import { hashProxySessionIdPart, logMissingFields } from './utils/common-utils.js';
 
 // Import handlers for different log event sources
 import { processEngineEvent } from './handlers/engine-handler.js';
@@ -15,6 +15,15 @@ import { processProxyEvent } from './handlers/proxy-handler.js';
 import { processRepositoryEvent } from './handlers/repository-handler.js';
 import { processSchedulerEvent } from './handlers/scheduler-handler.js';
 import { processQixPerfEvent } from './handlers/qix-perf-handler.js';
+
+/** How many fields the shipped log appenders send, by the source of the event. */
+const FIELDS_IN_EVENT = {
+    'qseow-engine': 19,
+    'qseow-proxy': 16,
+    'qseow-repository': 16,
+    'qseow-scheduler': 18,
+    'qseow-qix-perf': 26,
+};
 
 /**
  * Handler for UDP messages containing Qlik Sense log events.
@@ -65,6 +74,13 @@ export async function messageEventHandler(message, _remote) {
             // Remove leading and trailing /
             msgParts[0] = msgParts[0].toLowerCase().replace('/', '');
             msgParts[0] = msgParts[0].replace('/', '');
+
+            logMissingFields(
+                'LOG EVENT',
+                msgParts[0],
+                msgParts.length,
+                FIELDS_IN_EVENT[msgParts[0]]
+            );
 
             // Build object based on message source
             let msgObj = {};

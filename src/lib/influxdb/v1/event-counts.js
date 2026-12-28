@@ -130,14 +130,14 @@ export async function storeEventCountV1() {
  * @returns {{measurement: string, tags: object, fields: object}} The point
  */
 function rejectedPerfEventPoint(event, measurementName) {
-    const tags = {
-        source: event.source,
-        app_id: event.appId,
-        method: event.method,
-        object_type: event.objectType,
-    };
+    const tags = { source: event.source };
 
-    // Tags that are empty in some cases. Only add if they are non-empty
+    // Tags that are empty, or missing, in some cases. InfluxDB refuses a point with an empty tag, so
+    // only add them if they have a value.
+    if (event.appId) tags.app_id = event.appId;
+    if (event.method) tags.method = event.method;
+    if (event.objectType) tags.object_type = event.objectType;
+
     if (event?.appName?.length > 0) {
         tags.app_name = event.appName;
         tags.app_name_set = 'true';
