@@ -119,7 +119,8 @@ function keptFor(owner) {
  */
 function describe(held) {
     const events = held.reduce((sum, { events: count = 0 }) => sum + count, 0);
-    return `${held.length} point(s)${events > 0 ? ` for ${events} event(s)` : ''}`;
+    const forEvents = events > 0 ? ` for ${events} event(s)` : '';
+    return `${held.length} point(s)${forEvents}`;
 }
 
 /**
@@ -267,6 +268,35 @@ async function sendPoints(kept, { version, context, maxBatchSize, send }) {
     kept.endWrite = end.bind(null, new Error('Butler SOS is stopping'));
 
     /**
+     * Notes what a request that failed says of its points, and ends the write if the others would fail too.
+     *
+     * @param {object[]} batch - The points in the request
+     * @param {Error} err - Why it failed
+     * @returns {void} Returns only when the write has ended
+     * @throws {Error} When it goes on: the error for the batch writer, which tries again or in smaller batches
+     */
+    const noteFailure = (batch, err) => {
+        if (isRefusedForAll(err)) end(err);
+        if (isEnded) return;
+
+        const status = httpStatus(err);
+        // No answer, or one that says to come back later
+        if (status === undefined || transientHttpStatus(err)) throw err;
+
+        if (batch.length === 1) outcome.refused.set(batch[0], err);
+        // Not at a stop: InfluxDB 3 refuses at once, but needs a second to confirm the batches that are sent
+        // at the same time
+        if (!kept.isStopping && outcome.stored === 0 && outcome.refused.size >= MAX_REFUSED_ALONE) {
+            outcome.isSearchEnded = true;
+            end(err);
+            return;
+        }
+        // InfluxDB's answer can quote a point, and the batch writer looks for network errors in the message:
+        // text from an event must not be taken for one
+        throw new RefusedError(`InfluxDB refused the data (HTTP ${status})`, { cause: err });
+    };
+
+    /**
      * Sends one batch, and notes what becomes of its points. Is called again for each retry.
      *
      * @param {object[]} batch - The points
@@ -280,30 +310,8 @@ async function sendPoints(kept, { version, context, maxBatchSize, send }) {
         } catch (err) {
             const partialWrite = version === 'v1' ? v1PartialWrite(err) : null;
             if (!partialWrite) {
-                if (isRefusedForAll(err)) end(err);
-                if (isEnded) return new Promise(() => {});
-
-                const status = httpStatus(err);
-                // No answer, or one that says to come back later
-                if (status === undefined || transientHttpStatus(err)) throw err;
-
-                if (batch.length === 1) outcome.refused.set(batch[0], err);
-                // Not at a stop: InfluxDB 3 refuses at once, but needs a second to confirm the batches that
-                // are sent at the same time
-                if (
-                    !kept.isStopping &&
-                    outcome.stored === 0 &&
-                    outcome.refused.size >= MAX_REFUSED_ALONE
-                ) {
-                    outcome.isSearchEnded = true;
-                    end(err);
-                    return new Promise(() => {});
-                }
-                // InfluxDB's answer can quote a point, and the batch writer looks for network errors in
-                // the message: text from an event must not be taken for one
-                throw new RefusedError(`InfluxDB refused the data (HTTP ${status})`, {
-                    cause: err,
-                });
+                noteFailure(batch, err);
+                return new Promise(() => {});
             }
             // InfluxDB has stored all that it will ever store of these points
             outcome.partialWrites.push(partialWrite);
