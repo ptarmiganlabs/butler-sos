@@ -1,4 +1,5 @@
 import { getFormattedTime } from './shared/utils.js';
+import { beginLastWrite } from './shared/keep-until-stored.js';
 import * as factory from './factory.js';
 import globals from '../../globals.js';
 
@@ -302,6 +303,12 @@ export function setupUdpQueueMetricsStorage() {
  */
 export async function stopUdpQueueMetricsStorage() {
     const timers = clearQueueMetricsTimers();
+    // Ends the writes under way, so that one which gets no answer does not keep the last ones waiting.
+    // Those send its metrics again.
+    beginLastWrite(globals.udpQueueManagerUserActivity);
+    beginLastWrite(globals.udpQueueManagerLogEvents);
+    beginLastWrite(globals.auditEventsQueueManager);
+
     // Side by side, so that a slow write of one kind does not keep the others from being written.
     await Promise.all(
         timers.map(async (timer) => {

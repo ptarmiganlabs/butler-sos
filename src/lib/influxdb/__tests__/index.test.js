@@ -40,6 +40,10 @@ jest.unstable_mockModule('../shared/utils.js', () => ({
     getFormattedTime: jest.fn((time) => `formatted-${time}`),
 }));
 
+// Mock what keeps the queue metrics
+const beginLastWrite = jest.fn();
+jest.unstable_mockModule('../shared/keep-until-stored.js', () => ({ beginLastWrite }));
+
 describe('InfluxDB Index (Facade)', () => {
     let indexModule;
     let globals;
@@ -405,7 +409,17 @@ describe('InfluxDB Index (Facade)', () => {
                 () => new Promise((resolve) => (finishUserWrite = resolve))
             );
 
+            globals.udpQueueManagerUserActivity = { name: 'user events' };
+            globals.udpQueueManagerLogEvents = { name: 'log events' };
+            globals.auditEventsQueueManager = null;
+
             const stopping = indexModule.stopUdpQueueMetricsStorage();
+            // A write under way must not hold up the last ones
+            expect(beginLastWrite.mock.calls).toEqual([
+                [globals.udpQueueManagerUserActivity],
+                [globals.udpQueueManagerLogEvents],
+                [null],
+            ]);
             for (let i = 0; i < 5; i++) await Promise.resolve();
 
             expect(mockFactory.postUserEventQueueMetricsToInfluxdb).toHaveBeenCalledTimes(1);

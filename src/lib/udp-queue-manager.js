@@ -469,45 +469,50 @@ export class UdpQueueManager {
     }
 
     /**
+     * Reads the metrics as they are now.
+     *
+     * @returns {object} The metrics
+     */
+    #readMetrics() {
+        return {
+            queueSize: this.queue.size,
+            queueMaxSize: this.config.messageQueue.maxSize,
+            queueUtilizationPct: (this.queue.size / this.config.messageQueue.maxSize) * 100,
+            queuePending: this.queue.pending,
+            messagesReceived: this.metrics.messagesReceived,
+            messagesQueued: this.metrics.messagesQueued,
+            messagesProcessed: this.metrics.messagesProcessed,
+            messagesFailed: this.metrics.messagesFailed,
+            messagesDroppedTotal: this.metrics.messagesDroppedTotal,
+            messagesDroppedRateLimit: this.metrics.messagesDroppedRateLimit,
+            messagesDroppedQueueFull: this.metrics.messagesDroppedQueueFull,
+            messagesDroppedSize: this.metrics.messagesDroppedSize,
+            processingTimeAvgMs: this.processingTimeBuffer.getAverage() || 0,
+            processingTimeP95Ms: this.processingTimeBuffer.getPercentile95() || 0,
+            processingTimeMaxMs: this.processingTimeBuffer.getMax() || 0,
+            rateLimitCurrent: this.rateLimiter ? this.rateLimiter.getCurrentRate() : 0,
+            backpressureActive: this.backpressureActive ? 1 : 0,
+        };
+    }
+
+    /**
      * Get current metrics
      *
      * @returns {Promise<object>} Current metrics
      */
     async getMetrics() {
-        const release = await this.metricsMutex.acquire();
-        try {
-            return {
-                queueSize: this.queue.size,
-                queueMaxSize: this.config.messageQueue.maxSize,
-                queueUtilizationPct: (this.queue.size / this.config.messageQueue.maxSize) * 100,
-                queuePending: this.queue.pending,
-                messagesReceived: this.metrics.messagesReceived,
-                messagesQueued: this.metrics.messagesQueued,
-                messagesProcessed: this.metrics.messagesProcessed,
-                messagesFailed: this.metrics.messagesFailed,
-                messagesDroppedTotal: this.metrics.messagesDroppedTotal,
-                messagesDroppedRateLimit: this.metrics.messagesDroppedRateLimit,
-                messagesDroppedQueueFull: this.metrics.messagesDroppedQueueFull,
-                messagesDroppedSize: this.metrics.messagesDroppedSize,
-                processingTimeAvgMs: this.processingTimeBuffer.getAverage() || 0,
-                processingTimeP95Ms: this.processingTimeBuffer.getPercentile95() || 0,
-                processingTimeMaxMs: this.processingTimeBuffer.getMax() || 0,
-                rateLimitCurrent: this.rateLimiter ? this.rateLimiter.getCurrentRate() : 0,
-                backpressureActive: this.backpressureActive ? 1 : 0,
-            };
-        } finally {
-            release();
-        }
+        return this.metricsMutex.runExclusive(() => this.#readMetrics());
     }
 
     /**
-     * Clear metrics (called after writing to InfluxDB)
+     * Takes out the metrics, which then start again from zero. In one step, so that no message is counted
+     * in between.
      *
-     * @returns {Promise<void>}
+     * @returns {Promise<object>} The metrics, as from getMetrics()
      */
-    async clearMetrics() {
-        const release = await this.metricsMutex.acquire();
-        try {
+    async takeMetrics() {
+        return this.metricsMutex.runExclusive(() => {
+            const metrics = this.#readMetrics();
             this.metrics.messagesReceived = 0;
             this.metrics.messagesQueued = 0;
             this.metrics.messagesProcessed = 0;
@@ -517,8 +522,7 @@ export class UdpQueueManager {
             this.metrics.messagesDroppedQueueFull = 0;
             this.metrics.messagesDroppedSize = 0;
             this.processingTimeBuffer.clear();
-        } finally {
-            release();
-        }
+            return metrics;
+        });
     }
 }

@@ -11,6 +11,13 @@ const WRITE_FREQUENCY = 20_000;
 const EVENTS = 'Butler-SOS.qlikSenseEvents';
 const PERF_TAGS = 'Butler-SOS.logEvents.enginePerformanceMonitor.trackRejectedEvents.tags';
 
+const queueMetrics = (server) => ({
+    [`${server}.queueMetrics.influxdb.enable`]: true,
+    [`${server}.queueMetrics.influxdb.writeFrequency`]: WRITE_FREQUENCY,
+    [`${server}.queueMetrics.influxdb.measurementName`]: 'queue_metrics',
+    [`${server}.queueMetrics.influxdb.tags`]: null,
+});
+
 const SETTINGS = {
     'Butler-SOS.influxdbConfig.enable': true,
     'Butler-SOS.influxdbConfig.maxBatchSize': 1000,
@@ -23,6 +30,9 @@ const SETTINGS = {
     [`${EVENTS}.eventCount.influxdb.tags`]: [{ name: 'env', value: 'test' }],
     [`${EVENTS}.rejectedEventCount.influxdb.measurementName`]: 'rejected_event_count',
     [PERF_TAGS]: null,
+    ...queueMetrics('Butler-SOS.userEvents.udpServerConfig'),
+    ...queueMetrics('Butler-SOS.logEvents.udpServerConfig'),
+    ...queueMetrics('Butler-SOS.auditEvents.queue'),
 };
 let settings = {};
 
@@ -50,6 +60,10 @@ jest.unstable_mockModule('../../../globals.js', () => ({ default: mockGlobals })
 
 const { UdpEvents, setupUdpEventsStorage, stopUdpEventsStorage } =
     await import('../../udp-event.js');
+const { UdpQueueManager } = await import('../../udp-queue-manager.js');
+const { setupUdpQueueMetricsStorage, stopUdpQueueMetricsStorage } = await import('../index.js');
+const { countDroppedEvents, takeDroppedEvents } =
+    await import('../../audit-destinations/shared/dropped-events.js');
 
 /**
  * A stand-in for InfluxDB v1, v2 and v3, for tests of what is stored when writes go wrong.
@@ -259,19 +273,47 @@ async function countLogEvents(events, host = 'sense1') {
     }
 }
 
+/**
+ * Makes a queue.
+ *
+ * @returns {UdpQueueManager} The queue
+ */
+const newQueue = () =>
+    new UdpQueueManager(
+        {
+            messageQueue: { maxConcurrent: 10, maxSize: 20_000, backpressureThreshold: 80 },
+            rateLimit: { enable: false },
+        },
+        mockGlobals.logger,
+        'test'
+    );
+
+/**
+ * Sends messages through a queue.
+ *
+ * @param {number} messages - How many
+ * @param {string} [queue] - The name of the queue in the settings object
+ * @returns {Promise<void>} Resolves when they have been processed
+ */
+async function queueMessages(messages, queue = 'udpQueueManagerLogEvents') {
+    for (let i = 0; i < messages; i++) await mockGlobals[queue].addToQueue(async () => {});
+    await settle();
+}
+
 beforeEach(() => {
     jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
     jest.clearAllMocks();
     mockGlobals.logger.isLevelEnabled.mockReturnValue(false);
     unhandled.length = 0;
     process.on('unhandledRejection', keepUnhandled);
+    takeDroppedEvents();
 });
 
 afterEach(async () => {
     influx.answer = () => ({});
     for (const answer of answerHeldUp) answer();
     answerHeldUp = [];
-    await finish(Promise.allSettled([stopUdpEventsStorage()]));
+    await finish(Promise.allSettled([stopUdpEventsStorage(), stopUdpQueueMetricsStorage()]));
     await new Promise((resolve) => setImmediate(resolve));
     process.off('unhandledRejection', keepUnhandled);
     jest.useRealTimers();
@@ -287,6 +329,9 @@ describe.each([1, 2, 3])('InfluxDB %i', (version) => {
             influx: influx.client,
             udpEvents: new UdpEvents(mockGlobals.logger),
             rejectedEvents: new UdpEvents(mockGlobals.logger),
+            udpQueueManagerUserActivity: newQueue(),
+            udpQueueManagerLogEvents: newQueue(),
+            auditEventsQueueManager: newQueue(),
         });
     });
 
@@ -624,6 +669,98 @@ describe.each([1, 2, 3])('InfluxDB %i', (version) => {
                 expect(mostAtOnce).toBe(15);
                 expect(took).toBeLessThanOrEqual(1000);
             });
+        });
+    });
+
+    describe('queue metrics', () => {
+        const received = (queue = 'log_events') =>
+            influx.sum('messages_received', `queue_type=${queue}`);
+
+        beforeEach(() => setupUdpQueueMetricsStorage());
+
+        test('have the messages that arrive while a write is under way', async () => {
+            const { answered, answer } = heldUp();
+            influx.answer = () => answered;
+            await queueMessages(3);
+            countDroppedEvents('qvdBufferFull', 10);
+            await pass(3);
+            await queueMessages(4);
+            countDroppedEvents('qvdBufferFull', 4);
+            answer({});
+            await settle();
+            await pass();
+
+            expect(received()).toBe(7);
+            expect(influx.sum('events_dropped_qvd_buffer_full')).toBe(14);
+        });
+
+        test('are kept while InfluxDB is away, and stored when it is back', async () => {
+            influx.answer = () => ({ down: true });
+            for (let i = 0; i < 5; i++) {
+                await queueMessages(3);
+                countDroppedEvents('parquetBufferFull', 2);
+                await pass();
+            }
+            influx.answer = () => ({});
+            await pass(2);
+
+            expect(received()).toBe(15);
+            expect(influx.sum('events_dropped_parquet_buffer_full')).toBe(10);
+            expect(influx.sum('messages_processed', 'queue_type=log_events')).toBe(15);
+        });
+
+        test('are stored once when InfluxDB stores them but its answer is lost', async () => {
+            influx.answer = () => ({ lost: true });
+            await queueMessages(3);
+            countDroppedEvents('parquetBufferFull', 5);
+            await pass(2);
+            await queueMessages(4);
+            influx.answer = () => ({});
+            await pass(2);
+
+            expect(received()).toBe(7);
+            expect(influx.sum('events_dropped_parquet_buffer_full')).toBe(5);
+        });
+
+        test('count dropped audit events again when InfluxDB refuses the point', async () => {
+            influx.answer = () => ({ status: 400 });
+            countDroppedEvents('parquetBufferFull', 5);
+            await pass();
+            influx.answer = () => ({});
+            await pass();
+
+            expect(influx.sum('events_dropped_parquet_buffer_full')).toBe(5);
+        });
+
+        test('have the audit events dropped before a config reload that InfluxDB was away for', async () => {
+            influx.answer = () => ({ down: true });
+            countDroppedEvents('parquetBufferFull', 5);
+            await pass();
+            countDroppedEvents('parquetBufferFull', 2);
+            // Queue metrics that cannot be stored do not change the exit code
+            const { took, error } = await finish(stopUdpQueueMetricsStorage());
+            expect(error).toBeUndefined();
+            expect(took).toBeLessThan(1500);
+
+            mockGlobals.auditEventsQueueManager = newQueue();
+            setupUdpQueueMetricsStorage();
+            influx.answer = () => ({});
+            await pass();
+            expect(influx.sum('events_dropped_parquet_buffer_full')).toBe(7);
+        });
+
+        test('are stored at a stop side by side with a write under way', async () => {
+            const { answered, answer } = heldUp();
+            influx.answer = () => (influx.requests.length <= 3 ? answered : {});
+            await queueMessages(3);
+            await pass();
+            await queueMessages(4);
+            expect(await finish(stopUdpQueueMetricsStorage())).toEqual({ took: 0 });
+            expect(received()).toBe(7);
+
+            answer({});
+            await settle();
+            expect(received()).toBe(7);
         });
     });
 });
