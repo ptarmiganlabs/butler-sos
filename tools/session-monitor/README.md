@@ -9,6 +9,9 @@
 
 # Qlik Sense session monitor
 
+> **The session monitor is no longer maintained.** Version 0.4.0 is the last release, and there will be
+> no more fixes. It will be removed from future Butler SOS releases.
+
 A live web page for Qlik Sense Enterprise on Windows (client-managed). It shows who is connected right now, how close each user is to Qlik Sense's limit of **five sessions**, and who is being turned away with _"You cannot access Qlik Sense because you have too many sessions active in parallel."_
 
 ![The desk layout: overview, users by slots in use, and one user's session timeline](docs/desk.jpg)
@@ -22,13 +25,12 @@ A live web page for Qlik Sense Enterprise on Windows (client-managed). It shows 
 
 > **This is a live view, not a monitoring system.** It shows how things stand now and keeps no
 > history. For real monitoring of Qlik Sense, with history over days, months and years, dashboards
-> and alerting, use [Butler SOS](https://butler-sos.ptarmiganlabs.com). This live view is planned to
-> become part of Butler SOS.
+> and alerting, use [Butler SOS](https://butler-sos.ptarmiganlabs.com).
 
 ## Quickest start: download one program
 
 The monitor comes as a single program for Windows, macOS (Apple silicon) and Linux, with nothing
-else to install. Download the zip for your computer from the current release,
+else to install. Download the zip for your computer from the last release,
 **[session monitor 0.4.0](https://github.com/ptarmiganlabs/butler-sos/releases/tag/session-monitor-v0.4.0)**
 (all versions are [here](https://github.com/ptarmiganlabs/butler-sos/releases?q=session-monitor)),
 and unzip it:
@@ -250,9 +252,13 @@ To end every session of one user on a virtual proxy at once, use the QMC or the 
 ## Session ids are shown as a hash
 
 While a session is open, its id works as the user's session cookie: anyone who has it can act as that
-user. The monitor therefore never gives an id out. The page, the console, the webhook and MQTT get a
-**hash** instead, 16 characters computed from the id that can't be turned back into it. In the webhook's
-and MQTT's messages about refused sessions it is the value of `sessionId`.
+user. When you run the monitor from the source code, it therefore never gives an id out. The page, the
+console, the webhook and MQTT get a **hash** instead, 16 characters computed from the id that can't be
+turned back into it. In the webhook's and MQTT's messages about refused sessions it is the value of
+`sessionId`.
+
+**The downloaded program, version 0.4.0, shows the ids as they are.** Only let people you trust see its
+page and its output.
 
 A session keeps the same hash for as long as it exists. It is also the hash that Butler SOS uses from
 the version after 15.8.0, so a session can be looked up there with it.
