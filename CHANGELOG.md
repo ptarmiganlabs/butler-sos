@@ -1,5 +1,37 @@
 # Changelog
 
+## [15.9.1](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.9.0...butler-sos-v15.9.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* count rejected performance events only when they can be stored ([bec4ca9](https://github.com/ptarmiganlabs/butler-sos/commit/bec4ca9b5f31167d58799055d5be493f65f05d1a)), closes [#1533](https://github.com/ptarmiganlabs/butler-sos/issues/1533)
+* keep event counts until InfluxDB has stored them ([72611c3](https://github.com/ptarmiganlabs/butler-sos/commit/72611c3aa5d4522053221e9a3a52f9b084638695))
+* keep queue metrics until InfluxDB has stored them ([24e724f](https://github.com/ptarmiganlabs/butler-sos/commit/24e724fb37ffe4fee26db4ad4139dfc6b9760aca)), closes [#1530](https://github.com/ptarmiganlabs/butler-sos/issues/1530)
+* store event counts and rejected event counts independently ([c656661](https://github.com/ptarmiganlabs/butler-sos/commit/c6566613967ca9d09f5204214fb6682e0158ac2d)), closes [#1529](https://github.com/ptarmiganlabs/butler-sos/issues/1529)
+* store event counts whose texts have a backslash ([8a23aae](https://github.com/ptarmiganlabs/butler-sos/commit/8a23aae23718821443baea0634eeb1e920c4ba01))
+* store events with a trailing backslash in InfluxDB 1 and 2 ([dab1a4e](https://github.com/ptarmiganlabs/butler-sos/commit/dab1a4eb304ab867cd01db1d9d198b817826c9b5))
+* store events with a trailing backslash in InfluxDB 3 ([b3799fc](https://github.com/ptarmiganlabs/butler-sos/commit/b3799fc3fe2dae437fb4cb17df7708ecc3d75051))
+
+
+### Miscellaneous
+
+* **deps:** update tar to 8.1.12 in the licence checker's dependency tree ([ba76031](https://github.com/ptarmiganlabs/butler-sos/commit/ba76031bc84c5c824d80ebb3862f36f762333375))
+
+
+### Refactoring
+
+* handle a failed write of counts in a function of its own ([e9699ef](https://github.com/ptarmiganlabs/butler-sos/commit/e9699efd02ba88c923a42e2aca769bc79c9099b6))
+* let the tag cleaning take any value ([7fa6e1c](https://github.com/ptarmiganlabs/butler-sos/commit/7fa6e1c9be1f553d9943fdf872a47e8a7019345f))
+* read InfluxDB's answers to a write in one shared file ([9f9ed0d](https://github.com/ptarmiganlabs/butler-sos/commit/9f9ed0db264637833d99284314e4fbe726e3c1ce))
+* remove a redundant assignment of the app name ([984439e](https://github.com/ptarmiganlabs/butler-sos/commit/984439e6316c7197bcbe03e0130853c2fd9f6114))
+
+
+### Documentation
+
+* remove a stray line from the page about event counts ([d12632e](https://github.com/ptarmiganlabs/butler-sos/commit/d12632e2d260ef4687f2dee1534d8fc8e58cb495))
+* say that the session monitor is no longer maintained ([5c47add](https://github.com/ptarmiganlabs/butler-sos/commit/5c47add3f838292b04ef31f5b00838fae6e87620))
+
 ## [15.9.0](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.8.0...butler-sos-v15.9.0) (2026-12-28)
 
 
