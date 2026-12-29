@@ -1,35 +1,31 @@
 import { Point as Point3 } from '@influxdata/influxdb3-client';
 import globals from '../../../globals.js';
-import { writeBatchToInfluxV3 } from '../shared/utils.js';
+import { storeCounts } from '../shared/keep-until-stored.js';
 import { prepareQueueMetricData } from '../shared/queue-metrics-builder.js';
 
 /**
- * Build an InfluxDB v3 Point from prepared queue metric data.
+ * Build an InfluxDB v3 Point from queue metrics.
  *
- * @param {object} data - Result of {@link prepareQueueMetricData}.
+ * @param {object} values - The queue type, and the fields. See {@link prepareQueueMetricData}.
+ * @param {string} measurementName - The measurement to write to
+ * @param {Array<{name: string, value: string}>} staticTags - Tags from the config file
  * @returns {object} A v3 `Point` populated with tags, integer fields, and float fields.
  */
-function buildPointV3(data) {
-    const { config, metrics, measurementName, configTags } = data;
-
+function buildPointV3(values, measurementName, staticTags) {
+    const { queueType, fields } = values;
     const point = new Point3(measurementName)
-        .setTag('queue_type', config.queueTypeTag)
+        .setTag('queue_type', queueType)
         .setTag('host', globals.hostInfo.hostname);
 
-    for (const field of config.fields) {
-        if (field.type === 'float') {
-            point.setFloatField(field.name, metrics[field.source]);
+    for (const { name, type, value } of fields) {
+        if (type === 'float') {
+            point.setFloatField(name, value);
         } else {
-            point.setIntegerField(field.name, metrics[field.source]);
+            point.setIntegerField(name, value);
         }
     }
 
-    // Add static tags from config file
-    if (configTags && configTags.length > 0) {
-        for (const item of configTags) {
-            point.setTag(item.name, item.value);
-        }
-    }
+    for (const { name, value } of staticTags) point.setTag(name, value);
 
     return point;
 }
@@ -37,50 +33,23 @@ function buildPointV3(data) {
 /**
  * Shared implementation for posting queue metrics to InfluxDB v3.
  *
+ * Metrics that cannot be stored are kept, and stored by a later call. See keep-until-stored.js.
+ *
  * @param {string} queueType - Queue type key (see `QUEUE_TYPE_CONFIGS`).
  * @param {string} logPrefix - Log message prefix for this queue type.
  *
- * @returns {Promise<void>} Promise that resolves once the metrics have been
- *     written or the operation has been skipped. Errors are logged and
- *     reported to the error tracker but never re-thrown (matching the
- *     historical behaviour of the v3 functions).
+ * @returns {Promise<void>} Promise that resolves when the write has ended,
+ *     also when it failed (or when the operation has been skipped).
  */
 async function postQueueMetricsToInfluxdbV3(queueType, logPrefix) {
-    let data;
-    try {
-        data = await prepareQueueMetricData(queueType, logPrefix);
-        if (!data) {
-            return;
-        }
+    const data = prepareQueueMetricData(queueType, logPrefix);
+    if (!data) return;
 
-        const point = buildPointV3(data);
-
-        const database = globals.config.get('Butler-SOS.influxdbConfig.v3Config.database');
-
-        await writeBatchToInfluxV3(
-            [point],
-            database,
-            data.config.description,
-            data.config.bucketKey,
-            globals.config.get('Butler-SOS.influxdbConfig.maxBatchSize')
-        );
-
-        globals.logger.verbose(`${logPrefix}: Sent queue metrics data to InfluxDB v3`);
-
-        // Clear metrics after writing
-        await data.queueManager.clearMetrics();
-    } catch (err) {
-        data?.notWritten();
-        await globals.errorTracker.incrementError(
-            'INFLUXDB_V3_WRITE',
-            '',
-            { module: 'QUEUE_METRICS' },
-            err
-        );
-        globals.logger.error(
-            `${logPrefix}: Error posting queue metrics: ${globals.getErrorMessage(err)}`
-        );
-    }
+    await storeCounts(data.queueManager, data.take, {
+        ...data.kind,
+        version: 'v3',
+        makePoint: buildPointV3,
+    });
 }
 
 /**
@@ -91,7 +60,7 @@ async function postQueueMetricsToInfluxdbV3(queueType, logPrefix) {
  * InfluxDB v3 for monitoring queue health, backpressure, dropped messages,
  * and processing performance.
  *
- * @returns {Promise<void>} Promise that resolves when data has been posted to InfluxDB
+ * @returns {Promise<void>} Promise that resolves when the write has ended, also when it failed
  */
 export async function postUserEventQueueMetricsToInfluxdbV3() {
     return postQueueMetricsToInfluxdbV3('user_events', 'USER EVENT QUEUE METRICS INFLUXDB V3');
@@ -105,7 +74,7 @@ export async function postUserEventQueueMetricsToInfluxdbV3() {
  * InfluxDB v3 for monitoring queue health, backpressure, dropped messages,
  * and processing performance.
  *
- * @returns {Promise<void>} Promise that resolves when data has been posted to InfluxDB
+ * @returns {Promise<void>} Promise that resolves when the write has ended, also when it failed
  */
 export async function postLogEventQueueMetricsToInfluxdbV3() {
     return postQueueMetricsToInfluxdbV3('log_events', 'LOG EVENT QUEUE METRICS INFLUXDB V3');
@@ -119,7 +88,7 @@ export async function postLogEventQueueMetricsToInfluxdbV3() {
  * InfluxDB v3 for monitoring queue health, backpressure, dropped messages,
  * and processing performance.
  *
- * @returns {Promise<void>} Promise that resolves when data has been posted to InfluxDB
+ * @returns {Promise<void>} Promise that resolves when the write has ended, also when it failed
  */
 export async function postAuditEventQueueMetricsToInfluxdbV3() {
     return postQueueMetricsToInfluxdbV3('audit_events', 'AUDIT EVENT QUEUE METRICS INFLUXDB V3');

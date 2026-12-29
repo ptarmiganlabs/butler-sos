@@ -20,12 +20,6 @@ jest.unstable_mockModule('../../../globals.js', () => ({ default: mockGlobals })
 const { DROPPED_EVENT_FIELDS, countDroppedEvents, takeDroppedEvents } =
     await import('../../audit-destinations/shared/dropped-events.js');
 
-const mockUtils = {
-    isInfluxDbEnabled: jest.fn(),
-};
-
-jest.unstable_mockModule('../shared/utils.js', () => mockUtils);
-
 describe('shared/queue-metrics-builder', () => {
     let prepareQueueMetricData;
     let QUEUE_METRIC_FIELDS;
@@ -41,7 +35,7 @@ describe('shared/queue-metrics-builder', () => {
         QUEUE_TYPE_CONFIGS = builder.QUEUE_TYPE_CONFIGS;
 
         mockQueueManager = {
-            getMetrics: jest.fn().mockResolvedValue({
+            takeMetrics: jest.fn().mockResolvedValue({
                 queueSize: 1,
                 queueMaxSize: 10,
                 queueUtilizationPct: 10.0,
@@ -60,7 +54,6 @@ describe('shared/queue-metrics-builder', () => {
                 rateLimitCurrent: 50,
                 backpressureActive: 0,
             }),
-            clearMetrics: jest.fn(),
         };
 
         mockGlobals.config.get.mockImplementation((path) => {
@@ -73,7 +66,6 @@ describe('shared/queue-metrics-builder', () => {
         mockGlobals.udpQueueManagerUserActivity = mockQueueManager;
         mockGlobals.udpQueueManagerLogEvents = mockQueueManager;
         mockGlobals.auditEventsQueueManager = mockQueueManager;
-        mockUtils.isInfluxDbEnabled.mockReturnValue(true);
     });
 
     describe('QUEUE_METRIC_FIELDS', () => {
@@ -139,69 +131,82 @@ describe('shared/queue-metrics-builder', () => {
     });
 
     describe('prepareQueueMetricData', () => {
-        test('throws when queue type is unknown', async () => {
-            await expect(prepareQueueMetricData('unknown_queue', 'TEST PREFIX')).rejects.toThrow(
+        test('throws when queue type is unknown', () => {
+            expect(() => prepareQueueMetricData('unknown_queue', 'TEST PREFIX')).toThrow(
                 'Unknown queue type: unknown_queue'
             );
         });
 
-        test('returns null when feature is disabled', async () => {
+        test('returns null when feature is disabled', () => {
             mockGlobals.config.get.mockImplementation((path) => {
                 if (path.includes('enable')) return false;
                 return undefined;
             });
-            const result = await prepareQueueMetricData('user_events', 'TEST PREFIX');
-            expect(result).toBeNull();
-            expect(mockUtils.isInfluxDbEnabled).not.toHaveBeenCalled();
+            expect(prepareQueueMetricData('user_events', 'TEST PREFIX')).toBeNull();
         });
 
-        test('returns null when audit events config has no enable key', async () => {
+        test('returns null when audit events config has no enable key', () => {
             mockGlobals.config.has.mockReturnValue(false);
-            const result = await prepareQueueMetricData('audit_events', 'AUDIT TEST');
-            expect(result).toBeNull();
+            expect(prepareQueueMetricData('audit_events', 'AUDIT TEST')).toBeNull();
         });
 
-        test('warns and returns null when queue manager is not initialised', async () => {
+        test('warns and returns null when queue manager is not initialised', () => {
             mockGlobals.udpQueueManagerUserActivity = null;
-            const result = await prepareQueueMetricData('user_events', 'USER TEST');
-            expect(result).toBeNull();
+            expect(prepareQueueMetricData('user_events', 'USER TEST')).toBeNull();
             expect(mockGlobals.logger.warn).toHaveBeenCalledWith(
                 'USER TEST: Queue manager not initialized'
             );
         });
 
-        test('returns null when InfluxDB itself is disabled', async () => {
-            mockUtils.isInfluxDbEnabled.mockReturnValue(false);
-            const result = await prepareQueueMetricData('user_events', 'USER TEST');
-            expect(result).toBeNull();
-            expect(mockQueueManager.getMetrics).not.toHaveBeenCalled();
-        });
-
-        test('returns the prepared payload when everything is enabled', async () => {
-            const result = await prepareQueueMetricData('log_events', 'LOG TEST');
-            expect(result).not.toBeNull();
-            expect(result.config).toBe(QUEUE_TYPE_CONFIGS.log_events);
-            expect(result.queueManager).toBe(mockQueueManager);
-            expect(result.measurementName).toBe('queue_metrics_test');
-            expect(result.configTags).toEqual([{ name: 'env', value: 'unit' }]);
-            expect(result.metrics.queueSize).toBe(1);
-            expect(mockQueueManager.getMetrics).toHaveBeenCalledTimes(1);
-        });
-
-        test('leaves the counts of dropped audit events when nothing is to be written', async () => {
-            countDroppedEvents('influxdbRefused', 2);
-
-            mockUtils.isInfluxDbEnabled.mockReturnValue(false);
-            expect(await prepareQueueMetricData('audit_events', 'AUDIT TEST')).toBeNull();
-            mockUtils.isInfluxDbEnabled.mockReturnValue(true);
-            mockGlobals.config.get.mockImplementation((path) => {
-                if (path.includes('tags')) throw new Error('no tags');
-                return true;
+        test('returns what is needed to store the metrics, and takes none yet', () => {
+            const { queueManager, kind } = prepareQueueMetricData('log_events', 'LOG TEST');
+            const { measurementConfigPath, tagsConfigPath } = QUEUE_TYPE_CONFIGS.log_events;
+            expect(queueManager).toBe(mockQueueManager);
+            expect(kind).toEqual({
+                logPrefix: 'LOG TEST',
+                context: 'Log event queue metrics',
+                module: 'QUEUE_METRICS',
+                measurementSetting: measurementConfigPath,
+                tagsSetting: tagsConfigPath,
+                letGo: expect.any(Function),
             });
-            await expect(prepareQueueMetricData('audit_events', 'AUDIT TEST')).rejects.toThrow(
-                'no tags'
-            );
+            expect(mockQueueManager.takeMetrics).not.toHaveBeenCalled();
+        });
 
+        test('takes the metrics in the order and with the types of the fields', async () => {
+            const { take } = prepareQueueMetricData('log_events', 'LOG TEST');
+            const [{ queueType, fields }, ...rest] = await take();
+            expect(rest).toEqual([]);
+            expect(queueType).toBe('log_events');
+            expect(fields.map(({ name, type }) => ({ name, type }))).toEqual(
+                QUEUE_METRIC_FIELDS.map(({ name, type }) => ({ name, type }))
+            );
+            expect(fields[0]).toEqual({ name: 'queue_size', type: 'int', value: 1 });
+            expect(mockQueueManager.takeMetrics).toHaveBeenCalledTimes(1);
+        });
+
+        test('takes the counts of dropped audit events, and gives them back when let go', async () => {
+            countDroppedEvents('influxdbRefused', 2);
+            const { take, kind } = prepareQueueMetricData('audit_events', 'AUDIT TEST');
+            const [values] = await take();
+            expect(values.fields).toContainEqual({
+                name: 'events_dropped_influxdb_refused',
+                type: 'int',
+                value: 2,
+            });
+            expect(takeDroppedEvents().influxdbRefused).toBe(0);
+
+            // Those dropped since are not lost either
+            countDroppedEvents('influxdbRefused', 3);
+            kind.letGo(values);
+            expect(takeDroppedEvents().influxdbRefused).toBe(5);
+        });
+
+        test('leaves the counts of dropped audit events when another queue is stored', async () => {
+            countDroppedEvents('influxdbRefused', 2);
+            const { take, kind } = prepareQueueMetricData('user_events', 'USER TEST');
+            const [values] = await take();
+            kind.letGo(values);
             expect(takeDroppedEvents().influxdbRefused).toBe(2);
         });
     });

@@ -29,7 +29,7 @@ const mockGlobals = {
         has: jest.fn((path) => settings[path] !== undefined),
     },
     errorTracker: { incrementError: jest.fn() },
-    rejectedEvents: { getRejectedLogEvents: jest.fn() },
+    rejectedEvents: { takeRejectedEventCounts: jest.fn() },
     getErrorMessage: jest.fn((err) => err.message),
 };
 
@@ -46,6 +46,16 @@ jest.unstable_mockModule('../shared/utils.js', () => ({
     writeBatchToInfluxV1: keepPoints,
     writeBatchToInfluxV2: keepPoints,
     writeBatchToInfluxV3: keepPoints,
+}));
+
+// Only the points are looked at here
+jest.unstable_mockModule('../shared/keep-until-stored.js', () => ({
+    storeCounts: async (_owner, take, { makePoint, measurementSetting, tagsSetting }) => {
+        const { get } = mockGlobals.config;
+        for (const values of await take()) {
+            written.push(makePoint(values, get(measurementSetting), get(tagsSetting) ?? []));
+        }
+    },
 }));
 
 const { storeLogEventV1 } = await import('../v1/log-events.js');
@@ -111,7 +121,7 @@ describe.each([
         };
 
         test('are stored with every tag', async () => {
-            mockGlobals.rejectedEvents.getRejectedLogEvents.mockResolvedValue([rejected]);
+            mockGlobals.rejectedEvents.takeRejectedEventCounts.mockResolvedValue([rejected]);
 
             await storeRejectedEventCount();
 
@@ -125,7 +135,7 @@ describe.each([
             ['method', 'method'],
             ['objectType', 'object_type'],
         ])('are stored without the tag for an empty or missing %s', async (name, tag) => {
-            mockGlobals.rejectedEvents.getRejectedLogEvents.mockResolvedValue([
+            mockGlobals.rejectedEvents.takeRejectedEventCounts.mockResolvedValue([
                 { ...rejected, [name]: '' },
                 { ...rejected, [name]: undefined },
             ]);
@@ -142,7 +152,7 @@ describe.each([
         });
 
         test('are stored when there is no app ID, app name, method or object type', async () => {
-            mockGlobals.rejectedEvents.getRejectedLogEvents.mockResolvedValue([
+            mockGlobals.rejectedEvents.takeRejectedEventCounts.mockResolvedValue([
                 { source: 'qseow-qix-perf', appName: '', counter: 2, processTime: null },
             ]);
 

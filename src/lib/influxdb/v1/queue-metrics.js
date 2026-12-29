@@ -1,89 +1,47 @@
 import globals from '../../../globals.js';
-import { writeBatchToInfluxV1 } from '../shared/utils.js';
+import { storeCounts } from '../shared/keep-until-stored.js';
 import { prepareQueueMetricData } from '../shared/queue-metrics-builder.js';
 
 /**
- * Build an InfluxDB v1 point object from prepared queue metric data.
+ * Build an InfluxDB v1 point object from queue metrics.
  *
- * @param {object} data - Result of {@link prepareQueueMetricData}.
+ * @param {object} values - The queue type, and the fields. See {@link prepareQueueMetricData}.
+ * @param {string} measurementName - The measurement to write to
+ * @param {Array<{name: string, value: string}>} staticTags - Tags from the config file
  * @returns {object} Point shaped for the InfluxDB v1 client.
  */
-function buildPointV1(data) {
-    const { config, metrics, measurementName, configTags } = data;
+function buildPointV1(values, measurementName, staticTags) {
+    const { queueType, fields } = values;
+    const tags = { queue_type: queueType, host: globals.hostInfo.hostname };
+    for (const { name, value } of staticTags) tags[name] = value;
 
-    const fields = {};
-    for (const field of config.fields) {
-        fields[field.name] = metrics[field.source];
-    }
-
-    const point = {
+    return {
         measurement: measurementName,
-        tags: {
-            queue_type: config.queueTypeTag,
-            host: globals.hostInfo.hostname,
-        },
-        fields,
+        tags,
+        fields: Object.fromEntries(fields.map(({ name, value }) => [name, value])),
     };
-
-    // Add static tags from config file
-    if (configTags && configTags.length > 0) {
-        for (const item of configTags) {
-            point.tags[item.name] = item.value;
-        }
-    }
-
-    return point;
 }
 
 /**
  * Shared implementation for storing queue metrics to InfluxDB v1.
  *
+ * Metrics that cannot be stored are kept, and stored by a later call. See keep-until-stored.js.
+ *
  * @param {string} queueType - Queue type key (see `QUEUE_TYPE_CONFIGS`).
  * @param {string} logPrefix - Log message prefix for this queue type.
- * @param {string|null} errorTrackerCode - Error tracker code to increment
- *     when a write fails. When `null`, the error tracker is not touched. The
- *     batch writer does not count failures itself, so a failure is only
- *     counted if a code is given here.
  *
- * @returns {Promise<void>} Promise that resolves when the metrics have been
- *     written (or when the operation has been skipped).
- * @throws {Error} Re-throws any error raised while writing to InfluxDB.
+ * @returns {Promise<void>} Promise that resolves when the write has ended,
+ *     also when it failed (or when the operation has been skipped).
  */
-async function storeQueueMetricsV1(queueType, logPrefix, errorTrackerCode) {
-    let data;
-    try {
-        data = await prepareQueueMetricData(queueType, logPrefix);
-        if (!data) {
-            return;
-        }
+async function storeQueueMetricsV1(queueType, logPrefix) {
+    const data = prepareQueueMetricData(queueType, logPrefix);
+    if (!data) return;
 
-        const point = buildPointV1(data);
-
-        // Write with retry logic
-        await writeBatchToInfluxV1(
-            [point],
-            data.config.description,
-            '',
-            globals.config.get('Butler-SOS.influxdbConfig.maxBatchSize')
-        );
-
-        globals.logger.verbose(`${logPrefix}: Sent queue metrics data to InfluxDB`);
-
-        // Clear metrics after writing
-        await data.queueManager.clearMetrics();
-    } catch (err) {
-        data?.notWritten();
-        if (errorTrackerCode) {
-            await globals.errorTracker.incrementError(
-                errorTrackerCode,
-                '',
-                { module: 'QUEUE_METRICS' },
-                err
-            );
-        }
-        globals.logger.error(`${logPrefix}: Error saving data: ${globals.getErrorMessage(err)}`);
-        throw err;
-    }
+    await storeCounts(data.queueManager, data.take, {
+        ...data.kind,
+        version: 'v1',
+        makePoint: buildPointV1,
+    });
 }
 
 /**
@@ -94,11 +52,10 @@ async function storeQueueMetricsV1(queueType, logPrefix, errorTrackerCode) {
  * InfluxDB v1 for monitoring queue health, backpressure, dropped messages,
  * and processing performance.
  *
- * @returns {Promise<void>} Promise that resolves when data has been posted to InfluxDB
- * @throws {Error} Error if unable to write data to InfluxDB
+ * @returns {Promise<void>} Promise that resolves when the write has ended, also when it failed
  */
 export async function storeUserEventQueueMetricsV1() {
-    return storeQueueMetricsV1('user_events', 'USER EVENT QUEUE METRICS V1', 'INFLUXDB_V1_WRITE');
+    return storeQueueMetricsV1('user_events', 'USER EVENT QUEUE METRICS V1');
 }
 
 /**
@@ -109,11 +66,10 @@ export async function storeUserEventQueueMetricsV1() {
  * InfluxDB v1 for monitoring queue health, backpressure, dropped messages,
  * and processing performance.
  *
- * @returns {Promise<void>} Promise that resolves when data has been posted to InfluxDB
- * @throws {Error} Error if unable to write data to InfluxDB
+ * @returns {Promise<void>} Promise that resolves when the write has ended, also when it failed
  */
 export async function storeLogEventQueueMetricsV1() {
-    return storeQueueMetricsV1('log_events', 'LOG EVENT QUEUE METRICS V1', 'INFLUXDB_V1_WRITE');
+    return storeQueueMetricsV1('log_events', 'LOG EVENT QUEUE METRICS V1');
 }
 
 /**
@@ -124,9 +80,8 @@ export async function storeLogEventQueueMetricsV1() {
  * InfluxDB v1 for monitoring queue health, backpressure, dropped messages,
  * and processing performance.
  *
- * @returns {Promise<void>} Promise that resolves when data has been posted to InfluxDB
- * @throws {Error} Error if unable to write data to InfluxDB
+ * @returns {Promise<void>} Promise that resolves when the write has ended, also when it failed
  */
 export async function storeAuditEventQueueMetricsV1() {
-    return storeQueueMetricsV1('audit_events', 'AUDIT EVENT QUEUE METRICS V1', 'INFLUXDB_V1_WRITE');
+    return storeQueueMetricsV1('audit_events', 'AUDIT EVENT QUEUE METRICS V1');
 }

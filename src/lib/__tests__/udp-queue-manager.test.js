@@ -329,28 +329,49 @@ describe('UdpQueueManager', () => {
         });
     });
 
-    describe('clearMetrics', () => {
-        it('should reset all metrics', async () => {
-            // Generate some metrics
-            const processFunction = jest.fn().mockResolvedValue();
-            await queueManager.addToQueue(processFunction);
-            await queueManager.handleRateLimitDrop();
-            await queueManager.handleSizeDrop();
+    describe('takeMetrics', () => {
+        it('should give all metrics, and set them to zero', async () => {
+            const counted = {
+                messagesReceived: 100,
+                messagesQueued: 95,
+                messagesProcessed: 90,
+                messagesFailed: 2,
+                messagesDroppedTotal: 6,
+                messagesDroppedRateLimit: 1,
+                messagesDroppedQueueFull: 2,
+                messagesDroppedSize: 3,
+            };
+            Object.assign(queueManager.metrics, counted);
+            queueManager.processingTimeBuffer.add(4);
+            const before = await queueManager.getMetrics();
 
-            await queueManager.queue.onIdle();
+            const taken = await queueManager.takeMetrics();
+            expect(taken).toEqual(before);
+            expect(taken).toMatchObject({ ...counted, processingTimeMaxMs: 4 });
 
-            // Clear metrics
-            await queueManager.clearMetrics();
+            expect(await queueManager.getMetrics()).toEqual({
+                ...before,
+                ...Object.fromEntries(Object.keys(counted).map((name) => [name, 0])),
+                processingTimeAvgMs: 0,
+                processingTimeP95Ms: 0,
+                processingTimeMaxMs: 0,
+            });
+        });
 
-            const metrics = await queueManager.getMetrics();
-            expect(metrics.messagesReceived).toBe(0);
-            expect(metrics.messagesQueued).toBe(0);
-            expect(metrics.messagesProcessed).toBe(0);
-            expect(metrics.messagesFailed).toBe(0);
-            expect(metrics.messagesDroppedTotal).toBe(0);
-            expect(metrics.messagesDroppedRateLimit).toBe(0);
-            expect(metrics.messagesDroppedQueueFull).toBe(0);
-            expect(metrics.messagesDroppedSize).toBe(0);
+        it('should count each message once when messages arrive at the same time', async () => {
+            const taken = [];
+            const arriving = [];
+            for (let i = 0; i < 100; i++) {
+                arriving.push(queueManager.handleSizeDrop());
+                if (i % 10 === 0) taken.push(queueManager.takeMetrics());
+            }
+            await Promise.all(arriving);
+            taken.push(queueManager.takeMetrics());
+
+            const dropped = (await Promise.all(taken)).map(
+                (metrics) => metrics.messagesDroppedSize
+            );
+            expect(dropped.reduce((sum, count) => sum + count, 0)).toBe(100);
         });
     });
 
