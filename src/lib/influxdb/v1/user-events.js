@@ -1,5 +1,6 @@
 import globals from '../../../globals.js';
 import { getConfigArray } from '../../util/config-utils.js';
+import { cleanTags } from '../shared/event-tags.js';
 import {
     isInfluxDbEnabled,
     validateRequiredFields,
@@ -72,10 +73,10 @@ export async function storeUserEventV1(msg) {
         const datapoint = [
             {
                 measurement: 'user_events',
-                tags,
+                tags: cleanTags(tags),
                 fields: {
-                    userFull: tags.userFull,
-                    userId: tags.userId,
+                    userFull: `${msg.user_directory}\\${msg.user_id}`,
+                    userId: msg.user_id,
                 },
             },
         ];

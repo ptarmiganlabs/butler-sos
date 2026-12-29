@@ -1,6 +1,7 @@
 import { Point as Point3 } from '@influxdata/influxdb3-client';
 import globals from '../../../globals.js';
 import { getConfigArray } from '../../util/config-utils.js';
+import { cleanTagTextV3 } from '../shared/event-tags.js';
 import {
     isInfluxDbEnabled,
     sanitizeInfluxTagValue,
@@ -58,11 +59,11 @@ export async function postLogEventToInfluxdbV3(msg) {
             // NOTE: result_code and session_id use _field suffix to avoid conflict with the result_code tag,
             // and with the session_id tag of performance events
             point = new Point3('log_event')
-                .setTag('host', msg.host)
-                .setTag('level', msg.level)
+                .setTag('host', cleanTagTextV3(msg.host))
+                .setTag('level', cleanTagTextV3(msg.level))
                 .setTag('source', msg.source)
                 .setTag('log_row', msg.log_row)
-                .setTag('subsystem', msg.subsystem || 'n/a')
+                .setTag('subsystem', cleanTagTextV3(msg.subsystem || 'n/a'))
                 .setStringField('message', msg.message)
                 .setStringField('exception_message', msg.exception_message || '')
                 .setStringField('command', msg.command || '')
@@ -73,7 +74,8 @@ export async function postLogEventToInfluxdbV3(msg) {
                 .setStringField('raw_event', JSON.stringify(msg));
 
             // Conditional tags
-            if (msg?.user_full?.length > 0) point.setTag('user_full', msg.user_full);
+            if (msg?.user_full?.length > 0)
+                point.setTag('user_full', cleanTagTextV3(msg.user_full));
             if (msg?.user_directory?.length > 0)
                 point.setTag('user_directory', sanitizeInfluxTagValue(msg.user_directory));
             if (msg?.user_id?.length > 0)
@@ -95,11 +97,11 @@ export async function postLogEventToInfluxdbV3(msg) {
             // Proxy/Repository fields: message, exception_message, command, result_code_field, origin, context, raw_event
             // NOTE: result_code uses _field suffix to avoid conflict with result_code tag
             point = new Point3('log_event')
-                .setTag('host', msg.host)
-                .setTag('level', msg.level)
+                .setTag('host', cleanTagTextV3(msg.host))
+                .setTag('level', cleanTagTextV3(msg.level))
                 .setTag('source', msg.source)
                 .setTag('log_row', msg.log_row)
-                .setTag('subsystem', msg.subsystem || 'n/a')
+                .setTag('subsystem', cleanTagTextV3(msg.subsystem || 'n/a'))
                 .setStringField('message', msg.message)
                 .setStringField('exception_message', msg.exception_message || '')
                 .setStringField('command', msg.command || '')
@@ -109,7 +111,8 @@ export async function postLogEventToInfluxdbV3(msg) {
                 .setStringField('raw_event', JSON.stringify(msg));
 
             // Conditional tags
-            if (msg?.user_full?.length > 0) point.setTag('user_full', msg.user_full);
+            if (msg?.user_full?.length > 0)
+                point.setTag('user_full', cleanTagTextV3(msg.user_full));
             if (msg?.user_directory?.length > 0)
                 point.setTag('user_directory', sanitizeInfluxTagValue(msg.user_directory));
             if (msg?.user_id?.length > 0)
@@ -120,11 +123,11 @@ export async function postLogEventToInfluxdbV3(msg) {
             // Scheduler fields: message, exception_message, app_name_field, app_id_field, execution_id, raw_event
             // NOTE: app_name and app_id use _field suffix to avoid conflict with conditional tags
             point = new Point3('log_event')
-                .setTag('host', msg.host)
-                .setTag('level', msg.level)
+                .setTag('host', cleanTagTextV3(msg.host))
+                .setTag('level', cleanTagTextV3(msg.level))
                 .setTag('source', msg.source)
                 .setTag('log_row', msg.log_row)
-                .setTag('subsystem', msg.subsystem || 'n/a')
+                .setTag('subsystem', cleanTagTextV3(msg.subsystem || 'n/a'))
                 .setStringField('message', msg.message)
                 .setStringField('exception_message', msg.exception_message || '')
                 .setStringField('app_name_field', msg.app_name || '')
@@ -133,7 +136,8 @@ export async function postLogEventToInfluxdbV3(msg) {
                 .setStringField('raw_event', JSON.stringify(msg));
 
             // Conditional tags
-            if (msg?.user_full?.length > 0) point.setTag('user_full', msg.user_full);
+            if (msg?.user_full?.length > 0)
+                point.setTag('user_full', cleanTagTextV3(msg.user_full));
             if (msg?.user_directory?.length > 0)
                 point.setTag('user_directory', sanitizeInfluxTagValue(msg.user_directory));
             if (msg?.user_id?.length > 0)
@@ -182,7 +186,8 @@ export async function postLogEventToInfluxdbV3(msg) {
             point.setStringField('raw_event', cleanedRawEvent);
 
             // Conditional tags
-            if (msg?.user_full?.length > 0) point.setTag('user_full', msg.user_full);
+            if (msg?.user_full?.length > 0)
+                point.setTag('user_full', cleanTagTextV3(msg.user_full));
             if (msg?.user_directory?.length > 0)
                 point.setTag('user_directory', sanitizeInfluxTagValue(msg.user_directory));
             if (msg?.user_id?.length > 0)
@@ -200,13 +205,15 @@ export async function postLogEventToInfluxdbV3(msg) {
         // The msg.category array contains objects with properties 'name' and 'value'
         if (msg?.category?.length > 0) {
             msg.category.forEach((category) => {
-                point.setTag(category.name, sanitizeInfluxTagValue(category.value));
+                const name = cleanTagTextV3(category.name);
+                if (name) point.setTag(name, sanitizeInfluxTagValue(category.value));
             });
         }
 
         // Add custom tags from config file
         for (const item of getConfigArray(globals.config, 'Butler-SOS.logEvents.tags')) {
-            point.setTag(item.name, sanitizeInfluxTagValue(item.value));
+            const name = cleanTagTextV3(item.name);
+            if (name) point.setTag(name, sanitizeInfluxTagValue(item.value));
         }
 
         await writeBatchToInfluxV3(

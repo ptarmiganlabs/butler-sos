@@ -1,6 +1,7 @@
 import { Point as Point3 } from '@influxdata/influxdb3-client';
 import globals from '../../../globals.js';
 import { getConfigArray } from '../../util/config-utils.js';
+import { cleanTagTextV3 } from '../shared/event-tags.js';
 import {
     isInfluxDbEnabled,
     sanitizeInfluxTagValue,
@@ -49,7 +50,7 @@ export async function postUserEventToInfluxdbV3(msg) {
     const point = new Point3('user_events')
         .setTag('host', sanitizeInfluxTagValue(msg.host))
         .setTag('event_action', sanitizeInfluxTagValue(msg.command))
-        .setTag('userFull', `${msg.user_directory}\\${msg.user_id}`)
+        .setTag('userFull', cleanTagTextV3(`${msg.user_directory}\\${msg.user_id}`))
         .setTag('userDirectory', sanitizeInfluxTagValue(msg.user_directory))
         .setTag('userId', sanitizeInfluxTagValue(msg.user_id))
         .setTag('origin', sanitizeInfluxTagValue(msg.origin))
@@ -77,7 +78,8 @@ export async function postUserEventToInfluxdbV3(msg) {
 
     // Add custom tags from config file to payload
     for (const item of getConfigArray(globals.config, 'Butler-SOS.userEvents.tags')) {
-        point.setTag(sanitizeInfluxTagValue(item.name), sanitizeInfluxTagValue(item.value));
+        const name = sanitizeInfluxTagValue(item.name);
+        if (name) point.setTag(name, sanitizeInfluxTagValue(item.value));
     }
 
     globals.logger.silly(
