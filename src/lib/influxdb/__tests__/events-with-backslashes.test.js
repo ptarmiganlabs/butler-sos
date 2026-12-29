@@ -432,14 +432,18 @@ describe('InfluxDB 1, with the client that Butler SOS sets up', () => {
             [`${CATEGORISE}.ruleDefault.category`]: [{ name: 'default\\', value: 'other' }],
         };
 
-        // The client accepts only the tag names it is set up with here
+        await setUpClient();
+    });
+
+    /** Sets up the client with the tag names in the settings, the only ones it then accepts. */
+    async function setUpClient() {
         const databases = jest
             .spyOn(InfluxDB1.prototype, 'getDatabaseNames')
             .mockResolvedValue(['database']);
         await initInfluxDBClient(mockGlobals);
         databases.mockRestore();
         mockGlobals.influx._pool.discard = async ({ body }) => keepLines(body);
-    });
+    }
 
     test.each([
         ['a tag in the configuration file', undefined, {}],
@@ -456,6 +460,27 @@ describe('InfluxDB 1, with the client that Butler SOS sets up', () => {
         const stored = readTags(lines[0]).tags;
         expect(stored).toMatchObject({ host: 'srv1', site: 'LAB', env: 'PROD', ...tags });
         expect(Object.keys(stored).filter((name) => name.endsWith('\\'))).toStrictEqual([]);
+    });
+
+    // The configuration file can have such names when Butler SOS is told not to check it
+    describe.each([[2024], [undefined]])('with the name %p, which is not a text', (name) => {
+        const entry = { name, value: 'x' };
+
+        test.each([
+            ['a tag', LOG_TAGS, [entry], undefined],
+            ['a category of a rule', `${CATEGORISE}.rules`, [{ category: [entry] }], [entry]],
+            ['a default category', `${CATEGORISE}.ruleDefault.category`, [entry], [entry]],
+        ])('for %s, stores the event', async (_, path, value, category) => {
+            settings[LOG_TAGS] = [];
+            settings[path] = value;
+            await setUpClient();
+
+            await storeLogEventV1({ ...event, category });
+
+            expect(mockGlobals.logger.error).not.toHaveBeenCalled();
+            expect(lines).toHaveLength(1);
+            expect(readTags(lines[0]).tags).toMatchObject({ host: 'srv1', [name]: 'x' });
+        });
     });
 
     test('still refuses a name that is not in the configuration file', async () => {

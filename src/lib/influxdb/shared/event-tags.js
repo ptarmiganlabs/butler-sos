@@ -11,13 +11,17 @@
 /**
  * Removes the backslashes that a text ends with.
  *
+ * Anything but a text is returned as it is. A name in the configuration file can be a number, or be
+ * missing, when Butler SOS is told not to check that file.
+ *
  * Also used for the list of tag names that the InfluxDB 1 client accepts. It has to hold the names as
  * cleanTags() returns them, as the client refuses an event that has any other tag.
  *
- * @param {string} text - The text
- * @returns {string} The text without backslashes at its end
+ * @param {unknown} text - The text, or any other value
+ * @returns {unknown} The text without backslashes at its end, or the other value
  */
 export function withoutTrailingBackslashes(text) {
+    if (typeof text !== 'string') return text;
     let end = text.length;
     while (text[end - 1] === '\\') end--;
     return text.slice(0, end);
@@ -41,7 +45,7 @@ export function cleanTags(tags) {
         Object.entries(tags)
             .map(([name, value]) => [
                 withoutTrailingBackslashes(name),
-                typeof value === 'string' ? withoutTrailingBackslashes(value) : value,
+                withoutTrailingBackslashes(value),
             ])
             .filter(
                 ([name, value]) =>
@@ -56,9 +60,8 @@ export function cleanTags(tags) {
  * InfluxDB 3 also refuses an event that has a backslash right before a space or a comma in a tag, so
  * those are removed too. All others stay, such as the one in "LAB\goran".
  *
- * @param {string} [text] - The name or value
- * @returns {string|undefined} The text without those backslashes. Anything but a text is returned as
- *     it is.
+ * @param {unknown} text - The name or value
+ * @returns {unknown} The text without those backslashes. Anything but a text is returned as it is.
  */
 export function cleanTagTextV3(text) {
     // The lookbehind makes each run of backslashes be tried once, from its start

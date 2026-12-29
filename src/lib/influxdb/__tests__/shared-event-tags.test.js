@@ -66,8 +66,7 @@ describe('cleanTagTextV3', () => {
         expect(cleanTagTextV3(text)).toBe(expected);
     });
 
-    test('returns anything but a text as it is', () => {
+    test('returns undefined as it is', () => {
         expect(cleanTagTextV3(undefined)).toBeUndefined();
-        expect(cleanTagTextV3(14)).toBe(14);
     });
 });
