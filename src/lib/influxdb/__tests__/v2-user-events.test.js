@@ -51,12 +51,6 @@ const mockUtils = {
 
 jest.unstable_mockModule('../shared/utils.js', () => mockUtils);
 
-const mockV2Utils = {
-    applyInfluxTags: jest.fn(),
-};
-
-jest.unstable_mockModule('../v2/utils.js', () => mockV2Utils);
-
 describe('v2/user-events', () => {
     let storeUserEventV2, globals, utils, Point;
 
@@ -146,9 +140,7 @@ describe('v2/user-events', () => {
         expect(mockPoint.stringField).toHaveBeenCalledWith('userId', 'john.doe');
         expect(mockPoint.stringField).toHaveBeenCalledWith('appId_field', 'app-123');
         expect(mockPoint.stringField).toHaveBeenCalledWith('appName_field', 'Sales Dashboard');
-        expect(mockV2Utils.applyInfluxTags).toHaveBeenCalledWith(mockPoint, [
-            { name: 'env', value: 'prod' },
-        ]);
+        expect(mockPoint.tag).toHaveBeenCalledWith('env', 'prod');
         expect(utils.writeToInfluxWithRetry).toHaveBeenCalled();
         expect(utils.writePointsToInfluxV2).toHaveBeenCalled();
         expect(utils.stampPointsOnce).toHaveBeenCalledWith([mockPoint], 'v2');

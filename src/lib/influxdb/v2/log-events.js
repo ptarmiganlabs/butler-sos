@@ -1,8 +1,8 @@
 import { Point } from '@influxdata/influxdb-client';
 import globals from '../../../globals.js';
 import { getConfigArray } from '../../util/config-utils.js';
+import { cleanTags } from '../shared/event-tags.js';
 import { isInfluxDbEnabled, writeBatchToInfluxV2 } from '../shared/utils.js';
-import { applyInfluxTags } from './utils.js';
 
 /**
  * Store log event to InfluxDB v2
@@ -83,14 +83,18 @@ export async function storeLogEventV2(msg) {
 
         let point;
 
+        // The tags that all sources have
+        const tags = {
+            host: msg.host,
+            level: msg.level,
+            source: msg.source,
+            log_row: msg.log_row,
+            subsystem: msg.subsystem,
+        };
+
         // Process each source type
         if (msg.source === 'qseow-engine') {
             point = new Point('log_event')
-                .tag('host', msg.host)
-                .tag('level', msg.level)
-                .tag('source', msg.source)
-                .tag('log_row', msg.log_row)
-                .tag('subsystem', msg.subsystem)
                 .stringField('message', msg.message)
                 .stringField('exception_message', msg.exception_message || '')
                 .stringField('command', msg.command || '')
@@ -101,24 +105,19 @@ export async function storeLogEventV2(msg) {
                 .stringField('raw_event', JSON.stringify(msg));
 
             // Conditional tags
-            if (msg?.user_full?.length > 0) point.tag('user_full', msg.user_full);
-            if (msg?.user_directory?.length > 0) point.tag('user_directory', msg.user_directory);
-            if (msg?.user_id?.length > 0) point.tag('user_id', msg.user_id);
-            if (msg?.result_code?.length > 0) point.tag('result_code', msg.result_code);
-            if (msg?.windows_user?.length > 0) point.tag('windows_user', msg.windows_user);
-            if (msg?.task_id?.length > 0) point.tag('task_id', msg.task_id);
-            if (msg?.task_name?.length > 0) point.tag('task_name', msg.task_name);
-            if (msg?.app_id?.length > 0) point.tag('app_id', msg.app_id);
-            if (msg?.app_name?.length > 0) point.tag('app_name', msg.app_name);
+            if (msg?.user_full?.length > 0) tags.user_full = msg.user_full;
+            if (msg?.user_directory?.length > 0) tags.user_directory = msg.user_directory;
+            if (msg?.user_id?.length > 0) tags.user_id = msg.user_id;
+            if (msg?.result_code?.length > 0) tags.result_code = msg.result_code;
+            if (msg?.windows_user?.length > 0) tags.windows_user = msg.windows_user;
+            if (msg?.task_id?.length > 0) tags.task_id = msg.task_id;
+            if (msg?.task_name?.length > 0) tags.task_name = msg.task_name;
+            if (msg?.app_id?.length > 0) tags.app_id = msg.app_id;
+            if (msg?.app_name?.length > 0) tags.app_name = msg.app_name;
             if (msg?.engine_exe_version?.length > 0)
-                point.tag('engine_exe_version', msg.engine_exe_version);
+                tags.engine_exe_version = msg.engine_exe_version;
         } else if (msg.source === 'qseow-proxy' || msg.source === 'qseow-repository') {
             point = new Point('log_event')
-                .tag('host', msg.host)
-                .tag('level', msg.level)
-                .tag('source', msg.source)
-                .tag('log_row', msg.log_row)
-                .tag('subsystem', msg.subsystem)
                 .stringField('message', msg.message)
                 .stringField('exception_message', msg.exception_message || '')
                 .stringField('command', msg.command || '')
@@ -128,17 +127,12 @@ export async function storeLogEventV2(msg) {
                 .stringField('raw_event', JSON.stringify(msg));
 
             // Conditional tags
-            if (msg?.user_full?.length > 0) point.tag('user_full', msg.user_full);
-            if (msg?.user_directory?.length > 0) point.tag('user_directory', msg.user_directory);
-            if (msg?.user_id?.length > 0) point.tag('user_id', msg.user_id);
-            if (msg?.result_code?.length > 0) point.tag('result_code', msg.result_code);
+            if (msg?.user_full?.length > 0) tags.user_full = msg.user_full;
+            if (msg?.user_directory?.length > 0) tags.user_directory = msg.user_directory;
+            if (msg?.user_id?.length > 0) tags.user_id = msg.user_id;
+            if (msg?.result_code?.length > 0) tags.result_code = msg.result_code;
         } else if (msg.source === 'qseow-scheduler') {
             point = new Point('log_event')
-                .tag('host', msg.host)
-                .tag('level', msg.level)
-                .tag('source', msg.source)
-                .tag('log_row', msg.log_row)
-                .tag('subsystem', msg.subsystem)
                 .stringField('message', msg.message)
                 .stringField('exception_message', msg.exception_message || '')
                 .stringField('app_name', msg.app_name || '')
@@ -147,23 +141,13 @@ export async function storeLogEventV2(msg) {
                 .stringField('raw_event', JSON.stringify(msg));
 
             // Conditional tags
-            if (msg?.user_full?.length > 0) point.tag('user_full', msg.user_full);
-            if (msg?.user_directory?.length > 0) point.tag('user_directory', msg.user_directory);
-            if (msg?.user_id?.length > 0) point.tag('user_id', msg.user_id);
-            if (msg?.task_id?.length > 0) point.tag('task_id', msg.task_id);
-            if (msg?.task_name?.length > 0) point.tag('task_name', msg.task_name);
+            if (msg?.user_full?.length > 0) tags.user_full = msg.user_full;
+            if (msg?.user_directory?.length > 0) tags.user_directory = msg.user_directory;
+            if (msg?.user_id?.length > 0) tags.user_id = msg.user_id;
+            if (msg?.task_id?.length > 0) tags.task_id = msg.task_id;
+            if (msg?.task_name?.length > 0) tags.task_name = msg.task_name;
         } else if (msg.source === 'qseow-qix-perf') {
             point = new Point('log_event')
-                .tag('host', msg.host)
-                .tag('level', msg.level)
-                .tag('source', msg.source)
-                .tag('log_row', msg.log_row)
-                .tag('subsystem', msg.subsystem)
-                .tag('method', msg.method)
-                .tag('object_type', msg.object_type)
-                .tag('proxy_session_id', msg.proxy_session_id)
-                .tag('session_id', msg.session_id)
-                .tag('event_activity_source', msg.event_activity_source)
                 .stringField('app_id', msg.app_id || '')
                 .stringField('handle', msg.handle || '')
                 .stringField('raw_event', JSON.stringify(msg));
@@ -185,25 +169,34 @@ export async function storeLogEventV2(msg) {
                 if (Number.isSafeInteger(value)) point.intField(name, value);
             }
 
+            tags.method = msg.method;
+            tags.object_type = msg.object_type;
+            tags.proxy_session_id = msg.proxy_session_id;
+            tags.session_id = msg.session_id;
+            tags.event_activity_source = msg.event_activity_source;
+
             // Conditional tags
-            if (msg?.user_full?.length > 0) point.tag('user_full', msg.user_full);
-            if (msg?.user_directory?.length > 0) point.tag('user_directory', msg.user_directory);
-            if (msg?.user_id?.length > 0) point.tag('user_id', msg.user_id);
-            if (msg?.app_id?.length > 0) point.tag('app_id', msg.app_id);
-            if (msg?.app_name?.length > 0) point.tag('app_name', msg.app_name);
-            if (msg?.object_id?.length > 0) point.tag('object_id', msg.object_id);
+            if (msg?.user_full?.length > 0) tags.user_full = msg.user_full;
+            if (msg?.user_directory?.length > 0) tags.user_directory = msg.user_directory;
+            if (msg?.user_id?.length > 0) tags.user_id = msg.user_id;
+            if (msg?.app_id?.length > 0) tags.app_id = msg.app_id;
+            if (msg?.app_name?.length > 0) tags.app_name = msg.app_name;
+            if (msg?.object_id?.length > 0) tags.object_id = msg.object_id;
         }
 
         // Add log event categories to tags if available
         if (msg?.category?.length > 0) {
             msg.category.forEach((category) => {
-                point.tag(category.name, category.value);
+                tags[category.name] = category.value;
             });
         }
 
         // Add custom tags from config file
-        const configTags = getConfigArray(globals.config, 'Butler-SOS.logEvents.tags');
-        applyInfluxTags(point, configTags);
+        for (const { name, value } of getConfigArray(globals.config, 'Butler-SOS.logEvents.tags')) {
+            if (name && value !== undefined && value !== null) tags[name] = String(value);
+        }
+
+        for (const [name, value] of Object.entries(cleanTags(tags))) point.tag(name, value);
 
         globals.logger.silly(`LOG EVENT V2: Influxdb datapoint: ${JSON.stringify(point, null, 2)}`);
 

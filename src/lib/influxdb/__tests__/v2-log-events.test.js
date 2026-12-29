@@ -41,12 +41,6 @@ const mockUtils = {
 
 jest.unstable_mockModule('../shared/utils.js', () => mockUtils);
 
-const mockV2Utils = {
-    applyInfluxTags: jest.fn(),
-};
-
-jest.unstable_mockModule('../v2/utils.js', () => mockV2Utils);
-
 describe('v2/log-events', () => {
     let storeLogEventV2, globals, utils, Point;
 
@@ -291,9 +285,7 @@ describe('v2/log-events', () => {
 
         await storeLogEventV2(msg);
 
-        expect(mockV2Utils.applyInfluxTags).toHaveBeenCalledWith(mockPoint, [
-            { name: 'env', value: 'prod' },
-        ]);
+        expect(mockPoint.tag).toHaveBeenCalledWith('env', 'prod');
     });
 
     test('should handle all log levels', async () => {

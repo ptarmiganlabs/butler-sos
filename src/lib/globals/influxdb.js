@@ -7,6 +7,7 @@ import {
 } from '@influxdata/influxdb3-client';
 import { getServerTags } from '../servertags.js';
 import { getConfigArray } from '../util/config-utils.js';
+import { withoutTrailingBackslashes } from '../influxdb/shared/event-tags.js';
 
 /**
  * Initializes the InfluxDB client based on configuration settings.
@@ -68,7 +69,7 @@ export async function initInfluxDBClient(settings) {
             )}`
         );
 
-        tagValuesLogEvent.push(entry.name);
+        tagValuesLogEvent.push(withoutTrailingBackslashes(entry.name));
     });
 
     // Add tags for log events categories, if enabled and configured
@@ -83,7 +84,7 @@ export async function initInfluxDBClient(settings) {
         // required and non-nullable.
         getConfigArray(settings.config, 'Butler-SOS.logEvents.categorise.rules').forEach((rule) => {
             rule.category.forEach((category) => {
-                tagValuesLogEvent.push(category.name);
+                tagValuesLogEvent.push(withoutTrailingBackslashes(category.name));
             });
         });
 
@@ -96,7 +97,7 @@ export async function initInfluxDBClient(settings) {
                 settings.config,
                 'Butler-SOS.logEvents.categorise.ruleDefault.category'
             ).forEach((category) => {
-                tagValuesLogEvent.push(category.name);
+                tagValuesLogEvent.push(withoutTrailingBackslashes(category.name));
             });
         }
     }

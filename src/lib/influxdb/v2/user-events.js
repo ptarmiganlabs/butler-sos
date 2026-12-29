@@ -1,6 +1,7 @@
 import { Point } from '@influxdata/influxdb-client';
 import globals from '../../../globals.js';
 import { getConfigArray } from '../../util/config-utils.js';
+import { cleanTags } from '../shared/event-tags.js';
 import {
     isInfluxDbEnabled,
     validateRequiredFields,
@@ -8,7 +9,6 @@ import {
     stampPointsOnce,
     writePointsToInfluxV2,
 } from '../shared/utils.js';
-import { applyInfluxTags } from './utils.js';
 
 /**
  * Store user event to InfluxDB v2
@@ -59,34 +59,43 @@ export async function storeUserEventV2(msg) {
 
         // Create point using v2 Point class
         const point = new Point('user_events')
-            .tag('host', msg.host)
-            .tag('event_action', msg.command)
-            .tag('userFull', `${msg.user_directory}\\${msg.user_id}`)
-            .tag('userDirectory', msg.user_directory)
-            .tag('userId', msg.user_id)
-            .tag('origin', msg.origin)
             .stringField('userFull', `${msg.user_directory}\\${msg.user_id}`)
             .stringField('userId', msg.user_id);
 
+        const tags = {
+            host: msg.host,
+            event_action: msg.command,
+            userFull: `${msg.user_directory}\\${msg.user_id}`,
+            userDirectory: msg.user_directory,
+            userId: msg.user_id,
+            origin: msg.origin,
+        };
+
         // Add app id and name to tags and fields if available
         if (msg?.appId) {
-            point.tag('appId', msg.appId);
+            tags.appId = msg.appId;
             point.stringField('appId_field', msg.appId);
         }
         if (msg?.appName) {
-            point.tag('appName', msg.appName);
+            tags.appName = msg.appName;
             point.stringField('appName_field', msg.appName);
         }
 
         // Add user agent info to tags if available
-        if (msg?.ua?.browser?.name) point.tag('uaBrowserName', msg?.ua?.browser?.name);
-        if (msg?.ua?.browser?.major) point.tag('uaBrowserMajorVersion', msg?.ua?.browser?.major);
-        if (msg?.ua?.os?.name) point.tag('uaOsName', msg?.ua?.os?.name);
-        if (msg?.ua?.os?.version) point.tag('uaOsVersion', msg?.ua?.os?.version);
+        if (msg?.ua?.browser?.name) tags.uaBrowserName = msg?.ua?.browser?.name;
+        if (msg?.ua?.browser?.major) tags.uaBrowserMajorVersion = msg?.ua?.browser?.major;
+        if (msg?.ua?.os?.name) tags.uaOsName = msg?.ua?.os?.name;
+        if (msg?.ua?.os?.version) tags.uaOsVersion = msg?.ua?.os?.version;
 
         // Add custom tags from config file
-        const configTags = getConfigArray(globals.config, 'Butler-SOS.userEvents.tags');
-        applyInfluxTags(point, configTags);
+        for (const { name, value } of getConfigArray(
+            globals.config,
+            'Butler-SOS.userEvents.tags'
+        )) {
+            if (name && value !== undefined && value !== null) tags[name] = String(value);
+        }
+
+        for (const [name, value] of Object.entries(cleanTags(tags))) point.tag(name, value);
 
         globals.logger.silly(
             `USER EVENT V2: Influxdb datapoint: ${JSON.stringify(point, null, 2)}`
