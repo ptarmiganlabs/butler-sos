@@ -91,30 +91,12 @@ export async function processQixPerfEvent(msg) {
             'LOG EVENT: Qix performance monitoring is disabled in the configuration. Skipping event.'
         );
 
-        // Is logging of event counts enabled?
-        if (globals.config.get('Butler-SOS.qlikSenseEvents.eventCount.enable') === true) {
-            // Get source, host and subsystem if they exist, otherwise set to 'Unknown'
-            let source = 'Unknown';
-            let host = 'Unknown';
-            let subsystem = 'Unknown';
-
-            if (msg.length > 0) {
-                source = msg[0].toLowerCase().replace('/', '').replace('/', '');
-            }
-            if (msg.length > 5) {
-                host = msg[5];
-            }
-            if (msg.length > 6) {
-                subsystem = msg[6];
-            }
-
-            // Increase counter for log events when detailed monitoring is disabled
-            await globals.udpEvents.addLogEvent({
-                source: source,
-                host: host,
-                subsystem: subsystem,
-            });
-        }
+        // Count the event also when detailed monitoring is disabled, if log events are counted
+        await globals.udpEvents?.addLogEvent({
+            source: 'qseow-qix-perf',
+            host: msg[5],
+            subsystem: msg[6],
+        });
 
         return null;
     }
@@ -155,8 +137,6 @@ export async function processQixPerfEvent(msg) {
 
         if (eventApp?.name) {
             eventAppName = eventApp.name;
-        } else {
-            eventAppName = '';
         }
     }
 
@@ -191,24 +171,22 @@ export async function processQixPerfEvent(msg) {
             'LOG EVENT: Qix performance event does not match filters in the configuration. Skipping event.'
         );
 
-        // Is logging of rejected performance log events enabled?
+        // Count the event, if rejected performance events are tracked. Counting rejected events is a
+        // setting of its own, and there are no counters when it is off.
         if (
-            globals.config.get('Butler-SOS.logEvents.enginePerformanceMonitor.enable') === true &&
+            globals.rejectedEvents &&
             globals.config.get(
                 'Butler-SOS.logEvents.enginePerformanceMonitor.trackRejectedEvents.enable'
             ) === true
         ) {
-            // Increase counter for rejected performance log events
-            (async () => {
-                await globals.rejectedEvents.addRejectedLogEvent({
-                    source: 'qseow-qix-perf',
-                    appId: eventAppId,
-                    appName: eventAppName,
-                    method: eventMethod,
-                    objectType: eventObjectType,
-                    processTime: readTime(msg[TIME_PARTS.process_time]),
-                });
-            })();
+            await globals.rejectedEvents.addRejectedLogEvent({
+                source: 'qseow-qix-perf',
+                appId: eventAppId,
+                appName: eventAppName,
+                method: eventMethod,
+                objectType: eventObjectType,
+                processTime: readTime(msg[TIME_PARTS.process_time]),
+            });
         }
 
         return null;

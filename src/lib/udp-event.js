@@ -2,12 +2,155 @@ import { Mutex } from 'async-mutex';
 
 import globals from '../globals.js';
 import { storeRejectedEventCountInfluxDB, storeEventCountInfluxDB } from './influxdb/index.js';
+import { sanitizeField } from './udp-queue-manager.js';
 
 /** The timer that stores event counts, if it is running. */
 let eventCountTimer = null;
 
 /** The write of event counts under way, if there is one. */
 let eventCountWrite = null;
+
+/**
+ * How many different counters there can be, until the counts are next stored, and for which events.
+ * This bounds the memory they take, and how much is written at a time.
+ *
+ * What Qlik Sense sends stays far below 10,000 of a kind. Log events from sources that Butler SOS does
+ * not know have a limit of their own, so that a sender that is not Qlik Sense can't take the room of
+ * real events.
+ */
+const LIMITS = {
+    log: { max: 10_000, events: 'log events' },
+    unknownSource: { max: 100, events: 'log events from unknown sources' },
+    user: { max: 10_000, events: 'user events' },
+    rejected: { max: 10_000, events: 'rejected events' },
+};
+
+/** What the events past a limit are counted as. */
+const OTHER = 'Other';
+
+/**
+ * A text to count an event by. It has no control characters, and is not longer than where the event
+ * itself is stored.
+ *
+ * It doesn't end in a backslash either, by itself or because it was cut there. InfluxDB takes such a
+ * backslash as part of what follows the tag, and then refuses the count, or stores it under another
+ * value.
+ *
+ * @param {string} [text] - The text as it arrived
+ * @param {number} maxLength - Its greatest length
+ * @returns {string} The text to count by. Empty when there is none.
+ */
+function countableText(text, maxLength) {
+    const clean = sanitizeField(text, maxLength);
+    let end = clean.length;
+    while (clean[end - 1] === '\\') end -= 1;
+    return clean.slice(0, end);
+}
+
+/**
+ * What a log or user event is counted by: its source, host and subsystem, each as a text that can be
+ * stored as a tag in InfluxDB.
+ *
+ * @param {object} event - The event, with the texts as they arrived
+ * @param {string} [event.source] - Its source
+ * @param {string} [event.host] - Its host
+ * @param {string} [event.subsystem] - Its subsystem, or for a user event its origin
+ * @returns {{source: string, host: string, subsystem: string}} The texts to count by. "Unknown" for one
+ *     that is missing or empty.
+ */
+function countedBy({ source, host, subsystem }) {
+    return {
+        source: countableText(source, 100) || 'Unknown',
+        host: countableText(host, 100) || 'Unknown',
+        subsystem: countableText(subsystem, 200) || 'Unknown',
+    };
+}
+
+/**
+ * The counters for one kind of event: one for each different set of values, up to a limit. Events past
+ * the limit are counted together, so that the total is right whatever arrives.
+ */
+class EventCounters {
+    /** The counters, by their values. */
+    #counters = new Map();
+
+    /** How many counters have been made under each limit. */
+    #made = new Map();
+
+    /** The limits that have been reached. */
+    #reached = new Set();
+
+    /**
+     * Creates a set of counters, without any counter in it.
+     *
+     * @param {(limit: {max: number, events: string}) => void} onLimitReached - Called the first time an
+     *     event is past a limit
+     */
+    constructor(onLimitReached) {
+        this.onLimitReached = onLimitReached;
+    }
+
+    /**
+     * Counts an event.
+     *
+     * @param {object} values - What to count the event by. Always name them in the same order.
+     * @param {object} otherValues - What to count it by when it is past the limit
+     * @param {{max: number, events: string}} limit - The limit, and which events it is for
+     * @returns {object} The event's counter: its values, and the new count in `counter`
+     */
+    count(values, otherValues, limit) {
+        let key = JSON.stringify(Object.values(values));
+
+        if (!this.#counters.has(key)) {
+            const made = this.#made.get(limit) ?? 0;
+            if (made < limit.max) {
+                this.#made.set(limit, made + 1);
+                this.#add(key, values);
+            } else {
+                if (!this.#reached.has(limit)) {
+                    this.#reached.add(limit);
+                    this.onLimitReached(limit);
+                }
+                key = JSON.stringify(Object.values(otherValues));
+                if (!this.#counters.has(key)) {
+                    this.#add(key, otherValues);
+                }
+            }
+        }
+
+        const counter = this.#counters.get(key);
+        counter.counter += 1;
+        return counter;
+    }
+
+    /**
+     * Adds a counter.
+     *
+     * The values are copied from the key. A text cut out of a message keeps the whole message in
+     * memory, up to 64 kB for each counter, for as long as the text itself is kept.
+     *
+     * @param {string} key - The key of the counter
+     * @param {object} values - Its values
+     * @returns {void}
+     */
+    #add(key, values) {
+        const copies = JSON.parse(key);
+        const names = Object.keys(values);
+        this.#counters.set(key, {
+            ...Object.fromEntries(names.map((name, i) => [name, copies[i]])),
+            counter: 0,
+        });
+    }
+
+    /**
+     * The counters there are.
+     *
+     * @returns {object[]} Each counter's values, with its count in `counter`
+     */
+    list() {
+        return [...this.#counters.values()];
+    }
+}
 
 /**
  * Class for tracking counts of UDP events received from Qlik Sense.
@@ -21,85 +164,62 @@ export class UdpEvents {
     /**
      * Creates a new UdpEvents instance.
      *
-     * @param {object} logger - Logger instance with error, debug, info, and verbose methods
+     * @param {object} logger - Logger instance with error, warn, debug, info, and verbose methods
      */
     constructor(logger) {
         this.logger = logger;
 
-        // Array of objects with log events
-        // Each object has properties:
-        // - source: string
-        // - subsystem: string
-        // - counter: integer
-        this.logEvents = [];
+        // Counters of log events and user events, by source, host and subsystem
+        this.logEvents = this.#newCounters();
+        this.userEvents = this.#newCounters();
 
-        // Array of objects with user events
-        // Each object has properties:
-        // - source: string
-        // - counter: integer
-        this.userEvents = [];
+        // Counters of rejected log events, by source, and for performance events also by app, method
+        // and object type
+        this.rejectedLogEvents = this.#newCounters();
 
-        // Array of objects with rejected log events
-        // Each object has a counter and dimension properties to track app IDs, methods and object types
-        this.rejectedLogEvents = [];
-
-        // Mutexes for synchronizing access to the arrays
+        // Mutexes for synchronizing access to the counters
         this.logMutex = new Mutex();
         this.userMutex = new Mutex();
         this.rejectedLogMutex = new Mutex();
     }
 
     /**
-     * Adds a log event to the tracking.
+     * Makes a set of counters that warns once when it reaches a limit.
      *
-     * @param {object} event - The log event to add
-     * @param {string} event.source - The source of the event
-     * @param {string} event.host - The host where the event originated
-     * @param {string} event.subsystem - The subsystem that generated the event
+     * @returns {EventCounters} The counters
+     */
+    #newCounters() {
+        return new EventCounters(({ max, events }) => {
+            this.logger.warn(
+                `EVENT COUNTS: There are more than ${max} different combinations to count for ${events}. The rest are counted together as "${OTHER}", until the counts have been stored.`
+            );
+        });
+    }
+
+    /**
+     * Counts a log event.
+     *
+     * @param {object} event - The log event to add. A value that is missing or empty is counted as
+     *     "Unknown".
+     * @param {string} [event.source] - The source of the event
+     * @param {string} [event.host] - The host where the event originated
+     * @param {string} [event.subsystem] - The subsystem that generated the event
+     * @param {object} [options] - Options
+     * @param {boolean} [options.unknownSource] - Set when the source is not one that Butler SOS knows
      * @returns {Promise<void>}
      */
-    async addLogEvent(event) {
-        // Ensure the passed event is an object with properties:
-        // - source: string
-        // - host: string
-        // - subsystem: string
-        if (!event.source || !event.subsystem || !event.host) {
-            this.logger.error(
-                `LOG EVENT TRACKER: Log event object must have properties "source", "subsystem" and "host": ${JSON.stringify(
-                    event
-                )}`
-            );
-            return;
-        }
-
+    async addLogEvent(event, { unknownSource = false } = {}) {
         const release = await this.logMutex.acquire();
 
         try {
-            const found = this.logEvents.find((element) => {
-                return (
-                    element.source === event.source &&
-                    element.subsystem === event.subsystem &&
-                    element.host === event.host
-                );
-            });
-
-            if (found) {
-                found.counter += 1;
-                this.logger.debug(
-                    `LOG EVENT TRACKER: Adding another log event: ${JSON.stringify(event)}, new counter value: ${found.counter}`
-                );
-            } else {
-                this.logger.debug(
-                    `LOG EVENT TRACKER: Adding first log event: ${JSON.stringify(event)}`
-                );
-
-                this.logEvents.push({
-                    source: event.source,
-                    host: event.host,
-                    subsystem: event.subsystem,
-                    counter: 1,
-                });
-            }
+            const { counter, ...counted } = this.logEvents.count(
+                countedBy(event),
+                { source: OTHER, host: OTHER, subsystem: OTHER },
+                unknownSource ? LIMITS.unknownSource : LIMITS.log
+            );
+            this.logger.debug(
+                `LOG EVENT TRACKER: Counted log event: ${JSON.stringify(counted)}, new counter value: ${counter}`
+            );
         } finally {
             release();
         }
@@ -114,7 +234,7 @@ export class UdpEvents {
         const release = await this.logMutex.acquire();
 
         try {
-            this.logEvents = [];
+            this.logEvents = this.#newCounters();
 
             this.logger.debug('LOG EVENT TRACKER: Cleared all log events');
         } finally {
@@ -131,7 +251,7 @@ export class UdpEvents {
         const release = await this.rejectedLogMutex.acquire();
 
         try {
-            this.rejectedLogEvents = [];
+            this.rejectedLogEvents = this.#newCounters();
 
             this.logger.debug('REJECTED EVENT: Cleared all rejected events');
         } finally {
@@ -148,7 +268,7 @@ export class UdpEvents {
         const release = await this.userMutex.acquire();
 
         try {
-            this.userEvents = [];
+            this.userEvents = this.#newCounters();
 
             this.logger.debug('USER EVENT TRACKER: Cleared all user events');
         } finally {
@@ -157,56 +277,27 @@ export class UdpEvents {
     }
 
     /**
-     * Adds a user event to the tracking.
+     * Counts a user event.
      *
-     * @param {object} event - The user event to add
-     * @param {string} event.source - The source of the event
-     * @param {string} event.host - The host where the event originated
-     * @param {string} event.subsystem - The subsystem that generated the event
+     * @param {object} event - The user event to add. A value that is missing or empty is counted as
+     *     "Unknown".
+     * @param {string} [event.source] - The source of the event
+     * @param {string} [event.host] - The host where the event originated
+     * @param {string} [event.subsystem] - The origin of the event
      * @returns {Promise<void>}
      */
     async addUserEvent(event) {
-        // Ensure the passed event is an object with properties:
-        // - source: string
-        // - host: string
-        // - subsystem: string
-        if (!event.source || !event.subsystem || !event.host) {
-            this.logger.error(
-                `USER EVENT TRACKER: User event object must have properties "source", "subsystem" and "host": ${JSON.stringify(
-                    event
-                )}`
-            );
-            return;
-        }
-
         const release = await this.userMutex.acquire();
 
         try {
-            const found = this.userEvents.find((element) => {
-                return (
-                    element.source === event.source &&
-                    element.subsystem === event.subsystem &&
-                    element.host === event.host
-                );
-            });
-
-            if (found) {
-                found.counter += 1;
-                this.logger.debug(
-                    `USER EVENT TRACKER: Adding another user event: ${JSON.stringify(event)}, new counter value: ${found.counter}`
-                );
-            } else {
-                this.logger.debug(
-                    `USER EVENT TRACKER: Adding first user event: ${JSON.stringify(event)}`
-                );
-
-                this.userEvents.push({
-                    source: event.source,
-                    host: event.host,
-                    subsystem: event.subsystem,
-                    counter: 1,
-                });
-            }
+            const { counter, ...counted } = this.userEvents.count(
+                countedBy(event),
+                { source: OTHER, host: OTHER, subsystem: OTHER },
+                LIMITS.user
+            );
+            this.logger.debug(
+                `USER EVENT TRACKER: Counted user event: ${JSON.stringify(counted)}, new counter value: ${counter}`
+            );
         } finally {
             release();
         }
@@ -221,7 +312,7 @@ export class UdpEvents {
         const release = await this.logMutex.acquire();
 
         try {
-            return this.logEvents;
+            return this.logEvents.list();
         } finally {
             release();
         }
@@ -235,7 +326,7 @@ export class UdpEvents {
     async getRejectedLogEvents() {
         const release = await this.rejectedLogMutex.acquire();
         try {
-            return this.rejectedLogEvents;
+            return this.rejectedLogEvents.list();
         } finally {
             release();
         }
@@ -250,7 +341,7 @@ export class UdpEvents {
         const release = await this.userMutex.acquire();
 
         try {
-            return this.userEvents;
+            return this.userEvents.list();
         } finally {
             release();
         }
@@ -274,14 +365,6 @@ export class UdpEvents {
      * @returns {Promise<void>}
      */
     async addRejectedLogEvent(event) {
-        // Ensure the passed event is an object with properties:
-        // - source: string
-        //
-        // Pertformance log events also have these properties:
-        // - appId: string
-        // - method: string)
-        // - objectType: string)
-        // - processTime: float)
         if (!event.source) {
             this.logger.error(
                 `REJECTED EVENT: Log event object must have property "source": ${JSON.stringify(
@@ -291,79 +374,45 @@ export class UdpEvents {
             return;
         }
 
+        const isPerfEvent = event.source === 'qseow-qix-perf';
         const release = await this.rejectedLogMutex.acquire();
-        // Is this a performance log event?
-        if (event.source === 'qseow-qix-perf') {
-            const hasProcessTime = Number.isFinite(event.processTime);
 
-            try {
-                const found = this.rejectedLogEvents.find((element) => {
-                    return (
-                        element.source === event.source &&
-                        element.appId === event.appId &&
-                        element.appName === event.appName &&
-                        element.method === event.method &&
-                        element.objectType === event.objectType
-                    );
-                });
+        try {
+            // The source is set by Butler SOS, not by the sender, so it stays also past the limit. The
+            // other values can be empty, and are then left out where they are stored.
+            const source = event.source;
+            const counted = isPerfEvent
+                ? this.rejectedLogEvents.count(
+                      {
+                          source,
+                          appId: countableText(event.appId, 100),
+                          appName: countableText(event.appName, 200),
+                          method: countableText(event.method, 100),
+                          objectType: countableText(event.objectType, 100),
+                      },
+                      { source, appId: OTHER, appName: OTHER, method: OTHER, objectType: OTHER },
+                      LIMITS.rejected
+                  )
+                : this.rejectedLogEvents.count({ source }, { source }, LIMITS.rejected);
 
-                if (found) {
-                    found.counter += 1;
-                    if (hasProcessTime) {
-                        found.processTime = (found.processTime ?? 0) + event.processTime;
-                    }
-                    this.logger.debug(
-                        `REJECTED EVENT: Adding another log event: ${JSON.stringify(event)}, new counter value: ${found.counter}`
-                    );
-                } else {
-                    this.logger.debug(
-                        `REJECTED EVENT: Adding first log event: ${JSON.stringify(event)}`
-                    );
-
-                    this.rejectedLogEvents.push({
-                        source: event.source,
-                        appId: event.appId,
-                        appName: event.appName,
-                        method: event.method,
-                        objectType: event.objectType,
-                        counter: 1,
-                        // Null until there is a number to sum, so that no time is not taken for 0 ms
-                        processTime: hasProcessTime ? event.processTime : null,
-                    });
+            if (isPerfEvent) {
+                // Null until there is a number to sum, so that no time is not taken for 0 ms
+                counted.processTime ??= null;
+                if (Number.isFinite(event.processTime)) {
+                    counted.processTime = (counted.processTime ?? 0) + event.processTime;
                 }
-            } finally {
-                release();
             }
-        } else {
-            try {
-                const found = this.rejectedLogEvents.find((element) => {
-                    return element.source === event.source;
-                });
 
-                if (found) {
-                    found.counter += 1;
-                    this.logger.debug(
-                        `REJECTED EVENT: Adding another log event: ${JSON.stringify(event)}, new counter value: ${found.counter}`
-                    );
-                } else {
-                    this.logger.debug(
-                        `REJECTED EVENT: Adding first log event: ${JSON.stringify(event)}`
-                    );
-
-                    this.rejectedLogEvents.push({
-                        source: event.source,
-                        counter: 1,
-                    });
-                }
-            } finally {
-                release();
-            }
+            this.logger.debug(`REJECTED EVENT: Counted log event: ${JSON.stringify(counted)}`);
+        } finally {
+            release();
         }
     }
 }
 
 /**
- * Sets up periodic storage of UDP events statistics to InfluxDB.
+ * Sets up periodic storage of UDP events statistics to InfluxDB, if any events are counted. Event
+ * counts and rejected event counts are turned on by a setting each, and either is enough.
  *
  * This function creates a timer that periodically:
  * 1. Stores event counts (log and user events) to InfluxDB
@@ -374,16 +423,20 @@ export class UdpEvents {
  * @returns {number|undefined} The interval ID if the timer was set up, or undefined if disabled
  */
 export function setupUdpEventsStorage(callbackForTest) {
-    // Is storing event counts to InfluxDB enabled?
-    if (
-        globals.config.get('Butler-SOS.influxdbConfig.enable') !== true ||
-        globals.config.get('Butler-SOS.qlikSenseEvents.influxdb.enable') !== true
-    ) {
+    // There are only counters for what is counted and can be stored
+    const stored = [
+        globals.udpEvents && 'event counts',
+        globals.rejectedEvents && 'rejected event counts',
+    ].filter(Boolean);
+
+    if (stored.length === 0) {
         globals.logger.info(
             'EVENT COUNTS: Feature is disabled in config file. Skipping setup of timer for storing event counts to InfluxDB'
         );
         return;
     } else {
+        globals.logger.info(`EVENT COUNTS: Storing ${stored.join(' and ')} in InfluxDB`);
+
         // A timer set up twice must not leave the first one running unseen.
         clearInterval(eventCountTimer);
 
@@ -422,11 +475,17 @@ async function writeEventCounts() {
     }
 
     eventCountWrite = (async () => {
+        // Each kind of count is turned on by a setting of its own, and has no counters when it is off
+
         // Store log and user event counts
-        await storeEventCountInfluxDB();
+        if (globals.udpEvents) {
+            await storeEventCountInfluxDB();
+        }
 
         // Store rejected event counts
-        await storeRejectedEventCountInfluxDB();
+        if (globals.rejectedEvents) {
+            await storeRejectedEventCountInfluxDB();
+        }
 
         // Clear event counts
         globals.logger.debug('clearing event counters');

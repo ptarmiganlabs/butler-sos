@@ -132,19 +132,37 @@ export function initUdp(settings, { keepErrorTracker = false } = {}) {
     }
 
     // ------------------------------------
-    // Track user events and log event counts
-    if (settings.config.get('Butler-SOS.qlikSenseEvents.eventCount.enable') === true) {
-        settings.udpEvents = new UdpEvents(settings.logger);
-    } else {
-        settings.udpEvents = null;
-    }
+    // Count events, if the counts can be stored: nothing else reads them, or clears them. Without
+    // counters no event is counted, and no timer is started to store the counts.
+    /**
+     * Whether a setting is on.
+     *
+     * @param {string} setting - The setting, as a dotted path
+     * @returns {boolean} True when it is on
+     */
+    const isOn = (setting) => settings.config.get(setting) === true;
+    const storeCounts = [
+        'Butler-SOS.influxdbConfig.enable',
+        'Butler-SOS.qlikSenseEvents.influxdb.enable',
+    ];
+    const countEvents = [...storeCounts, 'Butler-SOS.qlikSenseEvents.eventCount.enable'];
+    const countRejected = [...storeCounts, 'Butler-SOS.qlikSenseEvents.rejectedEventCount.enable'];
 
-    // ------------------------------------
-    // Track rejected user and log events
-    if (settings.config.get('Butler-SOS.qlikSenseEvents.rejectedEventCount.enable') === true) {
-        settings.rejectedEvents = new UdpEvents(settings.logger);
-    } else {
-        settings.rejectedEvents = null;
+    // User events and log events
+    settings.udpEvents = countEvents.every(isOn) ? new UdpEvents(settings.logger) : null;
+
+    // Rejected log events
+    settings.rejectedEvents = countRejected.every(isOn) ? new UdpEvents(settings.logger) : null;
+
+    // Rejected performance events are counted with the other rejected events, so tracking them does
+    // nothing on its own. Say so once here, rather than for every event.
+    const perfMonitor = 'Butler-SOS.logEvents.enginePerformanceMonitor';
+    const trackRejected = `${perfMonitor}.trackRejectedEvents.enable`;
+    if (!settings.rejectedEvents && isOn(`${perfMonitor}.enable`) && isOn(trackRejected)) {
+        const off = countRejected.filter((setting) => !isOn(setting));
+        settings.logger.warn(
+            `CONFIG: Rejected performance events are not counted. ${trackRejected} is on, but also needs ${off.join(' and ')} to be on.`
+        );
     }
 
     // ------------------------------------

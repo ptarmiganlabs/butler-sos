@@ -1,4 +1,4 @@
-import { jest, describe, test, expect, beforeEach } from '@jest/globals';
+import { jest, describe, test, expect, beforeEach, afterEach } from '@jest/globals';
 
 const settings = {
     'Butler-SOS.logEvents.enginePerformanceMonitor.enable': true,
@@ -172,5 +172,92 @@ describe('processQixPerfEvent: numbers that are not numbers', () => {
             objectType: 'barchart',
             processTime,
         });
+    });
+});
+
+describe('processQixPerfEvent: counting events that are not kept', () => {
+    const TRACKING = 'Butler-SOS.logEvents.enginePerformanceMonitor.trackRejectedEvents.enable';
+    const MONITOR = 'Butler-SOS.logEvents.enginePerformanceMonitor.enable';
+    const { rejectedEvents } = mockGlobals;
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        processAllAppsFilters.mockReturnValue(false);
+        mockGlobals.udpEvents = { addLogEvent: jest.fn() };
+    });
+
+    afterEach(() => {
+        mockGlobals.rejectedEvents = rejectedEvents;
+        settings[TRACKING] = true;
+        settings[MONITOR] = true;
+    });
+
+    test('does nothing with a rejected event when there is no counter for it', async () => {
+        mockGlobals.rejectedEvents = null;
+
+        await expect(processQixPerfEvent(perfEvent())).resolves.toBeNull();
+    });
+
+    test('does not count a rejected event when tracking is off', async () => {
+        settings[TRACKING] = false;
+
+        await processQixPerfEvent(perfEvent());
+
+        expect(rejectedEvents.addRejectedLogEvent).not.toHaveBeenCalled();
+    });
+
+    test('is done only once the rejected event has been counted, and passes on a failure', async () => {
+        rejectedEvents.addRejectedLogEvent.mockRejectedValueOnce(new Error('could not count'));
+
+        await expect(processQixPerfEvent(perfEvent())).rejects.toThrow('could not count');
+    });
+
+    test('with performance monitoring off, counts an event by its host and subsystem', async () => {
+        settings[MONITOR] = false;
+
+        await expect(processQixPerfEvent(perfEvent())).resolves.toBeNull();
+
+        expect(mockGlobals.udpEvents.addLogEvent.mock.calls).toEqual([
+            [
+                {
+                    source: 'qseow-qix-perf',
+                    host: 'sense1',
+                    subsystem: 'QixPerformance.Engine.Engine',
+                },
+            ],
+        ]);
+    });
+
+    test('with performance monitoring off, does nothing when events are not counted', async () => {
+        settings[MONITOR] = false;
+        mockGlobals.udpEvents = null;
+
+        await expect(processQixPerfEvent(perfEvent())).resolves.toBeNull();
+    });
+});
+
+describe('processQixPerfEvent: looking up the app name', () => {
+    const LOOKUP = 'Butler-SOS.logEvents.enginePerformanceMonitor.appNameLookup.enable';
+
+    beforeEach(() => {
+        processAllAppsFilters.mockReturnValue(true);
+        settings[LOOKUP] = true;
+    });
+
+    afterEach(() => {
+        settings[LOOKUP] = false;
+        mockGlobals.appNames = [];
+    });
+
+    test.each([
+        ['the name of a known app', [{ id: APP_ID, name: 'Sales' }], 'Sales'],
+        ['no name for an app that is not known', [{ id: 'another app', name: 'Sales' }], ''],
+        ['no name for an app that has none', [{ id: APP_ID }], ''],
+    ])('gives %s', async (_, appNames, expected) => {
+        mockGlobals.appNames = appNames;
+
+        const event = await processQixPerfEvent(perfEvent());
+
+        expect(event.app_name).toBe(expected);
     });
 });

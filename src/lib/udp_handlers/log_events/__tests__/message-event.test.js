@@ -218,18 +218,18 @@ describe('messageEventHandler', () => {
             expect.stringContaining('First 25 chars: "/unknown/;1;2;3;4;5;6;7;8"')
         );
         expect(globals.udpEvents.addLogEvent).toHaveBeenCalledWith(
-            expect.objectContaining({ source: 'unknown' })
+            expect.objectContaining({ source: 'unknown' }),
+            { unknownSource: true }
         );
     });
 
     test('should always warn on unknown source even when eventCount is disabled', async () => {
-        globals.config.get.mockImplementation((path) => {
-            if (path === 'Butler-SOS.qlikSenseEvents.eventCount.enable') return false;
-            return true;
-        });
+        const { udpEvents } = globals;
+        globals.udpEvents = null;
 
         const msg = Buffer.from('/unknown/;1;2;3;4;5;6;7;8;9;10;11;12;13;14;15;16;17;18');
         await messageEventHandler(msg, {});
+        globals.udpEvents = udpEvents;
 
         expect(globals.logger.warn).toHaveBeenCalledWith(
             expect.stringContaining('Log event source not recognized or not enabled')
@@ -237,8 +237,42 @@ describe('messageEventHandler', () => {
         expect(globals.logger.warn).toHaveBeenCalledWith(
             expect.stringContaining('First 25 chars: "/unknown/;1;2;3;4;5;6;7;8"')
         );
-        expect(globals.udpEvents.addLogEvent).not.toHaveBeenCalled();
+        expect(udpEvents.addLogEvent).not.toHaveBeenCalled();
+        expect(globals.errorTracker.incrementError).not.toHaveBeenCalled();
     });
+
+    test.each(['engine', 'proxy', 'repository', 'scheduler', 'qix-perf'])(
+        'should count an event from the %s source by host and subsystem when the source is turned off',
+        async (source) => {
+            globals.config.get.mockImplementation(() => false);
+
+            const msg = Buffer.from(
+                `/qseow-${source}/;4711;20211109T153726.028+0200;2021-11-09 15:37:26,028;WARN;host1;sub1;user1;text`
+            );
+            await messageEventHandler(msg, {});
+
+            expect(globals.udpEvents.addLogEvent.mock.calls).toEqual([
+                [
+                    { source: `qseow-${source}`, host: 'host1', subsystem: 'sub1' },
+                    { unknownSource: false },
+                ],
+            ]);
+        }
+    );
+
+    test.each(['/unknown/', '/constructor/'])(
+        'should count an event from the source %s as one from an unknown source',
+        async (source) => {
+            await messageEventHandler(Buffer.from(`${source};host1;2;3;4;origin1;6`), {});
+
+            expect(globals.udpEvents.addLogEvent.mock.calls).toEqual([
+                [
+                    { source: source.replaceAll('/', ''), host: 'host1', subsystem: 'origin1' },
+                    { unknownSource: true },
+                ],
+            ]);
+        }
+    );
 
     test('should sanitize control characters in the warn preview', async () => {
         // Raw bytes include control chars (\x01, \x07) that should be stripped from the preview
