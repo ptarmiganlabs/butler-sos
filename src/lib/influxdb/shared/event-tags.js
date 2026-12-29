@@ -49,3 +49,18 @@ export function cleanTags(tags) {
             )
     );
 }
+
+/**
+ * Makes the name or the value of a tag safe to store in InfluxDB 3.
+ *
+ * InfluxDB 3 also refuses an event that has a backslash right before a space or a comma in a tag, so
+ * those are removed too. All others stay, such as the one in "LAB\goran".
+ *
+ * @param {string} [text] - The name or value
+ * @returns {string|undefined} The text without those backslashes. Anything but a text is returned as
+ *     it is.
+ */
+export function cleanTagTextV3(text) {
+    // The lookbehind makes each run of backslashes be tried once, from its start
+    return typeof text === 'string' ? text.replace(/(?<!\\)\\+(?=[ ,]|$)/g, '') : text;
+}

@@ -1,5 +1,5 @@
 import { describe, test, expect } from '@jest/globals';
-import { cleanTags } from '../shared/event-tags.js';
+import { cleanTags, cleanTagTextV3 } from '../shared/event-tags.js';
 
 describe('cleanTags', () => {
     test.each([
@@ -45,5 +45,29 @@ describe('cleanTags', () => {
         const tags = { host: 'srv\\', level: '' };
         cleanTags(tags);
         expect(tags).toStrictEqual({ host: 'srv\\', level: '' });
+    });
+});
+
+describe('cleanTagTextV3', () => {
+    test.each([
+        ['one backslash at the end', 'srv\\', 'srv'],
+        ['several backslashes at the end', 'srv\\\\\\', 'srv'],
+        ['a space and a backslash at the end', 'srv \\', 'srv '],
+        ['only backslashes', '\\\\', ''],
+        ['a backslash inside it', 'LAB\\goran', 'LAB\\goran'],
+        ['several backslashes inside it', 'a\\\\b', 'a\\\\b'],
+        ['a backslash before a space', 'a\\ b', 'a b'],
+        ['a backslash before a comma', 'a\\,b', 'a,b'],
+        ['several backslashes before a space', 'a\\\\\\ b', 'a b'],
+        ['a backslash before an equals sign', 'a\\=b', 'a\\=b'],
+        ['backslashes in many places', '\\a\\ \\,b\\c\\', '\\a ,b\\c'],
+        ['no backslash', '<Unknown> x', '<Unknown> x'],
+    ])('with %s', (_, text, expected) => {
+        expect(cleanTagTextV3(text)).toBe(expected);
+    });
+
+    test('returns anything but a text as it is', () => {
+        expect(cleanTagTextV3(undefined)).toBeUndefined();
+        expect(cleanTagTextV3(14)).toBe(14);
     });
 });

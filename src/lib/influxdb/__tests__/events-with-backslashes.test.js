@@ -2,10 +2,11 @@ import { jest, describe, test, expect, beforeEach } from '@jest/globals';
 import { InfluxDB as InfluxDB1 } from 'influx';
 
 /**
- * Log events and user events with backslashes in their texts, in InfluxDB 1 and 2.
+ * Log events and user events with backslashes in their texts, in InfluxDB 1, 2 and 3.
  *
  * InfluxDB reads a backslash at the end of a tag as an escape of the character that ends the tag, and
- * then refuses the event.
+ * then refuses the event or stores it with the wrong tags. InfluxDB 3 also refuses a tag with a
+ * backslash right before a space or a comma.
  *
  * The writers, the shared code and the clients are the real ones. Only the network is replaced. The
  * lines that would be sent are read here as InfluxDB reads them.
@@ -35,6 +36,8 @@ const { storeLogEventV1 } = await import('../v1/log-events.js');
 const { storeUserEventV1 } = await import('../v1/user-events.js');
 const { storeLogEventV2 } = await import('../v2/log-events.js');
 const { storeUserEventV2 } = await import('../v2/user-events.js');
+const { postLogEventToInfluxdbV3 } = await import('../v3/log-events.js');
+const { postUserEventToInfluxdbV3 } = await import('../v3/user-events.js');
 const { initInfluxDBClient } = await import('../../globals/influxdb.js');
 
 const keepLines = (text) => lines.push(...text.split('\n'));
@@ -50,6 +53,7 @@ const CLIENTS = {
             close: async () => {},
         }),
     },
+    3: { write: async (text) => keepLines(text) },
 };
 
 /**
@@ -69,6 +73,37 @@ function readTags(line) {
         return pair;
     });
     return { tags: Object.fromEntries(pairs), rest: rest.join(' ') };
+}
+
+/**
+ * Splits the start of a line into measurement and tags, as InfluxDB 3 does: it also reads two
+ * backslashes as one, and refuses a name or value that then ends in a backslash.
+ *
+ * @param {string} line - The line
+ * @returns {{tags: object, rest: string}} The tags by name, and what comes after them
+ */
+function readTagsV3(line) {
+    let at = 0;
+    const readUntil = (ends) => {
+        let text = '';
+        while (at < line.length && !ends.includes(line[at])) {
+            if (line[at] === '\\' && /^[\\ ,=]/.test(line.slice(at + 1))) at++;
+            text += line[at++];
+        }
+        if (text === '' || text.endsWith('\\')) {
+            throw new Error(`may not be empty or end with a backslash: ${line}`);
+        }
+        return text;
+    };
+    readUntil([',', ' ']);
+    const tags = {};
+    while (line[at] === ',') {
+        at++;
+        const name = readUntil(['=']);
+        at++;
+        tags[name] = readUntil([',', ' ']);
+    }
+    return { tags, rest: line.slice(at + 1) };
 }
 
 /**
@@ -159,17 +194,21 @@ const EVENTS = {
     },
 };
 
-/** Texts, with what InfluxDB stores as a tag. */
+/**
+ * Texts, with what InfluxDB 1 and 2 store as a tag, what InfluxDB 3 stores, and the full name that
+ * InfluxDB 3 stores for the user "goran" in a directory with that text. It reads two backslashes in a
+ * row as one.
+ */
 const TEXTS = [
-    ['srv\\', 'srv'],
-    ['srv\\\\', 'srv'],
-    ['srv \\', 'srv '],
-    ['srv,\\', 'srv,'],
-    ['\\', undefined],
-    ['a\\ b', 'a\\ b'],
-    ['a\\,b', 'a\\,b'],
-    ['LAB\\goran', 'LAB\\goran'],
-    ['srv', 'srv'],
+    ['srv\\', 'srv', 'srv', 'srv\\goran'],
+    ['srv\\\\', 'srv', 'srv', 'srv\\\\goran'],
+    ['srv \\', 'srv ', 'srv ', 'srv \\goran'],
+    ['srv,\\', 'srv,', 'srv,', 'srv,\\goran'],
+    ['\\', undefined, undefined, '\\goran'],
+    ['a\\ b', 'a\\ b', 'a b', 'a b\\goran'],
+    ['a\\,b', 'a\\,b', 'a,b', 'a,b\\goran'],
+    ['LAB\\goran', 'LAB\\goran', 'LAB\\goran', 'LAB\\goran\\goran'],
+    ['srv', 'srv', 'srv', 'srv\\goran'],
 ];
 
 /**
@@ -184,6 +223,7 @@ const withValue = (tags) =>
 describe.each([
     [1, storeLogEventV1, storeUserEventV1],
     [2, storeLogEventV2, storeUserEventV2],
+    [3, postLogEventToInfluxdbV3, postUserEventToInfluxdbV3],
 ])('InfluxDB %i', (version, storeLogEvent, storeUserEvent) => {
     beforeEach(() => {
         jest.clearAllMocks();
@@ -195,6 +235,7 @@ describe.each([
             'Butler-SOS.influxdbConfig.maxBatchSize': 1000,
             'Butler-SOS.influxdbConfig.v2Config.org': 'org',
             'Butler-SOS.influxdbConfig.v2Config.bucket': 'bucket',
+            'Butler-SOS.influxdbConfig.v3Config.database': 'database',
         };
     });
 
@@ -210,13 +251,20 @@ describe.each([
         await (kind === 'user event' ? storeUserEvent : storeLogEvent)(event);
         expect(mockGlobals.logger.error).not.toHaveBeenCalled();
         expect(lines).toHaveLength(1);
-        const { tags, rest } = readTags(lines[0]);
+        const { tags, rest } = version === 3 ? readTagsV3(lines[0]) : readTags(lines[0]);
         return { tags, fields: readTextFields(rest) };
     }
 
     describe.each(Object.keys(EVENTS))('%s', (kind) => {
         const { event, texts, tagNames = {} } = EVENTS[kind];
         const names = texts.split(/\s+/);
+        // InfluxDB 3 gets the other tags without any backslashes
+        const keptInV3 =
+            kind === 'qseow-qix-perf'
+                ? ['user_full']
+                : ['host', 'level', 'subsystem', 'user_full', 'userFull'].filter(
+                      (name) => kind !== 'user event' || name === 'userFull'
+                  );
 
         test('has all of its tags', async () => {
             // Every text and number of a log event is a tag, but for these two
@@ -234,36 +282,44 @@ describe.each([
             expect(Object.keys(tags).toSorted()).toStrictEqual(expected.toSorted());
         });
 
-        test.each(TEXTS)('with the text %j in one of its tags', async (text, tag) => {
-            const { tags: before } = await stored(kind, event);
+        test.each(TEXTS)(
+            'with the text %j in one of its tags',
+            async (text, tag, tagV3, fullV3) => {
+                const { tags: before } = await stored(kind, event);
+                const value = version === 3 ? tagV3 : tag;
 
-            for (const name of names) {
-                const tagName = tagNames[name] ?? name;
-                const changed = { ...event, [name]: text };
-                const expected = { ...before, [tagName]: tag };
-                if (kind === 'user event' && name === 'user_directory') {
-                    expected.userFull = `${text}\\goran`;
-                }
-                if (kind === 'user event' && name === 'user_id') {
-                    // Only the directory is left when the user ID is nothing but backslashes
-                    expected.userFull = tag === undefined ? 'LAB' : `LAB\\${tag}`;
-                }
+                for (const name of names) {
+                    const tagName = tagNames[name] ?? name;
+                    const changed = { ...event, [name]: text };
+                    const expected = { ...before, [tagName]: value };
+                    if (version === 3 && !keptInV3.includes(tagName)) {
+                        expected[tagName] = text.replaceAll('\\', '') || undefined;
+                    }
+                    if (kind === 'user event' && name === 'user_directory') {
+                        expected.userFull = version === 3 ? fullV3 : `${text}\\goran`;
+                    }
+                    if (kind === 'user event' && name === 'user_id') {
+                        // Only the directory is left when the user ID is nothing but backslashes
+                        expected.userFull = value === undefined ? 'LAB' : `LAB\\${value}`;
+                    }
 
-                const { tags, fields } = await stored(kind, changed);
+                    const { tags, fields } = await stored(kind, changed);
 
-                expect(tags).toStrictEqual(withValue(expected));
-                if (kind === 'user event') {
-                    // Fields keep the text as it came
-                    expect(fields).toMatchObject({
-                        userFull: `${changed.user_directory}\\${changed.user_id}`,
-                        userId: changed.user_id,
-                        [`appName${version === 1 ? '' : '_field'}`]: changed.appName,
-                    });
-                } else {
-                    expect(JSON.parse(fields.raw_event)).toStrictEqual(changed);
+                    expect(tags).toStrictEqual(withValue(expected));
+                    if (kind === 'user event') {
+                        // Fields keep the text as it came
+                        const suffix = version === 3 ? '_field' : '';
+                        expect(fields).toMatchObject({
+                            [`userFull${suffix}`]: `${changed.user_directory}\\${changed.user_id}`,
+                            [`userId${suffix}`]: changed.user_id,
+                            [`appName${version === 1 ? '' : '_field'}`]: changed.appName,
+                        });
+                    } else {
+                        expect(JSON.parse(fields.raw_event)).toStrictEqual(changed);
+                    }
                 }
             }
-        });
+        );
 
         test('with a backslash at the end of all its tags', async () => {
             const { tags: before } = await stored(kind, event);
@@ -272,7 +328,8 @@ describe.each([
                 ...Object.fromEntries(names.map((name) => [name, `${event[name]}\\`])),
             };
             const expected = { ...before };
-            if (kind === 'user event') expected.userFull = 'LAB\\\\goran';
+            if (kind === 'user event')
+                expected.userFull = version === 3 ? 'LAB\\goran' : 'LAB\\\\goran';
 
             expect((await stored(kind, changed)).tags).toStrictEqual(expected);
         });
@@ -290,7 +347,7 @@ describe.each([
             expect((await stored(kind, event)).tags).toStrictEqual({
                 ...before,
                 env: 'PROD',
-                site: 'LAB\\north',
+                site: version === 3 ? 'LABnorth' : 'LAB\\north',
                 path: 'C:',
             });
         });
@@ -330,7 +387,7 @@ describe.each([
                 ...before,
                 cause: 'disk',
                 disk: 'C:',
-                share: 'srv\\data',
+                share: version === 3 ? 'srvdata' : 'srv\\data',
             });
         });
 
