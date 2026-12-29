@@ -72,8 +72,6 @@ A **point** is one row in InfluxDB, here the count for one host and subsystem.
 If the refusal can have to do with something else, such as a token that has expired or a database that is
 missing, Butler SOS keeps the counts. They are stored once you have corrected it.
 
----
-
 InfluxDB 1 can also store a write but leave out some of it, for example because a limit in its own
 configuration has been reached. Those counts are lost too, and the log has a line like this:
 
