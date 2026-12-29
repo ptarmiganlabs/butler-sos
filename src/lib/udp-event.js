@@ -2,13 +2,11 @@ import { Mutex } from 'async-mutex';
 
 import globals from '../globals.js';
 import { storeRejectedEventCountInfluxDB, storeEventCountInfluxDB } from './influxdb/index.js';
+import { beginLastWrite, lostAtLastWrite } from './influxdb/shared/keep-until-stored.js';
 import { sanitizeField } from './udp-queue-manager.js';
 
 /** The timer that stores event counts, if it is running. */
 let eventCountTimer = null;
-
-/** The write of event counts under way, if there is one. */
-let eventCountWrite = null;
 
 /**
  * How many different counters there can be, until the counts are next stored, and for which events.
@@ -197,6 +195,47 @@ export class UdpEvents {
     }
 
     /**
+     * Takes out the counters of one kind of event, which are then counted from zero. In one step, so that
+     * no event is counted in between.
+     *
+     * @param {Mutex} mutex - The mutex of the counters
+     * @param {'logEvents'|'userEvents'|'rejectedLogEvents'} name - Which counters
+     * @returns {Promise<object[]>} Each counter's values, with its count in `counter`
+     */
+    #take(mutex, name) {
+        return mutex.runExclusive(() => {
+            const counters = this[name].list();
+            this[name] = this.#newCounters();
+            return counters;
+        });
+    }
+
+    /**
+     * Takes out the counts of log events and user events, which are then counted from zero.
+     *
+     * @returns {Promise<Array<{eventType: 'log'|'user', source: string, host: string, subsystem: string, counter: number}>>} The counts
+     */
+    async takeEventCounts() {
+        const [logEvents, userEvents] = await Promise.all([
+            this.#take(this.logMutex, 'logEvents'),
+            this.#take(this.userMutex, 'userEvents'),
+        ]);
+        return [
+            ...logEvents.map((event) => ({ eventType: 'log', ...event })),
+            ...userEvents.map((event) => ({ eventType: 'user', ...event })),
+        ];
+    }
+
+    /**
+     * Takes out the counts of rejected log events, which are then counted from zero.
+     *
+     * @returns {Promise<Array<{source: string, counter: number, appId?: string, appName?: string, method?: string, objectType?: string, processTime?: number | null}>>} The counts, as from getRejectedLogEvents()
+     */
+    async takeRejectedEventCounts() {
+        return this.#take(this.rejectedLogMutex, 'rejectedLogEvents');
+    }
+
+    /**
      * Counts a log event.
      *
      * @param {object} event - The log event to add. A value that is missing or empty is counted as
@@ -220,57 +259,6 @@ export class UdpEvents {
             this.logger.debug(
                 `LOG EVENT TRACKER: Counted log event: ${JSON.stringify(counted)}, new counter value: ${counter}`
             );
-        } finally {
-            release();
-        }
-    }
-
-    /**
-     * Clears all tracked log events.
-     *
-     * @returns {Promise<void>}
-     */
-    async clearLogEvents() {
-        const release = await this.logMutex.acquire();
-
-        try {
-            this.logEvents = this.#newCounters();
-
-            this.logger.debug('LOG EVENT TRACKER: Cleared all log events');
-        } finally {
-            release();
-        }
-    }
-
-    /**
-     * Clears all tracked rejected events.
-     *
-     * @returns {Promise<void>}
-     */
-    async clearRejectedEvents() {
-        const release = await this.rejectedLogMutex.acquire();
-
-        try {
-            this.rejectedLogEvents = this.#newCounters();
-
-            this.logger.debug('REJECTED EVENT: Cleared all rejected events');
-        } finally {
-            release();
-        }
-    }
-
-    /**
-     * Clears all tracked user events.
-     *
-     * @returns {Promise<void>}
-     */
-    async clearUserEvents() {
-        const release = await this.userMutex.acquire();
-
-        try {
-            this.userEvents = this.#newCounters();
-
-            this.logger.debug('USER EVENT TRACKER: Cleared all user events');
         } finally {
             release();
         }
@@ -414,11 +402,6 @@ export class UdpEvents {
  * Sets up periodic storage of UDP events statistics to InfluxDB, if any events are counted. Event
  * counts and rejected event counts are turned on by a setting each, and either is enough.
  *
- * This function creates a timer that periodically:
- * 1. Stores event counts (log and user events) to InfluxDB
- * 2. Stores rejected event counts to InfluxDB
- * 3. Clears event counters after they've been stored
- *
  * @param {() => void} [callbackForTest] - Optional callback function used for testing
  * @returns {number|undefined} The interval ID if the timer was set up, or undefined if disabled
  */
@@ -446,7 +429,13 @@ export function setupUdpEventsStorage(callbackForTest) {
                 'EVENT COUNTS: Timer for storing event counts to InfluxDB triggered'
             );
 
-            await writeEventCounts();
+            try {
+                await writeEventCounts();
+            } catch (err) {
+                globals.logger.error(
+                    `EVENT COUNTS: Error storing event counts in InfluxDB: ${globals.getErrorMessage(err)}`
+                );
+            }
 
             // For testing purposes - allows tests to know when the timer callback has completed
             if (callbackForTest) {
@@ -460,53 +449,27 @@ export function setupUdpEventsStorage(callbackForTest) {
 }
 
 /**
- * Stores the event counts and the rejected event counts in InfluxDB, then clears them, so that
- * the next write counts from zero.
+ * Stores the event counts and the rejected event counts in InfluxDB. They are then counted from zero.
  *
- * Writes one at a time: a write that starts while another is under way waits for it, so that
- * no count is stored twice or cleared before it was stored.
+ * Side by side, so that a problem with one kind doesn't hold up the other. Counts that cannot be stored
+ * are kept, and stored by a later write.
  *
- * @returns {Promise<void>} Resolves when the counts have been stored and cleared.
+ * @returns {Promise<void>} Resolves when both writes have ended.
  */
 async function writeEventCounts() {
-    while (eventCountWrite) {
-        // A write under way that fails is its own caller's error, and must not stop this one.
-        await eventCountWrite.catch(() => {});
-    }
-
-    eventCountWrite = (async () => {
-        // Each kind of count is turned on by a setting of its own, and has no counters when it is off
-
-        // Store log and user event counts
-        if (globals.udpEvents) {
-            await storeEventCountInfluxDB();
-        }
-
-        // Store rejected event counts
-        if (globals.rejectedEvents) {
-            await storeRejectedEventCountInfluxDB();
-        }
-
-        // Clear event counts
-        globals.logger.debug('clearing event counters');
-        await globals.rejectedEvents?.clearRejectedEvents();
-        await globals.udpEvents?.clearLogEvents();
-        await globals.udpEvents?.clearUserEvents();
-    })();
-
-    try {
-        await eventCountWrite;
-    } finally {
-        eventCountWrite = null;
-    }
+    // Each kind of count is turned on by a setting of its own, and has no counters when it is off
+    await Promise.all([
+        globals.udpEvents && storeEventCountInfluxDB(),
+        globals.rejectedEvents && storeRejectedEventCountInfluxDB(),
+    ]);
 }
 
 /**
- * Stops storing event counts in InfluxDB, after one last write of the counts gathered since the
- * previous one. Without that write, the events counted since then would be lost. Does nothing
- * when the timer is not running.
+ * Stops storing event counts in InfluxDB, after one last write of all that has not been stored. Does
+ * nothing when the timer is not running.
  *
  * @returns {Promise<void>} Resolves when the last counts have been stored.
+ * @throws {Error} When some of them could not be stored, so that the stop exits with 1.
  */
 export async function stopUdpEventsStorage() {
     if (!eventCountTimer) return;
@@ -515,5 +478,12 @@ export async function stopUdpEventsStorage() {
     eventCountTimer = null;
 
     globals.logger.verbose('EVENT COUNTS: Storing the last event counts before stopping');
+    beginLastWrite(globals.udpEvents);
+    beginLastWrite(globals.rejectedEvents);
     await writeEventCounts();
+
+    const lost = [globals.udpEvents, globals.rejectedEvents].map(lostAtLastWrite).filter(Boolean);
+    if (lost.length > 0) {
+        throw new Error(`${lost.join(' and ')} could not be stored in InfluxDB`);
+    }
 }

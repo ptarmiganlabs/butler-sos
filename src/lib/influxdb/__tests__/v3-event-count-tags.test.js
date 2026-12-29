@@ -38,10 +38,12 @@ const mockGlobals = {
     getErrorMessage: (err) => err.message,
     influx: { write: async (lines) => written.push(...lines.split('\n')) },
     udpEvents: {
-        getLogEvents: async () => counters.log,
-        getUserEvents: async () => counters.user,
+        takeEventCounts: async () =>
+            ['log', 'user'].flatMap((eventType) =>
+                counters[eventType].map((counted) => ({ eventType, ...counted }))
+            ),
     },
-    rejectedEvents: { getRejectedLogEvents: async () => counters.rejected },
+    rejectedEvents: { takeRejectedEventCounts: async () => counters.rejected },
 };
 
 jest.unstable_mockModule('../../../globals.js', () => ({ default: mockGlobals }));

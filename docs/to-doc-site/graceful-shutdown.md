@@ -55,7 +55,7 @@ data already accepted is written.
 | 1. Stop taking in events | Closes the UDP servers for user events and log events, and the audit events API. A request to the audit API that is being answered finishes first, and its connection is closed once the answer has been sent. An audit event that is still arriving when the stop begins is not taken in: see [Audit events that arrive during the stop](#audit-events-that-arrive-during-the-stop). |
 | 2. Stop the pollers and timers | Stops polling the Qlik Sense health check API, user sessions and app names, and stops the heartbeat, uptime monitor and other timers. A poll that is under way gets half a second to finish, so that what it has fetched is passed on. After that its request to Qlik Sense is cancelled, and the servers it has not reached yet are skipped. If that was the request for app names, Butler SOS keeps the app names it already had. |
 | 3. Process the events already received | Works through the events left in the user event, log event and audit event queues, and waits for the writes to InfluxDB, MQTT and New Relic that these events, the last polls and the uptime monitor started. |
-| 4. Write buffered data | Writes the audit events buffered for InfluxDB, Parquet and QVD, the event counts, and the queue metrics. |
+| 4. Write buffered data | Writes the audit events buffered for InfluxDB, Parquet and QVD, the event counts, and the queue metrics. From version 15.9.1, that includes the event counts and queue metrics of earlier writes that InfluxDB has not confirmed. |
 | 5. Close connections | Closes the connections to InfluxDB and MQTT, and the web servers for Prometheus, the config visualisation and the Docker health check. |
 
 New Relic receives its data as it is gathered, so there is nothing buffered to send to it.
@@ -144,6 +144,8 @@ information: the sockets are closed on purpose.
 | `AUDIT PARQUET: An audit event came in after the buffered events were written at stop, and is lost. Any more are logged at verbose.` | error | An audit event was still being processed when the time for processing the received events ran out, and reached the Parquet destination after it had written its buffer. That event is not written. The same message exists for `AUDIT QVD`. Butler SOS exits with code 1. |
 | `AUDIT PARQUET: An audit event came in after the buffered events were written at stop, and is lost (<n> so far)` | verbose | The same, for each further event that came in too late, with how many were lost so far. Only the first one is logged as an error, so that a full queue does not fill the log with errors. |
 | `EVENT COUNTS: Storing the last event counts before stopping` | verbose | The event counts gathered since the last write are written to InfluxDB. |
+| `EVENT COUNT V1: InfluxDB has not confirmed <n> point(s) for <n> event(s). Sending them again, with the last ones, before stopping` | info | From version 15.9.1. InfluxDB was away or had not answered yet when the stop began. No event is counted twice by this. The line starts with `REJECTED EVENT COUNT` for the counts of rejected events, and with `USER EVENT QUEUE METRICS`, `LOG EVENT QUEUE METRICS` or `AUDIT EVENT QUEUE METRICS` for queue metrics. `V1` is the InfluxDB version: `V1`, `V2` or `INFLUXDB V3`. |
+| `EVENT COUNT V1: <n> point(s) for <n> event(s) could not be stored before stopping, and are lost` | error | From version 15.9.1. InfluxDB did not store the last counts, usually because it is down. The reason is in an error line just before this one. Butler SOS exits with code 1. The same message exists for the counts and metrics named in the row above. Lost queue metrics do not change the exit code. |
 | `AUDIT API: Dropped audit event - Butler SOS is stopping type=<event type> eventId=<ID> ip=<address>` | warn | An audit event arrived in full after the stop had begun, and was refused with status 503. Audit.qs sends it again later. |
 | `AUDIT API: Stopped` | info | The audit events API takes no more requests. |
 | `INFLUXDB: Error closing the connection to InfluxDB: <reason>` | warn | Closing the InfluxDB connection failed. With InfluxDB v2, the points the connection still held may not have been written. Butler SOS goes on stopping, and exits with code 1. |
@@ -166,8 +168,8 @@ information: the sockets are closed on purpose.
 
 | Exit code | Meaning |
 | --- | --- |
-| 0 | Butler SOS stopped cleanly, and everything it held was written. |
-| 1 | Butler SOS stopped, but at least one step failed or ran out of time, or a second Ctrl+C ended the stop early. A step fails when data it held could not be written. Check the log for which. Some data may not have been written. |
+| 0 | Butler SOS stopped cleanly, and everything it held was written. Two things can still be missing, and the log says so if they are: queue metrics, and event counts that InfluxDB refuses and would refuse every time (look for a line with `InfluxDB refused`). |
+| 1 | Butler SOS stopped, but at least one step failed or ran out of time, or a second Ctrl+C ended the stop early. A step fails when data it held could not be written, other than queue metrics. Check the log for which. Some data may not have been written. |
 | 129 / 130 / 143 | Butler SOS was stopped before it had finished starting (after SIGHUP / Ctrl+C / SIGTERM). 130 and 143 are unchanged from earlier versions. |
 
 A container or service that you stop yourself, with `docker stop` or `systemctl stop`, is not

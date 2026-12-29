@@ -1,6 +1,6 @@
 import { Point as Point3 } from '@influxdata/influxdb3-client';
 import globals from '../../../globals.js';
-import { isInfluxDbEnabled, writeBatchToInfluxV3 } from '../shared/utils.js';
+import { storeCounts } from '../shared/keep-until-stored.js';
 
 /**
  * A tag's value without backslashes. InfluxDB 3 refuses the whole request when a tag in it has a backslash
@@ -16,278 +16,124 @@ function withoutBackslashes(value) {
 }
 
 /**
+ * Sets tags on a point, without backslashes in their values.
+ *
+ * @param {Point3} point - The point
+ * @param {Array<{name: string, value: string}>} tags - The tags
+ * @returns {Point3} The point
+ */
+function setTags(point, tags) {
+    for (const { name, value } of tags) point.setTag(name, withoutBackslashes(value));
+    return point;
+}
+
+/**
+ * The InfluxDB v3 point for one count of log events or user events.
+ *
+ * @param {object} event - The counted events, as kept by UdpEvents
+ * @param {string} measurementName - The measurement to write to
+ * @param {Array<{name: string, value: string}>} staticTags - Tags from the config file
+ * @returns {Point3} The point
+ */
+function eventCountPoint(event, measurementName, staticTags) {
+    const point = new Point3(measurementName).setIntegerField('counter', event.counter);
+    return setTags(point, [
+        { name: 'butler_sos_instance', value: globals.options.instanceTag },
+        { name: 'event_type', value: event.eventType },
+        { name: 'source', value: event.source },
+        { name: 'host', value: event.host },
+        { name: 'subsystem', value: event.subsystem },
+        ...staticTags,
+    ]);
+}
+
+/**
  * Store event count in InfluxDB v3
  *
  * @description
- * This function reads arrays of log and user events from the `udpEvents` object,
- * and stores the data in InfluxDB v3. The data is written to a measurement named after
+ * This function takes the counts of log and user events from the `udpEvents` object,
+ * and stores them in InfluxDB v3. The data is written to a measurement named after
  * the `Butler-SOS.qlikSenseEvents.eventCount.influxdb.measurementName` config setting.
  *
- * @returns {Promise<void>} Promise that resolves when data has been posted to InfluxDB
- * @throws {Error} Error if unable to write data to InfluxDB
+ * Counts that cannot be stored are kept, and stored by a later call. See keep-until-stored.js.
+ *
+ * @returns {Promise<void>} Promise that resolves when the write has ended, also when it failed
  */
 export async function storeEventCountInfluxDBV3() {
-    // Get array of log events
-    const logEvents = await globals.udpEvents.getLogEvents();
-    const userEvents = await globals.udpEvents.getUserEvents();
+    const { udpEvents } = globals;
 
-    // Debug
-    globals.logger.debug(
-        `EVENT COUNT INFLUXDB V3: Log events: ${JSON.stringify(logEvents, null, 2)}`
-    );
-    globals.logger.debug(
-        `EVENT COUNT INFLUXDB V3: User events: ${JSON.stringify(userEvents, null, 2)}`
-    );
+    await storeCounts(udpEvents, () => udpEvents.takeEventCounts(), {
+        logPrefix: 'EVENT COUNT INFLUXDB V3',
+        version: 'v3',
+        context: 'Event counts',
+        module: 'EVENT_COUNTS',
+        measurementSetting: 'Butler-SOS.qlikSenseEvents.eventCount.influxdb.measurementName',
+        tagsSetting: 'Butler-SOS.qlikSenseEvents.eventCount.influxdb.tags',
+        makePoint: eventCountPoint,
+    });
+}
 
-    // Are there any events to store?
-    if (logEvents.length === 0 && userEvents.length === 0) {
-        globals.logger.verbose('EVENT COUNT INFLUXDB V3: No events to store in InfluxDB');
-        return;
+/**
+ * The InfluxDB v3 point for one count of rejected events. Those for performance events have the app and
+ * performance metrics too.
+ *
+ * @param {object} event - The counted events, as kept by UdpEvents
+ * @param {string} measurementName - The measurement to write to
+ * @param {Array<{name: string, value: string}>} staticTags - Tags for performance events, from the
+ *     config file
+ * @returns {Point3} The point
+ */
+function rejectedEventCountPoint(event, measurementName, staticTags) {
+    const point = new Point3(measurementName)
+        .setTag('source', event.source)
+        .setIntegerField('counter', event.counter);
+    if (event.source !== 'qseow-qix-perf') return point;
+
+    // Left out when no event had a valid process time. The InfluxDB client throws otherwise.
+    if (Number.isFinite(event.processTime)) {
+        point.setFloatField('process_time', event.processTime);
     }
 
-    // Only write to InfluxDB if the global influx object has been initialized
-    if (!isInfluxDbEnabled()) {
-        return;
+    const tags = [
+        { name: 'object_type', value: event.objectType },
+        { name: 'method', value: event.method },
+    ];
+    // Add app_id and app_name if available
+    if (event.appId) tags.push({ name: 'app_id', value: event.appId });
+    if (event?.appName?.length > 0) {
+        tags.push(
+            { name: 'app_name', value: event.appName },
+            { name: 'app_name_set', value: 'true' }
+        );
+    } else {
+        tags.push({ name: 'app_name_set', value: 'false' });
     }
-
-    const database = globals.config.get('Butler-SOS.influxdbConfig.v3Config.database');
-
-    try {
-        const points = [];
-
-        // Store data for each log event
-        for (const logEvent of logEvents) {
-            const tags = {
-                butler_sos_instance: globals.options.instanceTag,
-                event_type: 'log',
-                source: logEvent.source,
-                host: logEvent.host,
-                subsystem: logEvent.subsystem,
-            };
-
-            // Add static tags defined in config file, if any
-            if (
-                globals.config.has('Butler-SOS.qlikSenseEvents.eventCount.influxdb.tags') &&
-                Array.isArray(
-                    globals.config.get('Butler-SOS.qlikSenseEvents.eventCount.influxdb.tags')
-                )
-            ) {
-                const configTags = globals.config.get(
-                    'Butler-SOS.qlikSenseEvents.eventCount.influxdb.tags'
-                );
-
-                configTags.forEach((tag) => {
-                    tags[tag.name] = tag.value;
-                });
-            }
-
-            const point = new Point3(
-                globals.config.get('Butler-SOS.qlikSenseEvents.eventCount.influxdb.measurementName')
-            )
-                .setTag('event_type', 'log')
-                .setTag('source', logEvent.source)
-                .setTag('host', logEvent.host)
-                .setTag('subsystem', logEvent.subsystem)
-                .setIntegerField('counter', logEvent.counter);
-
-            // Add additional tags to point
-            Object.keys(tags).forEach((key) => {
-                point.setTag(key, withoutBackslashes(tags[key]));
-            });
-
-            points.push(point);
-        }
-
-        // Loop through data in user events and create datapoints
-        for (const event of userEvents) {
-            const tags = {
-                butler_sos_instance: globals.options.instanceTag,
-                event_type: 'user',
-                source: event.source,
-                host: event.host,
-                subsystem: event.subsystem,
-            };
-
-            // Add static tags defined in config file, if any
-            if (
-                globals.config.has('Butler-SOS.qlikSenseEvents.eventCount.influxdb.tags') &&
-                Array.isArray(
-                    globals.config.get('Butler-SOS.qlikSenseEvents.eventCount.influxdb.tags')
-                )
-            ) {
-                const configTags = globals.config.get(
-                    'Butler-SOS.qlikSenseEvents.eventCount.influxdb.tags'
-                );
-
-                configTags.forEach((tag) => {
-                    tags[tag.name] = tag.value;
-                });
-            }
-
-            const point = new Point3(
-                globals.config.get('Butler-SOS.qlikSenseEvents.eventCount.influxdb.measurementName')
-            )
-                .setTag('event_type', 'user')
-                .setTag('source', event.source)
-                .setTag('host', event.host)
-                .setTag('subsystem', event.subsystem)
-                .setIntegerField('counter', event.counter);
-
-            // Add additional tags to point
-            Object.keys(tags).forEach((key) => {
-                point.setTag(key, withoutBackslashes(tags[key]));
-            });
-
-            points.push(point);
-        }
-
-        await writeBatchToInfluxV3(
-            points,
-            database,
-            'Event counts',
-            'event-counts',
-            globals.config.get('Butler-SOS.influxdbConfig.maxBatchSize')
-        );
-
-        globals.logger.debug(`EVENT COUNT INFLUXDB V3: Wrote event data to InfluxDB v3`);
-
-        globals.logger.verbose(
-            'EVENT COUNT INFLUXDB V3: Sent Butler SOS event count data to InfluxDB'
-        );
-    } catch (err) {
-        await globals.errorTracker.incrementError(
-            'INFLUXDB_V3_WRITE',
-            '',
-            { module: 'EVENT_COUNTS' },
-            err
-        );
-        globals.logger.error(
-            `EVENT COUNT INFLUXDB V3: Error writing data to InfluxDB: ${globals.getErrorMessage(err)}`
-        );
-    }
+    return setTags(point, [...tags, ...staticTags]);
 }
 
 /**
  * Store rejected event count in InfluxDB v3
  *
  * @description
- * This function reads an array of rejected log events from the `rejectedEvents` object,
- * and stores the data in InfluxDB v3. The data is written to a measurement named after
+ * This function takes the counts of rejected log events from the `rejectedEvents` object,
+ * and stores them in InfluxDB v3. The data is written to a measurement named after
  * the `Butler-SOS.qlikSenseEvents.rejectedEventCount.influxdb.measurementName` config setting.
  *
- * @returns {Promise<void>} Promise that resolves when data has been posted to InfluxDB
- * @throws {Error} Error if unable to write data to InfluxDB
+ * Counts that cannot be stored are kept, and stored by a later call. See keep-until-stored.js.
+ *
+ * @returns {Promise<void>} Promise that resolves when the write has ended, also when it failed
  */
 export async function storeRejectedEventCountInfluxDBV3() {
-    // Get array of rejected log events
-    const rejectedLogEvents = await globals.rejectedEvents.getRejectedLogEvents();
+    const { rejectedEvents } = globals;
 
-    // Debug
-    globals.logger.debug(
-        `REJECTED EVENT COUNT INFLUXDB V3: Rejected log events: ${JSON.stringify(
-            rejectedLogEvents,
-            null,
-            2
-        )}`
-    );
-
-    // Are there any events to store?
-    if (rejectedLogEvents.length === 0) {
-        globals.logger.verbose('REJECTED EVENT COUNT INFLUXDB V3: No events to store in InfluxDB');
-        return;
-    }
-
-    // Only write to InfluxDB if the global influx object has been initialized
-    if (!isInfluxDbEnabled()) {
-        return;
-    }
-
-    const database = globals.config.get('Butler-SOS.influxdbConfig.v3Config.database');
-
-    try {
-        const points = [];
-        const measurementName = globals.config.get(
-            'Butler-SOS.qlikSenseEvents.rejectedEventCount.influxdb.measurementName'
-        );
-
-        rejectedLogEvents.forEach((event) => {
-            globals.logger.debug(`REJECTED LOG EVENT INFLUXDB V3: ${JSON.stringify(event)}`);
-
-            if (event.source === 'qseow-qix-perf') {
-                let point = new Point3(measurementName)
-                    .setTag('source', event.source)
-                    .setTag('object_type', withoutBackslashes(event.objectType))
-                    .setTag('method', withoutBackslashes(event.method))
-                    .setIntegerField('counter', event.counter);
-
-                // Left out when no event had a valid process time. The InfluxDB client throws
-                // otherwise, which loses the counts of every rejected event.
-                if (Number.isFinite(event.processTime)) {
-                    point.setFloatField('process_time', event.processTime);
-                }
-
-                // Add app_id and app_name if available
-                if (event?.appId) {
-                    point.setTag('app_id', withoutBackslashes(event.appId));
-                }
-                if (event?.appName?.length > 0) {
-                    point.setTag('app_name', withoutBackslashes(event.appName));
-                    point.setTag('app_name_set', 'true');
-                } else {
-                    point.setTag('app_name_set', 'false');
-                }
-
-                // Add static tags defined in config file, if any
-                if (
-                    globals.config.has(
-                        'Butler-SOS.logEvents.enginePerformanceMonitor.trackRejectedEvents.tags'
-                    ) &&
-                    Array.isArray(
-                        globals.config.get(
-                            'Butler-SOS.logEvents.enginePerformanceMonitor.trackRejectedEvents.tags'
-                        )
-                    )
-                ) {
-                    const configTags = globals.config.get(
-                        'Butler-SOS.logEvents.enginePerformanceMonitor.trackRejectedEvents.tags'
-                    );
-                    for (const item of configTags) {
-                        point.setTag(item.name, withoutBackslashes(item.value));
-                    }
-                }
-
-                points.push(point);
-            } else {
-                let point = new Point3(measurementName)
-                    .setTag('source', event.source)
-                    .setIntegerField('counter', event.counter);
-
-                points.push(point);
-            }
-        });
-
-        // Write to InfluxDB
-        await writeBatchToInfluxV3(
-            points,
-            database,
-            'Rejected event counts',
-            'rejected-event-counts',
-            globals.config.get('Butler-SOS.influxdbConfig.maxBatchSize')
-        );
-        globals.logger.debug(`REJECT LOG EVENT INFLUXDB V3: Wrote data to InfluxDB v3`);
-
-        globals.logger.verbose(
-            'REJECT LOG EVENT INFLUXDB V3: Sent Butler SOS rejected event count data to InfluxDB'
-        );
-    } catch (err) {
-        await globals.errorTracker.incrementError(
-            'INFLUXDB_V3_WRITE',
-            '',
-            { module: 'REJECTED_EVENT_COUNTS' },
-            err
-        );
-        globals.logger.error(
-            `REJECTED LOG EVENT INFLUXDB V3: Error writing data to InfluxDB: ${globals.getErrorMessage(err)}`
-        );
-    }
+    await storeCounts(rejectedEvents, () => rejectedEvents.takeRejectedEventCounts(), {
+        logPrefix: 'REJECTED EVENT COUNT INFLUXDB V3',
+        version: 'v3',
+        context: 'Rejected event counts',
+        module: 'REJECTED_EVENT_COUNTS',
+        measurementSetting:
+            'Butler-SOS.qlikSenseEvents.rejectedEventCount.influxdb.measurementName',
+        tagsSetting: 'Butler-SOS.logEvents.enginePerformanceMonitor.trackRejectedEvents.tags',
+        makePoint: rejectedEventCountPoint,
+    });
 }

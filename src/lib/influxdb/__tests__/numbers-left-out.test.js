@@ -20,7 +20,7 @@ const mockGlobals = {
         has: jest.fn(() => false),
     },
     errorTracker: { incrementError: jest.fn() },
-    rejectedEvents: { getRejectedLogEvents: jest.fn() },
+    rejectedEvents: { takeRejectedEventCounts: jest.fn() },
     getErrorMessage: jest.fn((err) => err.message),
 };
 
@@ -37,6 +37,16 @@ jest.unstable_mockModule('../shared/utils.js', () => ({
     writeBatchToInfluxV1: keepPoints,
     writeBatchToInfluxV2: keepPoints,
     writeBatchToInfluxV3: keepPoints,
+}));
+
+// Only the points are looked at here
+jest.unstable_mockModule('../shared/keep-until-stored.js', () => ({
+    storeCounts: async (_owner, take, { makePoint, measurementSetting, tagsSetting }) => {
+        const { get } = mockGlobals.config;
+        for (const values of await take()) {
+            written.push(makePoint(values, get(measurementSetting), get(tagsSetting) ?? []));
+        }
+    },
 }));
 
 const { storeLogEventV1 } = await import('../v1/log-events.js');
@@ -150,7 +160,7 @@ describe.each([
             method: 'Doc::GetAppLayout',
             objectType: 'barchart',
         };
-        mockGlobals.rejectedEvents.getRejectedLogEvents.mockResolvedValue([
+        mockGlobals.rejectedEvents.takeRejectedEventCounts.mockResolvedValue([
             { ...rejected, counter: 1, processTime: 12.5 },
             ...BAD.map((processTime, i) => ({ ...rejected, counter: i + 2, processTime })),
             { ...rejected, counter: 7, processTime: 0 },
