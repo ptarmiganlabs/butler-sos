@@ -3,6 +3,19 @@ import globals from '../../../globals.js';
 import { isInfluxDbEnabled, writeBatchToInfluxV3 } from '../shared/utils.js';
 
 /**
+ * A tag's value without backslashes. InfluxDB 3 refuses the whole request when a tag in it has a backslash
+ * right before a space or a comma, and with it all the other counts.
+ *
+ * Other characters stay. Dashboards leave out the object type "<Unknown>" by that name.
+ *
+ * @param {string} [value] - The value
+ * @returns {string|undefined} The value without backslashes. Anything but a text is returned as it is.
+ */
+function withoutBackslashes(value) {
+    return typeof value === 'string' ? value.replaceAll('\\', '') : value;
+}
+
+/**
  * Store event count in InfluxDB v3
  *
  * @description
@@ -79,7 +92,7 @@ export async function storeEventCountInfluxDBV3() {
 
             // Add additional tags to point
             Object.keys(tags).forEach((key) => {
-                point.setTag(key, tags[key]);
+                point.setTag(key, withoutBackslashes(tags[key]));
             });
 
             points.push(point);
@@ -122,7 +135,7 @@ export async function storeEventCountInfluxDBV3() {
 
             // Add additional tags to point
             Object.keys(tags).forEach((key) => {
-                point.setTag(key, tags[key]);
+                point.setTag(key, withoutBackslashes(tags[key]));
             });
 
             points.push(point);
@@ -203,8 +216,8 @@ export async function storeRejectedEventCountInfluxDBV3() {
             if (event.source === 'qseow-qix-perf') {
                 let point = new Point3(measurementName)
                     .setTag('source', event.source)
-                    .setTag('object_type', event.objectType)
-                    .setTag('method', event.method)
+                    .setTag('object_type', withoutBackslashes(event.objectType))
+                    .setTag('method', withoutBackslashes(event.method))
                     .setIntegerField('counter', event.counter);
 
                 // Left out when no event had a valid process time. The InfluxDB client throws
@@ -215,10 +228,10 @@ export async function storeRejectedEventCountInfluxDBV3() {
 
                 // Add app_id and app_name if available
                 if (event?.appId) {
-                    point.setTag('app_id', event.appId);
+                    point.setTag('app_id', withoutBackslashes(event.appId));
                 }
                 if (event?.appName?.length > 0) {
-                    point.setTag('app_name', event.appName);
+                    point.setTag('app_name', withoutBackslashes(event.appName));
                     point.setTag('app_name_set', 'true');
                 } else {
                     point.setTag('app_name_set', 'false');
@@ -239,7 +252,7 @@ export async function storeRejectedEventCountInfluxDBV3() {
                         'Butler-SOS.logEvents.enginePerformanceMonitor.trackRejectedEvents.tags'
                     );
                     for (const item of configTags) {
-                        point.setTag(item.name, item.value);
+                        point.setTag(item.name, withoutBackslashes(item.value));
                     }
                 }
 

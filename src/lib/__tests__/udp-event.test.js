@@ -291,6 +291,33 @@ describe('udp-event', () => {
             ]);
         });
 
+        test.each([
+            ['ends in a backslash', 'LAB\\', 'LAB'],
+            ['ends in several backslashes', 'LAB\\\\\\', 'LAB'],
+            [
+                'is cut right after a backslash',
+                `${'a'.repeat(99)}\\${'b'.repeat(200)}`,
+                'a'.repeat(99),
+            ],
+            ['is only backslashes', '\\\\', 'Unknown'],
+            ['has a backslash inside it', 'LAB\\goran', 'LAB\\goran'],
+        ])('does not end in a backslash when the text %s', async (__, text, expected) => {
+            // InfluxDB takes a backslash at the end of a tag as part of what follows the tag
+            await udpEventsInstance[add]({ source: text, host: text, subsystem: 'sub\\' });
+
+            expect(await udpEventsInstance[get]()).toEqual([
+                { source: expected, host: expected, subsystem: 'sub', counter: 1 },
+            ]);
+        });
+
+        test('does not end in a backslash when a long subsystem is cut right after one', async () => {
+            const subsystem = `${'a'.repeat(199)}\\${'b'.repeat(80)}`;
+            await udpEventsInstance[add]({ source: 'source', host: 'host', subsystem });
+
+            const [counted] = await udpEventsInstance[get]();
+            expect(counted.subsystem).toBe('a'.repeat(199));
+        });
+
         test('tells events apart whatever characters the texts hold', async () => {
             await udpEventsInstance[add]({ source: 'a,b', host: 'c', subsystem: 'd' });
             await udpEventsInstance[add]({ source: 'a', host: 'b,c', subsystem: 'd' });
@@ -329,6 +356,28 @@ describe('udp-event', () => {
                 appName: '',
                 method: '',
                 objectType: '',
+                counter: 1,
+                processTime: null,
+            },
+        ]);
+    });
+
+    test('a rejected performance event is counted by texts that do not end in a backslash', async () => {
+        await udpEventsInstance.addRejectedLogEvent({
+            source: 'qseow-qix-perf',
+            appId: 'app1\\',
+            appName: `${'n'.repeat(199)}\\${'x'.repeat(80)}`,
+            method: '\\',
+            objectType: `${'t'.repeat(99)}\\${'x'.repeat(80)}`,
+        });
+
+        expect(await udpEventsInstance.getRejectedLogEvents()).toEqual([
+            {
+                source: 'qseow-qix-perf',
+                appId: 'app1',
+                appName: 'n'.repeat(199),
+                method: '',
+                objectType: 't'.repeat(99),
                 counter: 1,
                 processTime: null,
             },

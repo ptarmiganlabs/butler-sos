@@ -29,8 +29,27 @@ const LIMITS = {
 const OTHER = 'Other';
 
 /**
- * What a log or user event is counted by: its source, host and subsystem. They have no control
- * characters, and are not longer than where the event itself is stored.
+ * A text to count an event by. It has no control characters, and is not longer than where the event
+ * itself is stored.
+ *
+ * It doesn't end in a backslash either, by itself or because it was cut there. InfluxDB takes such a
+ * backslash as part of what follows the tag, and then refuses the count, or stores it under another
+ * value.
+ *
+ * @param {string} [text] - The text as it arrived
+ * @param {number} maxLength - Its greatest length
+ * @returns {string} The text to count by. Empty when there is none.
+ */
+function countableText(text, maxLength) {
+    const clean = sanitizeField(text, maxLength);
+    let end = clean.length;
+    while (clean[end - 1] === '\\') end -= 1;
+    return clean.slice(0, end);
+}
+
+/**
+ * What a log or user event is counted by: its source, host and subsystem, each as a text that can be
+ * stored as a tag in InfluxDB.
  *
  * @param {object} event - The event, with the texts as they arrived
  * @param {string} [event.source] - Its source
@@ -41,9 +60,9 @@ const OTHER = 'Other';
  */
 function countedBy({ source, host, subsystem }) {
     return {
-        source: sanitizeField(source, 100) || 'Unknown',
-        host: sanitizeField(host, 100) || 'Unknown',
-        subsystem: sanitizeField(subsystem, 200) || 'Unknown',
+        source: countableText(source, 100) || 'Unknown',
+        host: countableText(host, 100) || 'Unknown',
+        subsystem: countableText(subsystem, 200) || 'Unknown',
     };
 }
 
@@ -366,10 +385,10 @@ export class UdpEvents {
                 ? this.rejectedLogEvents.count(
                       {
                           source,
-                          appId: sanitizeField(event.appId, 100),
-                          appName: sanitizeField(event.appName, 200),
-                          method: sanitizeField(event.method, 100),
-                          objectType: sanitizeField(event.objectType, 100),
+                          appId: countableText(event.appId, 100),
+                          appName: countableText(event.appName, 200),
+                          method: countableText(event.method, 100),
+                          objectType: countableText(event.objectType, 100),
                       },
                       { source, appId: OTHER, appName: OTHER, method: OTHER, objectType: OTHER },
                       LIMITS.rejected

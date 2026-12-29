@@ -121,7 +121,10 @@ count measurement to find out what it is. If you see the line for one of the oth
 measurement for values you don't recognise.
 
 Long values are also shortened before they are counted: hosts, sources, app IDs, methods and object types to
-100 characters, and subsystems and app names to 200.
+100 characters, and subsystems and app names to 200. A backslash at the end of a value is left out, because
+InfluxDB would otherwise refuse the count, or store it under a different value. With InfluxDB 3, every
+backslash is left out of the counts, because it also refuses one right before a space or a comma. That
+includes the tags you add to the counts in the configuration file.
 
 **The limit is for each time the counts are stored, not for InfluxDB as a whole.** If new values keep coming,
 the number of series in InfluxDB still grows, only more slowly.
