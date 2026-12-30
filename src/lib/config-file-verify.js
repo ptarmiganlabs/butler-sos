@@ -14,6 +14,7 @@ import {
 import { redactSensitivePatterns } from './secret-patterns.js';
 import {
     createPositionLocator,
+    describeAddress,
     formatAjvErrors,
     settingProblem,
     sortConfigProblems,
@@ -335,23 +336,27 @@ async function checkAppNamesHost(
         undefined,
         hostLookup
     );
+    // The host can come from a file the schema check does not read, such as local.yaml, and be an
+    // address with a password in it.
+    const shownHost = describeAddress(appNamesHost);
+    const shownHostAndPort = shownHost.startsWith('"') ? `${appNamesHost}:4242` : 'it on port 4242';
 
     if (lookupTimedOut && unresolvedIsWarning) {
         log.warn(
-            `VERIFY CONFIG FILE WARNING: Butler-SOS.appNames.hostIP="${appNamesHost}" could not be looked up within ${hostLookup.lookupTimeoutMs / 1000} seconds. That is not counted as a problem in a config check, but Butler SOS will not start if it does not resolve on the server it runs on.`
+            `VERIFY CONFIG FILE WARNING: Butler-SOS.appNames.hostIP=${shownHost} could not be looked up within ${hostLookup.lookupTimeoutMs / 1000} seconds. That is not counted as a problem in a config check, but Butler SOS will not start if it does not resolve on the server it runs on.`
         );
     } else if (!resolvesToIp && unresolvedIsWarning) {
         log.warn(
-            `VERIFY CONFIG FILE WARNING: Butler-SOS.appNames.hostIP="${appNamesHost}" does not resolve to an IPv4 address from here. That is not counted as a problem in a config check, but Butler SOS will not start if it does not resolve on the server it runs on.`
+            `VERIFY CONFIG FILE WARNING: Butler-SOS.appNames.hostIP=${shownHost} does not resolve to an IPv4 address from here. That is not counted as a problem in a config check, but Butler SOS will not start if it does not resolve on the server it runs on.`
         );
     } else if (!resolvesToIp) {
         fail(
             ['Butler-SOS', 'appNames', 'hostIP'],
-            `is "${appNamesHost}", which is not an IPv4 address and does not resolve to one. Use an IPv4 address, or a host name that resolves to one.`
+            `is ${shownHost}, which is not an IPv4 address and does not resolve to one. Use an IPv4 address, or a host name that resolves to one.`
         );
     } else if (tcpReachable === false) {
         log.warn(
-            `VERIFY CONFIG FILE WARNING: Butler-SOS.appNames.hostIP="${appNamesHost}" resolves to an IPv4 address, but Butler SOS could not reach ${appNamesHost}:4242 during startup. Continuing startup anyway.`
+            `VERIFY CONFIG FILE WARNING: Butler-SOS.appNames.hostIP=${shownHost} resolves to an IPv4 address, but Butler SOS could not reach ${shownHostAndPort} during startup. Continuing startup anyway.`
         );
     }
 }

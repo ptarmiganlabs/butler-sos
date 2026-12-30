@@ -517,6 +517,107 @@ describe('config-file-verify', () => {
             );
         });
 
+        describe('what it says about the app names host', () => {
+            const PREFIX = 'VERIFY CONFIG FILE WARNING: Butler-SOS.appNames.hostIP=';
+            const NOT_COUNTED =
+                'That is not counted as a problem in a config check, but Butler SOS will not start if it does not resolve on the server it runs on.';
+            const HIDDEN = 'a value that may have a password in it (not shown)';
+            const lookupTimedOut = {
+                resolvesToIp: false,
+                tcpReachable: null,
+                lookupTimedOut: true,
+            };
+            const unresolved = { resolvesToIp: false, tcpReachable: null };
+            const unreachable = { resolvesToIp: true, tcpReachable: false };
+            const configCheck = {
+                unresolvedHostIsWarning: true,
+                hostLookup: { lookupTimeoutMs: 5000 },
+            };
+
+            /**
+             * Checks a config with this app names host.
+             *
+             * @param {unknown} host - The value of `hostIP`.
+             * @param {object} found - What the lookup of the host gives.
+             * @param {object} [options] - Options for the check.
+             * @returns {Promise<string[]>} The warnings and problems about the host.
+             */
+            async function saidAbout(host, found, options = {}) {
+                mockVerifyHost.mockResolvedValueOnce(found);
+                mockCfg.get.mockImplementation((key) => {
+                    if (key === 'Butler-SOS.appNames.enableAppNameExtract') return true;
+                    if (key === 'Butler-SOS.appNames.hostIP') return host;
+                    if (key === 'Butler-SOS.serversToMonitor.serverTagsDefinition') return [];
+                    if (key === 'Butler-SOS.serversToMonitor.servers') return [];
+                    return null;
+                });
+                const log = { warn: jest.fn(), info: jest.fn() };
+                const { errors } = await verifyAppConfig(mockCfg, { log, ...options });
+
+                expect(mockVerifyHost).toHaveBeenCalledTimes(1);
+                expect(mockVerifyHost.mock.calls[0][0]).toBe(host);
+                return [
+                    ...log.warn.mock.calls.map(([text]) => text),
+                    ...errors.map((error) => error.message),
+                ].filter((text) => /hostIP|IPv4/.test(text));
+            }
+
+            /**
+             * The four messages, each with what the lookup gives and the options that lead to it.
+             *
+             * @param {string} shown - The host as the messages show it.
+             * @param {string} hostAndPort - The host and port as the last one shows them.
+             * @returns {Array<[object, object, string]>} The lookup's result, options and message.
+             */
+            const messages = (shown, hostAndPort) => [
+                [
+                    lookupTimedOut,
+                    configCheck,
+                    `${PREFIX}${shown} could not be looked up within 5 seconds. ${NOT_COUNTED}`,
+                ],
+                [
+                    unresolved,
+                    configCheck,
+                    `${PREFIX}${shown} does not resolve to an IPv4 address from here. ${NOT_COUNTED}`,
+                ],
+                [
+                    unresolved,
+                    {},
+                    `is ${shown}, which is not an IPv4 address and does not resolve to one. Use an IPv4 address, or a host name that resolves to one.`,
+                ],
+                [
+                    unreachable,
+                    {},
+                    `${PREFIX}${shown} resolves to an IPv4 address, but Butler SOS could not reach ${hostAndPort} during startup. Continuing startup anyway.`,
+                ],
+            ];
+
+            test.each(['qlik.corp.local', '192.0.2.10', '2001:db8::10', 'invalid host name', ''])(
+                'shows a host that is only a name or an IP address: "%s"',
+                async (host) => {
+                    for (const [found, options, text] of messages(`"${host}"`, `${host}:4242`)) {
+                        mockVerifyHost.mockClear();
+                        expect(await saidAbout(host, found, options)).toEqual([text]);
+                    }
+                }
+            );
+
+            test.each([
+                'http://admin:hunter2secret@qlik.invalid',
+                'admin:hunter2secret@qlik.invalid',
+                'hunter2secret@qlik.invalid',
+                'qlik.invalid?token=hunter2secret',
+                'qlik.invalid/hunter2secret',
+                'qlik.invalid#hunter2secret',
+                'qlik.invalid:hunter2secret',
+            ])('leaves out an address that may have a password in it: %s', async (host) => {
+                for (const [found, options, text] of messages(HIDDEN, 'it on port 4242')) {
+                    mockVerifyHost.mockClear();
+                    expect(await saidAbout(host, found, options)).toEqual([text]);
+                }
+            });
+        });
+
         test('sends its warnings and information to the log it is given, as a config reload does', async () => {
             mockVerifyHost.mockResolvedValueOnce({ resolvesToIp: true, tcpReachable: false });
             mockCfg.get.mockImplementation((key) => {

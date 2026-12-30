@@ -17,6 +17,7 @@
  * {@link mayHoldCredential} and {@link yamlSyntaxProblem}.
  */
 
+import { isIP } from 'node:net';
 import { parseDocument, LineCounter, isMap, isSeq, isAlias, isScalar } from 'yaml';
 
 import { isSecretConfigPath } from './secret-patterns.js';
@@ -288,6 +289,20 @@ const ADDRESS_FORMATS = new Set(['hostname', 'ipv4', 'ipv6', 'uri', 'uri-referen
  */
 function mayHoldCredential(value, isAddress) {
     return isAddress ? /[@/?#:]/.test(value) : /@|:\/\/|[?&][\w.-]+=/.test(value);
+}
+
+/**
+ * Describes the value of an address setting, for a message that is not about its form.
+ *
+ * @param {unknown} value - The value.
+ * @returns {string} The value in quotes when it is only a name or an IP address, otherwise words
+ *     that say why it is not shown.
+ */
+export function describeAddress(value) {
+    const text = String(value);
+    // An IPv6 address has colons in it, but no password.
+    if (isIP(text) === 0 && mayHoldCredential(text, true)) return HIDDEN_ADDRESS;
+    return `"${text}"`;
 }
 
 /**

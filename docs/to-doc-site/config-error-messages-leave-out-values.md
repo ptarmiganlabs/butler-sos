@@ -68,6 +68,9 @@ Where only a host name or an IP address belongs, the message also says what to l
 
 **Fix:** for the example above, write `host: influxdb.mycompany.net`. The port has a setting of its own.
 
+The messages about `Butler-SOS.appNames.hostIP` leave out such an address too, also when it is set in a
+`local.yaml` or in the `NODE_CONFIG` environment variable.
+
 A plain name that is not valid, such as `host: my server`, is still shown.
 
 ### No space after the colon
