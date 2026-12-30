@@ -160,3 +160,7 @@ To find such user events, look for an origin that starts with a space:
 ```text
 "origin" =~ /^ /
 ```
+
+In New Relic, the same applies to `qs_origin` in older `qs_userEvent` events: it can hold a part of the user
+ID, such as ` userid=anna`. That part isn't scrambled, even if
+`Butler-SOS.userEvents.sendToNewRelic.scramble` is on.
