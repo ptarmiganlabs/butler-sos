@@ -554,7 +554,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## @grpc/grpc-js 1.14.5
+## @grpc/grpc-js 1.14.7
 
 - License: Apache-2.0
 - Source: https://github.com/grpc/grpc-node/tree/master/packages/grpc-js
