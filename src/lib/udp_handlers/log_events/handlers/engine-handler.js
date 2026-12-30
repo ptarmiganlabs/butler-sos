@@ -10,13 +10,14 @@ import {
     readIsoTimestamp,
     readLocalTimestamp,
 } from '../utils/common-utils.js';
+import { readEventFields } from '../utils/event-fields.js';
 import { sanitizeField } from '../../../udp-queue-manager.js';
 import { hashSessionId } from '../../../session-id-hash.js';
 
 /**
  * Process engine log events
  *
- * Message parts for log messages from engine service:
+ * Fields in log messages from engine service:
  * 0:  Message type. Always /qseow-engine/
  * 1:  Row number
  * 2:  ISO8601 formatted timestamp. Example: 20211109T153726.028+0200
@@ -25,7 +26,7 @@ import { hashSessionId } from '../../../session-id-hash.js';
  * 5:  Hostname where the log event occured
  * 6:  QSEoW subsystem where log event occured
  * 7:  Windows username running the originating QSEoW service. Ex: COMPANYNAME\qlikservice
- * 8:  Message. Can contain single quotes and semicolon - handle with care.
+ * 8:  Message. Can contain single quotes and semicolons.
  * 9:  Proxy session ID (uuid)
  * 10: QSEoW user directory associated with the event
  * 11: QSEoW user id associated with the event
@@ -43,9 +44,9 @@ import { hashSessionId } from '../../../session-id-hash.js';
  * @returns {object} Processed message object
  */
 export function processEngineEvent(msgParts) {
-    // Semicolons in the message text move the proxy session ID to where another field is read, so
-    // every field is read from parts where it is hashed.
-    const msg = hashProxySessionIdPart(msgParts);
+    const fields = readEventFields(msgParts, 'qseow-engine');
+    // Everything else is read from fields where the proxy session ID is hashed
+    const msg = hashProxySessionIdPart(fields);
 
     globals.logger.verbose(`LOG EVENT: ${msg[0]}:${msg[5]}:${msg[4]}, ${msg[6]}, Msg: ${msg[8]}`);
 
@@ -80,7 +81,7 @@ export function processEngineEvent(msgParts) {
         subsystem: sanitizeField(msg[6], 200),
         windows_user: sanitizeField(msg[7], 100),
         message: sanitizeField(msg[8], 1000),
-        proxy_session_id: uuidRegex.test(msgParts[9]) ? hashSessionId(msgParts[9]) : '',
+        proxy_session_id: uuidRegex.test(fields[9]) ? hashSessionId(fields[9]) : '',
         user_directory: sanitizeField(msg[10], 100),
         user_id: sanitizeField(msg[11], 100),
         engine_ts: sanitizeField(msg[12], 50),

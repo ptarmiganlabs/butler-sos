@@ -175,6 +175,44 @@ describe('processQixPerfEvent: numbers that are not numbers', () => {
     });
 });
 
+describe('processQixPerfEvent: a user ID with semicolons', () => {
+    const USER = 'userdirectory=LAB; userid=goran';
+    const parts = perfEvent().join(';').replace(';goran;', `;${USER};`).split(';');
+
+    beforeEach(() => jest.clearAllMocks());
+
+    test('leaves every other field as it is', async () => {
+        processAllAppsFilters.mockReturnValue(true);
+
+        const usual = await processQixPerfEvent(perfEvent());
+
+        await expect(processQixPerfEvent(parts)).resolves.toEqual({
+            ...usual,
+            user_id: USER,
+            user_full: `LAB\\${USER}`,
+        });
+    });
+
+    test('gives the filters and the counter of rejected events the right values', async () => {
+        processAllAppsFilters.mockReturnValue(false);
+
+        await expect(processQixPerfEvent(parts)).resolves.toBeNull();
+
+        expect(processAllAppsFilters).toHaveBeenCalledWith(
+            expect.objectContaining({
+                eventAppId: APP_ID,
+                eventObjectId: 'objAbc',
+                eventObjectType: 'barchart',
+                eventMethod: 'Doc::GetAppLayout',
+            }),
+            expect.anything()
+        );
+        expect(mockGlobals.rejectedEvents.addRejectedLogEvent).toHaveBeenCalledWith(
+            expect.objectContaining({ appId: APP_ID, processTime: GOOD.process_time })
+        );
+    });
+});
+
 describe('processQixPerfEvent: counting events that are not kept', () => {
     const TRACKING = 'Butler-SOS.logEvents.enginePerformanceMonitor.trackRejectedEvents.enable';
     const MONITOR = 'Butler-SOS.logEvents.enginePerformanceMonitor.enable';
