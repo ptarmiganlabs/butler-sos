@@ -208,9 +208,9 @@ function compiledValidator(schema) {
  *     The problems, empty when the text is valid, and the parsed config when it is.
  */
 async function findConfigTextProblems(fileContent, { subject = 'file' } = {}) {
-    // The values are checked as js-yaml reads them, because that is how node-config reads the
-    // same file for Butler SOS to run on. The second parse, in createPositionLocator, is only
-    // for line numbers.
+    // The values are checked as js-yaml reads them. A packaged build runs on what js-yaml reads,
+    // and otherwise the config loader reads the file with the `yaml` package, as node-config does.
+    // The second parse, in createPositionLocator, is only for line numbers.
     let parsedFileContent;
     try {
         parsedFileContent = load(fileContent);
