@@ -16,6 +16,38 @@ import { hashSessionIdsInText } from '../../session-id-hash.js';
 /** How many fields the shipped log appenders send in a user event. */
 const FIELDS_IN_EVENT = 8;
 
+/** Where the user directory is. The fields before it never hold a semicolon. */
+const USER_DIRECTORY = 3;
+
+/** Where the message is. It comes last. */
+const MESSAGE = 7;
+
+/**
+ * Reads the fields of a user event from the parts it was split into, with the semicolons that are
+ * part of a field back in place.
+ *
+ * In Sense's own logs, a semicolon in a user ID or a context is followed by a space, and no field
+ * starts with one. So a part that starts with a space goes on with the field before it. Everything
+ * after the context is the message, whatever semicolons it holds.
+ *
+ * An event that has too few fields when it is read like that, such as one from a log appender file
+ * that was changed, is read with a field in every part.
+ *
+ * @param {Array<string>} parts - The parts of the event, starting with its type
+ * @returns {Array<string>} The fields. The last one is the message, which is empty if there is none.
+ */
+function readFields(parts) {
+    const all = [...parts.keys()];
+    const joined = all.filter((i) => i <= USER_DIRECTORY || !/^\s/.test(parts[i]));
+    // The first part of each field, and of each piece of the message
+    const starts = joined.length < FIELDS_IN_EVENT ? all : joined;
+
+    const fields = starts
+        .slice(0, MESSAGE)
+        .map((start, i) => parts.slice(start, starts[i + 1]).join(';'));
+    return [...fields, parts.slice(starts[MESSAGE] ?? parts.length).join(';')];
+}
+
 /**
  * Handler for UDP messages relating to user events from Qlik Sense Proxy service.
  *
@@ -28,10 +60,10 @@ const FIELDS_IN_EVENT = 8;
  * - Field 1: Host
  * - Field 2: Command (Start session, Stop session, Open connection, Close connection)
  * - Field 3: User directory
- * - Field 4: User ID
+ * - Field 4: User ID. Can contain semicolons.
  * - Field 5: Origin
- * - Field 6: Context
- * - Field 7: Message (may contain UserAgent information)
+ * - Field 6: Context. Can contain semicolons.
+ * - Field 7: Message (may contain semicolons and UserAgent information)
  *
  * The message can name the user's proxy session, whose ID works as the session cookie. The ID is
  * replaced by its hash before anything else is done with the message.
@@ -42,17 +74,17 @@ const FIELDS_IN_EVENT = 8;
  */
 export async function messageEventHandler(message, _remote) {
     try {
-        // >> Message parts for user activity log messages from proxy service
+        // >> Fields in user activity log messages from proxy service
         // 0: Message type. Possible values are /qseow-proxy-connection/, /qseow-proxy-session/
         // 1: Host
         // 2: Command
         // 3: User directory
-        // 4: user ID
+        // 4: user ID. Can contain semicolons
         // 5: Origin
-        // 6: Context
-        // 7: Message. Can contain single quotes and semicolon - handle with care
+        // 6: Context. Can contain semicolons
+        // 7: Message. Can contain single quotes and semicolons
 
-        // >> Parameter 2 (command):
+        // >> Field 2 (command):
         // Start session
         // Stop session
         // Open connection
@@ -61,20 +93,8 @@ export async function messageEventHandler(message, _remote) {
         const rawEvent = hashSessionIdsInText(message.toString());
         globals.logger.silly(`USER EVENT (raw): ${rawEvent}`);
 
-        // First 7 fields are separated by ;
-        // 8th field (message) can contain ; and single quotes. Handle with care
-        const msgTmp1 = rawEvent.split(';');
-
-        // Get first 7 fields
-        const msg = msgTmp1.slice(0, 7);
-
-        // Get field 8
-        // Get all text after the 7th ;
-        const msgTmp2 = msgTmp1.slice(7, msgTmp1.length);
-        const msgTmp3 = msgTmp2.join(';');
-
-        // Add field 8 to the message array
-        msg.push(msgTmp3);
+        const parts = rawEvent.split(';');
+        const msg = readFields(parts);
 
         globals.logger.verbose(`USER EVENT: ${msg[0]} - ${msg[4]} - ${msg[6]}`);
 
@@ -107,7 +127,7 @@ export async function messageEventHandler(message, _remote) {
             return;
         }
 
-        logMissingFields('USER EVENT', msg[0], msgTmp1.length, FIELDS_IN_EVENT);
+        logMissingFields('USER EVENT', msg[0], parts.length, FIELDS_IN_EVENT);
 
         // Add counter for received user events
         // There are only counters if events are counted
