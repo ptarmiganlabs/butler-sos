@@ -9,12 +9,13 @@ import {
     readIsoTimestamp,
     readLocalTimestamp,
 } from '../utils/common-utils.js';
+import { readEventFields } from '../utils/event-fields.js';
 import { sanitizeField } from '../../../udp-queue-manager.js';
 
 /**
  * Process scheduler log events
  *
- * Message parts for log messages from scheduler service:
+ * Fields in log messages from scheduler service:
  * 0:  Message type. Always /qseow-scheduler/
  * 1:  Row number. Ex: 14
  * 2:  ISO8601 formatted timestamp. Example: 20211109T193744.331+0100
@@ -23,7 +24,7 @@ import { sanitizeField } from '../../../udp-queue-manager.js';
  * 5:  Hostname where the log event occured
  * 6:  QSEoW subsystem where log event occured. Example: System.Scheduler.Scheduler.Slave.Tasks.ReloadTask
  * 7:  Windows username running the originating QSEoW service. Ex: COMPANYNAME\qlikservice
- * 8:  Message. Can contain single quotes and semicolon - handle with care. Ex: Message from ReloadProvider: Reload failed in Engine. Check engine or script logs.
+ * 8:  Message. Can contain single quotes and semicolons. Ex: Message from ReloadProvider: Reload failed in Engine. Check engine or script logs.
  * 9:  Exception message. Empty unless an exception/fault occured in QSEoW.
  * 10: QSEoW user directory of the user associated with the event. Note: For some log events this field is empty. Field #14 is then populated instead. Ex: LAB
  * 11: QSEoW user id of the user associated with the event. Note: For some log events this field is empty. Field #14 is then populated instead. Ex: goran
@@ -34,10 +35,12 @@ import { sanitizeField } from '../../../udp-queue-manager.js';
  * 16: App ID associated with the event. Ex: e7af59a0-c243-480d-9571-08727551a66f
  * 17: Execution ID associated with the event. Ex: 4831c6a5-34f6-45bb-9d40-73a6e6992670
  *
- * @param {Array} msg - The message parts
+ * @param {Array} msgParts - The message parts
  * @returns {object} Processed message object
  */
-export function processSchedulerEvent(msg) {
+export function processSchedulerEvent(msgParts) {
+    const msg = readEventFields(msgParts, 'qseow-scheduler');
+
     globals.logger.verbose(`LOG EVENT: ${msg[0]}:${msg[5]}:${msg[4]}, ${msg[6]}, Msg: ${msg[8]}`);
 
     const msgObj = {

@@ -516,6 +516,88 @@ describe.each([1, 2, 3])('with InfluxDB v%i', (version) => {
             }
         );
 
+        test.each([
+            ['a message with semicolons', 'Refused; try; again', 'anna'],
+            ['a user ID with semicolons', 'Refused', 'userdirectory=corp; userid=anna'],
+            ['semicolons in both', 'Refused; try; again', 'userdirectory=corp; userid=anna'],
+        ])('every field of an engine event is right with %s', async (_, message, user) => {
+            for (const [proxySession, hash] of [
+                [ID_A, HASH_A],
+                ['made-up-session-id', ''],
+            ]) {
+                mqttMessages.length = 0;
+                await receive(
+                    engineEvent({ message, proxySession }).replace(';anna;', `;${user};`)
+                );
+
+                expect(JSON.parse(mqttMessages[0].message)).toMatchObject({
+                    message,
+                    proxy_session_id: hash,
+                    user_directory: 'CORP',
+                    user_id: user,
+                    session_id: ENGINE_SESSION,
+                    process_id: PROCESS,
+                    app_id: APP,
+                });
+            }
+            expect(influxWrites).toHaveLength(2);
+            expectNoRawIds();
+            expect(
+                [logged, influxWrites, newRelicPosts, textOf(mqttMessages)].flat().join('\n')
+            ).not.toContain('made-up-session-id');
+        });
+
+        test.each([
+            ['with a space, in the message', 'Refused; try; again', 'anna', ''],
+            ['with a space, in the user ID', 'Refused', 'an; na', ''],
+            ['without a space, in the message', 'Refused;try;again', 'anna', ''],
+            ['without a space, in the user ID', 'Refused', 'an;na', ''],
+            ['without a space, in both', 'Refused;again', 'an;na', ''],
+            ['of both kinds, in both', 'Refused;try; again', 'an; n;a', ''],
+            ['without a space at the end of the message', 'x;', 'userdirectory=x; userid=y', ''],
+            ['before an extra field at the end', 'Refused', 'anna', ';Extra'],
+            ['in the message, and an extra field', 'Refused; try;again', 'anna', ';Extra'],
+        ])(
+            'no session ID of any kind gets out with semicolons %s',
+            async (_, message, user, end) => {
+                for (const id of [ID_A, 'made-up-session-id', 'made_up+id/of.another=kind']) {
+                    await receive(
+                        engineEvent({ message, proxySession: id }).replace(';anna;', `;${user};`) +
+                            end
+                    );
+
+                    expect(influxWrites).not.toHaveLength(0);
+                    expect(mqttMessages).not.toHaveLength(0);
+                    expect(logged.some((line) => line.startsWith('silly: LOG EVENT (raw)'))).toBe(
+                        true
+                    );
+                    expect(
+                        [logged, influxWrites, newRelicPosts, textOf(mqttMessages)]
+                            .flat()
+                            .join('\n')
+                    ).not.toContain(id);
+                }
+            }
+        );
+
+        test('a user ID with semicolons leaves a QIX performance event right', async () => {
+            const user = 'userdirectory=corp; userid=anna';
+            await receive(qixPerfEvent());
+            await receive(qixPerfEvent().replace(';anna;', `;${user};`));
+
+            // Each event can go to more than one topic
+            const events = mqttMessages.map(({ message }) => JSON.parse(message));
+            const [usual, withSemicolons] = [events[0], events.at(-1)];
+            expect(usual.user_id).toBe('anna');
+            expect(withSemicolons).toEqual({
+                ...usual,
+                user_id: user,
+                user_full: `${usual.user_directory}\\${user}`,
+            });
+            expect(pointsOf('log_event')).toHaveLength(2);
+            expectNoRawIds();
+        });
+
         test('a session ID in the message text is hashed, the rest of the text is kept', async () => {
             const repositoryEvent = `/qseow-repository/;3;20261227T081500.028+0100;2026-12-27 08:15:00,028;WARN;sense1;System.Repository;CORP\\svc;UsageDenied SessionId: ${ID_B}, SessionCount: 5;Refused session '${ID_A}';CORP;anna;;;;`;
             await receive(repositoryEvent);

@@ -4,6 +4,7 @@
 
 import globals from '../../../../globals.js';
 import { uuidRegex, formatUserFields } from '../utils/common-utils.js';
+import { readEventFields } from '../utils/event-fields.js';
 import { processAppSpecificFilters, processAllAppsFilters } from '../filters/qix-perf-filters.js';
 import { sanitizeField } from '../../../udp-queue-manager.js';
 import { hashSessionId } from '../../../session-id-hash.js';
@@ -47,7 +48,7 @@ function readInteger(part, { fallback, min = Number.MIN_SAFE_INTEGER }) {
 /**
  * Process QIX performance log events
  *
- * Message parts for log messages with Qix performance information:
+ * Fields in log messages with Qix performance information:
  * 0:  Message type. Always /qseow-qix-perf/
  * 1:  Row number. Ex: 14
  * 2:  ISO8601 formatted timestamp. Example: 20211109T193744.331+0100
@@ -58,7 +59,7 @@ function readInteger(part, { fallback, min = Number.MIN_SAFE_INTEGER }) {
  * 7:  Windows username running the originating QSEoW service. Ex: COMPANYNAME\qlikservice
  * 8:  Proxy session ID. Ex: 3b3b3b3b-3b3b-3b3b-3b3b-3b3b3b3b3b3b
  * 9:  User directory of the user associated with the event. Ex: LAB
- * 10: User ID of the user associated with the event. Ex: goran
+ * 10: User ID of the user associated with the event. Can contain semicolons. Ex: goran
  * 11: Engine timestamp. Example: 2021-11-09T19:37:44.331+01:00
  * 12: Session ID. Ex: 3b3b3b3b-3b3b-3b3b-3b3b-3b3b3b3b3b3b
  * 13: Document ID (=app ID). Ex: 3b3b3b3b-3b3b-3b3b-3b3b-3b3b3b3b3b3b
@@ -77,10 +78,12 @@ function readInteger(part, { fallback, min = Number.MIN_SAFE_INTEGER }) {
  *
  * The proxy session ID is replaced by its hash, as it works as the user's session cookie.
  *
- * @param {Array} msg - The message parts
+ * @param {Array} msgParts - The message parts
  * @returns {Promise<object | null>} Processed message object or null if event should be skipped
  */
-export async function processQixPerfEvent(msg) {
+export async function processQixPerfEvent(msgParts) {
+    const msg = readEventFields(msgParts, 'qseow-qix-perf');
+
     globals.logger.verbose(
         `LOG EVENT: ${msg[0]}:${msg[5]}:${msg[4]}, ${msg[6]}, ${msg[9]}\\${msg[10]}, ${msg[13]}, ${msg[15]}, Object type: ${msg[25]}`
     );
