@@ -125,6 +125,21 @@ same folder as the config file, also without the option.
 
 ---
 
+## The Docker health check
+
+The health check of the Docker image reads the config file too, to find which port to ask. When the file is
+not valid YAML, it asks the default port, 12398, and says why in the container's health log. Before version
+15.9.2, that text had the lines around the mistake in it, with their values. Now it has only the name of
+the file and where the mistake is:
+
+```text
+Docker health: unhealthy, port 12398 (config file /nodeapp/config/production.yaml is not valid YAML, line 584, column 27):
+```
+
+**Fix:** the report from Butler SOS itself, in the container's log, says what is wrong.
+
+---
+
 ## Run from source, started from any folder
 
 Butler SOS run from source with `node src/butler-sos.js` could load its config file only when it was
@@ -140,11 +155,13 @@ The downloaded programs for Windows, macOS and Linux and the Docker image did no
 
 If Butler SOS has reported one of these mistakes in your installation, the credential can be in the
 console output of that run. For a mistake found when the config was reloaded, it can also be in the log
-files.
+files. In Docker, it can also be in the container's health log, which `docker inspect` shows. That log
+keeps the latest five checks, and is gone when the container is removed.
 
 1. **Search the console output and the logs**, and any place they were copied to (a Windows service
    wrapper's log, Docker's log, a log collector), for `has 1 problem:`, `problems:` and
-   `YAMLWarning`.
+   `YAMLWarning`. Search Docker's health log, and any monitoring that collects it, for
+   `could not be read:`.
 2. **Replace a credential you find there.** Create a new password or token where it comes from, put it in
    the Butler SOS config file, and revoke the old one.
 3. **Remove the old log lines**, including copies attached to support tickets or forum posts.
