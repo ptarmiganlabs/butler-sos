@@ -700,6 +700,149 @@ describe('messageEventHandler', () => {
         });
     });
 
+    describe('Semicolons', () => {
+        const APP_ID = '12345678-1234-1234-1234-123456789abc';
+        const USER_ID = 'userdirectory=lab; userid=anna';
+        const BROWSER = `UserAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140.0.0.0'`;
+
+        /**
+         * Sends an event with the fields given, and returns what goes to the destinations.
+         *
+         * @param {object} [changed] - The fields that differ from those of a usual event
+         * @returns {Promise<object>} The fields as they were sent, and as they were read
+         */
+        async function sendAndRead(changed = {}) {
+            const sent = {
+                messageType: '/qseow-proxy-session/',
+                host: 'sense1',
+                command: 'Start session',
+                user_directory: 'LAB',
+                user_id: 'anna',
+                origin: 'AppAccess',
+                context: `/app/${APP_ID}`,
+                message: 'Proxy session started',
+                ...changed,
+            };
+            await messageEventHandler(Buffer.from(Object.values(sent).join(';')), {});
+
+            const read = postUserEventToMQTT.mock.calls[0]?.[0];
+            return { sent: { ...sent, messageType: 'qseow-proxy-session' }, read };
+        }
+
+        const CONTEXT = `/app/${APP_ID}?name=a; b; c`;
+        const messages = [
+            ['an empty message', ''],
+            ['a browser', BROWSER],
+            ['a message with semicolons of both kinds', 'One; two;three;; four ;'],
+        ];
+        const texts = [
+            ['no other semicolon', {}],
+            ['the user directory', { user_directory: 'LAB; north' }],
+            ['the user ID', { user_id: USER_ID }],
+            ['the origin', { origin: 'App; access' }],
+            ['the context', { context: CONTEXT }],
+            ['the user ID and the context', { user_id: USER_ID, context: CONTEXT }],
+        ];
+
+        test.each(texts.flatMap(([a, x]) => messages.map(([b, message]) => [a, b, x, message])))(
+            'stay in %s, with %s',
+            async (_where, _message, fields, message) => {
+                const { sent, read } = await sendAndRead({ ...fields, message });
+
+                expect(read).toMatchObject(sent);
+            }
+        );
+
+        test('in the user ID leave the rest of the event as it is', async () => {
+            globals.appNames = [{ id: APP_ID, name: 'Sales' }];
+            const { read } = await sendAndRead({ user_id: USER_ID, message: BROWSER });
+            globals.appNames = [];
+
+            expect(read).toMatchObject({
+                user_full: `LAB\\${USER_ID}`,
+                appId: APP_ID,
+                appName: 'Sales',
+                ua: { ua: BROWSER.replace('UserAgent: ', '').replaceAll("'", '') },
+            });
+            expect(globals.udpEvents.addUserEvent).toHaveBeenCalledWith({
+                source: 'qseow-proxy-session',
+                host: 'sense1',
+                subsystem: 'AppAccess',
+            });
+            expect(globals.logger.verbose).toHaveBeenCalledWith(
+                `USER EVENT: /qseow-proxy-session/ - ${USER_ID} - /app/${APP_ID}`
+            );
+        });
+
+        test.each([
+            [USER_ID, 0],
+            ['userdirectory=lab', 1],
+        ])('are part of the user ID to exclude: %s', async (userId, events) => {
+            const usual = globals.config.get.getMockImplementation();
+            globals.config.get.mockImplementation((path) =>
+                path === 'Butler-SOS.userEvents.excludeUser'
+                    ? [{ directory: 'LAB', userId }]
+                    : usual(path)
+            );
+
+            await sendAndRead({ user_id: USER_ID });
+
+            for (const post of [
+                postUserEventToMQTT,
+                postUserEventToInfluxdb,
+                postUserEventToNewRelic,
+            ]) {
+                expect(post).toHaveBeenCalledTimes(events);
+            }
+        });
+
+        test('without a space after them end a field, except in the message', async () => {
+            const { read } = await sendAndRead({ user_id: 'userdirectory=lab;userid=anna' });
+
+            expect(read).toMatchObject({
+                user_id: 'userdirectory=lab',
+                origin: 'userid=anna',
+                context: 'AppAccess',
+                message: `/app/${APP_ID};Proxy session started`,
+            });
+        });
+
+        // Each part is a field, as before
+        test.each([
+            [
+                'a message that starts with a space',
+                `sense1;Start session;LAB;anna;AppAccess;/hub; Started; again`,
+                { user_id: 'anna', context: '/hub', message: ' Started; again' },
+            ],
+            [
+                'an event without a message',
+                `sense1;Start session;LAB;userdirectory=lab; userid=anna;AppAccess;/hub`,
+                { user_id: 'userdirectory=lab', origin: ' userid=anna', message: '/hub' },
+            ],
+            [
+                'a space after every semicolon',
+                ` sense1; Start session; LAB; anna; AppAccess; /hub; Started; again`,
+                { host: ' sense1', user_id: ' anna', message: ' Started; again' },
+            ],
+        ])('are read as before in %s', async (_what, event, expected) => {
+            await messageEventHandler(Buffer.from(`/qseow-proxy-session/;${event}`), {});
+
+            expect(postUserEventToMQTT.mock.calls[0][0]).toMatchObject(expected);
+        });
+
+        test.each(['host', 'command', 'user_directory'])(
+            'before a %s that starts with a space end a field',
+            async (name) => {
+                const { sent, read } = await sendAndRead({
+                    [name]: ' Starts with a space',
+                    message: 'One;two;three',
+                });
+
+                expect(read).toMatchObject(sent);
+            }
+        );
+    });
+
     describe('Event counting', () => {
         test('should increment event count when enabled', async () => {
             globals.config.get.mockImplementation((path) => {
