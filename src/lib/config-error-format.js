@@ -1099,8 +1099,11 @@ function indicatorBefore(text, line, column) {
         if (!YAML_INDICATORS.includes(character)) continue;
         if (!startsValue(content.slice(0, index), character)) continue;
         // `{{x}}` starts at the first brace.
-        while (character === '{' && content[index - 1] === '{') index--;
-        return { character, column: index + 1 };
+        let start = index;
+        if (character === '{') {
+            while (content[start - 1] === '{') start--;
+        }
+        return { character, column: start + 1 };
     }
     return null;
 }
