@@ -358,6 +358,10 @@ describe('process safety net - secret redaction in logged errors', () => {
             'connect ECONNREFUSED https://admin:s3cr3t@influx.example.com',
             's3cr3t',
         ],
+        ['longer name', 'Post failed: {"insertApiKey":"made-up-key"}', 'made-up-key'],
+        ['quoted value', 'Login failed: password: "ab;made-up-word"', 'made-up-word'],
+        ['cookie', 'Request failed: Cookie: a=1; b=made-up-cookie', 'made-up-cookie'],
+        ['ticket', 'Got 403 from https://sense/x?qlikTicket=made-up-ticket', 'made-up-ticket'],
     ])('redacts a %s from a rejection before logging', (_name, message, secret) => {
         const logger = { error: jest.fn() };
         setGlobalsRef({ logger, getErrorMessage: (err) => err.message });
