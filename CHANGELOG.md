@@ -1,5 +1,38 @@
 # Changelog
 
+## [15.9.2](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.9.1...butler-sos-v15.9.2) (2026-12-31)
+
+
+### Bug Fixes
+
+* give only file, line and column in the Docker health check ([85da61a](https://github.com/ptarmiganlabs/butler-sos/commit/85da61a02f01b3bcb4450a056b540350eb798e73))
+* leave out an app names host that may have a password in it ([08a7753](https://github.com/ptarmiganlabs/butler-sos/commit/08a7753c7752dd724b6498f7b3a3a24ad7e3cab3))
+* leave out more values in config error messages ([52c503b](https://github.com/ptarmiganlabs/butler-sos/commit/52c503b33dac99c170e64520fc985e3b36186188))
+* mask a crash dump's stack before its file paths are shortened ([2135ac5](https://github.com/ptarmiganlabs/butler-sos/commit/2135ac5f7daae9acea2b8cd56ac02ab8bc8f4fac))
+* mask more kinds of credentials in crash dumps and fatal errors ([fa0f81d](https://github.com/ptarmiganlabs/butler-sos/commit/fa0f81d4bfc26c81a3d863f4dfc16b4af13882c2))
+* mask private keys, lists and objects with credentials in crash dumps ([8e1e916](https://github.com/ptarmiganlabs/butler-sos/commit/8e1e9166b292b5a500e32f21cdc0c8f5df38521f))
+* store log events with semicolons under the right names ([b93ed25](https://github.com/ptarmiganlabs/butler-sos/commit/b93ed257103c8c808a1e860caab121a3ae4ffd93))
+* store user events with semicolons under the right names ([78d0d0b](https://github.com/ptarmiganlabs/butler-sos/commit/78d0d0b2f4d6ae4349010db7364ae69c82edd7a7))
+
+
+### Miscellaneous
+
+* **deps-dev:** update js-yaml in the development tools ([42c8837](https://github.com/ptarmiganlabs/butler-sos/commit/42c88373ce7bef255d12312c6b514505b2498ec1))
+* **deps:** bump @grpc/grpc-js from 1.14.5 to 1.14.7 ([07aa970](https://github.com/ptarmiganlabs/butler-sos/commit/07aa9704b20e8173eb1079dd8f4081411e1f1ca2))
+* **deps:** update ws to 8.23.4 ([aef535f](https://github.com/ptarmiganlabs/butler-sos/commit/aef535f7c5cc437998d2455c746871756dfc2408))
+* put the first line of a made-up private key together from parts ([6dcd446](https://github.com/ptarmiganlabs/butler-sos/commit/6dcd446023d6f5c074e3485f8730bac6e3789b60))
+* regenerate third-party notices for @grpc/grpc-js 1.14.7 ([6b406a5](https://github.com/ptarmiganlabs/butler-sos/commit/6b406a5b815e139f6cc5a933651d529c929118a2))
+
+
+### Refactoring
+
+* find the first brace of a value with a counter of its own ([795f22e](https://github.com/ptarmiganlabs/butler-sos/commit/795f22e06fe38295394700534959ed98ef4bcf45))
+
+
+### Documentation
+
+* say what older user events in New Relic can hold ([dc5921f](https://github.com/ptarmiganlabs/butler-sos/commit/dc5921f92995837ea33079bf0ef198b8301449b8))
+
 ## [15.9.1](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.9.0...butler-sos-v15.9.1) (2026-12-29)
 
 
