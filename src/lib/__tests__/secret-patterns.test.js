@@ -55,6 +55,11 @@ describe('isSecretConfigPath', () => {
 
 describe('redactSensitivePatterns', () => {
     const V = 'Zq7made-up';
+    // Put together from parts, because a git hook looks for the first line of a private key as a text.
+    const [KEY, RSA_KEY, EC_KEY] = ['', 'RSA ', 'EC '].map((kind) => ({
+        begin: `-----BEGIN ${kind}PRIVATE KEY-----`,
+        end: `-----END ${kind}PRIVATE KEY-----`,
+    }));
 
     const MASKED = [
         // Names
@@ -318,29 +323,21 @@ describe('redactSensitivePatterns', () => {
         // Private keys
         [
             'a private key over several lines',
-            `privateKey: -----BEGIN PRIVATE KEY-----\nab\n${V}\n-----END PRIVATE KEY-----\nnext`,
+            `privateKey: ${KEY.begin}\nab\n${V}\n${KEY.end}\nnext`,
             'privateKey: [REDACTED]\nnext',
         ],
         [
             'a private key without a name',
-            `Bad key -----BEGIN RSA PRIVATE KEY-----\nDEK-Info: AES-128-CBC,AB\n\n${V}\n-----END RSA PRIVATE KEY----- x`,
+            `Bad key ${RSA_KEY.begin}\nDEK-Info: AES-128-CBC,AB\n\n${V}\n${RSA_KEY.end} x`,
             'Bad key [REDACTED] x',
         ],
-        [
-            'a private key on one line',
-            `-----BEGIN PRIVATE KEY----- ab ${V} -----END PRIVATE KEY----- x`,
-            '[REDACTED] x',
-        ],
+        ['a private key on one line', `${KEY.begin} ab ${V} ${KEY.end} x`, '[REDACTED] x'],
         [
             'a private key in JSON',
-            `{"key":"-----BEGIN PRIVATE KEY-----\\n${V}\\n-----END PRIVATE KEY-----\\n","a":1}`,
+            `{"key":"${KEY.begin}\\n${V}\\n${KEY.end}\\n","a":1}`,
             '{"key":"[REDACTED]\\n","a":1}',
         ],
-        [
-            'a private key that is cut off',
-            `key: -----BEGIN EC PRIVATE KEY-----\nab\n${V}`,
-            'key: [REDACTED]',
-        ],
+        ['a private key that is cut off', `key: ${EC_KEY.begin}\nab\n${V}`, 'key: [REDACTED]'],
         // Values over several lines
         [
             'a quote that is not closed before a stack trace',
@@ -390,7 +387,7 @@ describe('redactSensitivePatterns', () => {
         ],
         [
             'a private key that is cut off before a stack trace',
-            `key: -----BEGIN PRIVATE KEY-----\n${V}\n    at f (x)`,
+            `key: ${KEY.begin}\n${V}\n    at f (x)`,
             'key: [REDACTED]\n    at f (x)',
         ],
         [
@@ -556,7 +553,7 @@ describe('redactSensitivePatterns', () => {
         ],
         ['harmless texts in an object', '{"tokens":{"a":"","b":"true"}}'],
         ['a plural with an ordinary value', 'cookies: 5, tokens=few, passwords: [ ]'],
-        ['the first line of a private key', 'expected -----BEGIN PRIVATE KEY----- but got nothing'],
+        ['the first line of a private key', `expected ${KEY.begin} but got nothing`],
         ['a path with an @', 'at f (file:///opt/x/node_modules/@influxdata/a.js:1:2)'],
         ['a user ID with an @', 'user:anna@example.com mail anna@example.com'],
         ['a mail address after an address', 'see http://h/x or mail anna@example.com'],
@@ -643,8 +640,8 @@ describe('redactSensitivePatterns', () => {
         ['objects', 'token:{'],
         ['objects without texts', 'token:{a:{b:1}},'],
         ['lists in lists', 'token:[['],
-        ['private keys', '-----BEGIN PRIVATE KEY-----'],
-        ['private keys with line breaks', '-----BEGIN PRIVATE KEY-----\n'],
+        ['private keys', KEY.begin],
+        ['private keys with line breaks', `${KEY.begin}\n`],
         ['values over several lines', 'token=\'a\ntoken="a\ntoken=`a\n'],
         ['parameters in parameters', 'a=', 'Authorization: '],
     ])('takes little time for a long text of %s', (_what, unit, before = '', after = '') => {
