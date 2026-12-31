@@ -353,10 +353,12 @@ export async function initInfluxDBClient(settings) {
 
             // Say only whether the token is set and how long it is. Even its first characters
             // must not reach the log (#1546). The length helps spot a token cut short in copying.
+            // Worded so that the masking of credentials in log lines leaves it alone: what follows
+            // "Token:" is taken for one.
             const tokenForLog =
                 typeof token === 'string' && token.length > 0
-                    ? `set, ${token.length} characters`
-                    : 'not set';
+                    ? `The token is set, ${token.length} characters`
+                    : 'The token is not set';
 
             try {
                 settings.influx = new InfluxDBClient3({
@@ -382,7 +384,7 @@ export async function initInfluxDBClient(settings) {
                     settings.logger.info(`INFLUXDB3 METRICS INIT:   Host: ${hostName}`);
                     settings.logger.info(`INFLUXDB3 METRICS INIT:   Port: ${port}`);
                     settings.logger.info(`INFLUXDB3 METRICS INIT:   Database: ${database}`);
-                    settings.logger.info(`INFLUXDB3 METRICS INIT:   Token: ${tokenForLog}`);
+                    settings.logger.info(`INFLUXDB3 METRICS INIT:   ${tokenForLog}`);
                     settings.logger.info(
                         `INFLUXDB3 METRICS INIT:   Socket timeout: ${writeTimeout}ms`
                     );
@@ -397,7 +399,7 @@ export async function initInfluxDBClient(settings) {
                     settings.logger.info(`INFLUXDB3 METRICS INIT:   Host: ${hostName}`);
                     settings.logger.info(`INFLUXDB3 METRICS INIT:   Port: ${port}`);
                     settings.logger.info(`INFLUXDB3 METRICS INIT:   Database: ${database}`);
-                    settings.logger.info(`INFLUXDB3 METRICS INIT:   Token: ${tokenForLog}`);
+                    settings.logger.info(`INFLUXDB3 METRICS INIT:   ${tokenForLog}`);
                     settings.logger.info(
                         `INFLUXDB3 METRICS INIT:   Socket timeout: ${writeTimeout}ms`
                     );

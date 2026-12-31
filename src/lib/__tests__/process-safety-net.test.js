@@ -385,6 +385,50 @@ describe('process safety net - secret redaction in logged errors', () => {
 
         exitSpy.mockRestore();
     });
+
+    test('redacts secrets from a rejection when the logger fails', () => {
+        const logger = {
+            error: () => {
+                throw new Error('cannot send the log: token=logger-secret');
+            },
+        };
+        setGlobalsRef({ logger, getErrorMessage: (err) => err.message });
+
+        handleUnhandledRejection(new Error('Connection failed: password=hunter2'));
+
+        expect(consoleErrorSpy.mock.calls).toEqual([
+            [
+                'Unhandled promise rejection (logging failed: cannot send the log: ' +
+                    'token=[REDACTED]): Connection failed: password=[REDACTED]',
+            ],
+        ]);
+    });
+
+    test.each([
+        ['a text', 'Connection failed: password=hunter2', 'Connection failed: password=[REDACTED]'],
+        ['not a text', 42, '42'],
+        ['missing', undefined, 'unformattable error'],
+    ])(
+        'reports a fatal error that cannot be formatted, when its message is %s',
+        async (_what, message, expected) => {
+            const exitSpy = jest.spyOn(process, 'exit').mockImplementation(() => {});
+            const logger = { error: jest.fn() };
+            const getErrorMessage = () => {
+                throw new Error('broken formatter');
+            };
+            setGlobalsRef({ logger, getErrorMessage });
+            writeCrashDump.mockClear();
+
+            await handleUncaughtException({ message });
+
+            const line = `FATAL: Uncaught exception – writing crash dump… ${expected}`;
+            expect(logger.error.mock.calls).toEqual([[line]]);
+            expect(consoleErrorSpy.mock.calls).toEqual([[line]]);
+            expect(writeCrashDump).toHaveBeenCalledTimes(1);
+
+            exitSpy.mockRestore();
+        }
+    );
 });
 
 describe('registerProcessSafetyNet', () => {
