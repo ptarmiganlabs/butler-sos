@@ -231,7 +231,9 @@ export async function writeCrashDump(error, source) {
 
         const errorType = error?.constructor?.name ?? 'Error';
         const errorMessage = redactSensitivePatterns(error?.message ?? String(error));
-        const errorStack = redactSensitivePatterns(sanitizeStackTrace(error?.stack));
+        // Masked first: shortening a path can remove the name in front of a value, and the masking
+        // needs that name.
+        const errorStack = sanitizeStackTrace(redactSensitivePatterns(error?.stack));
 
         const crashData = {
             version: '1.0',
