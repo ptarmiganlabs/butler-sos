@@ -78,7 +78,30 @@ const testSchema = {
     },
 };
 
+// The YAML parsers the loader registers with node-config, by file extension. Jest cannot load
+// node-config's own module for them, and config-loader-files.test.js runs the real one.
+const registeredParsers = {};
+/**
+ * Stands in for node-config's parser module.
+ *
+ * @returns {object} The module.
+ */
+const parserModule = () => ({
+    default: {
+        /**
+         * Keeps a parser.
+         *
+         * @param {string} extension - The file extension.
+         * @param {(file: string|null, text: string) => unknown} parser - The parser.
+         */
+        setParser(extension, parser) {
+            registeredParsers[extension] = parser;
+        },
+    },
+});
+
 jest.unstable_mockModule('config', () => ({ default: configTree }));
+jest.unstable_mockModule('config/parser.js', parserModule);
 jest.unstable_mockModule('../../config-file-schema.js', () => ({ default: testSchema }));
 jest.unstable_mockModule('../../sea-wrapper.js', () => ({
     default: { isSea: () => false, initialize: () => {} },
@@ -606,6 +629,212 @@ describe('newRelicAccountsFromCommandLine', () => {
             { accountName: 'A', accountId: '1', insertApiKey: 'keyA' },
             { accountName: 'B', accountId: '2', insertApiKey: 'keyB' },
         ]);
+    });
+});
+
+describe('reading YAML files for node-config', () => {
+    const file = '/config/production.yaml';
+    let loader;
+    let errorSpy;
+
+    beforeEach(async () => {
+        jest.clearAllMocks();
+        jest.spyOn(console, 'info').mockImplementation(() => {});
+        jest.spyOn(console, 'warn').mockImplementation(() => {});
+        errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+        // An earlier test leaves the loader of a packaged build, which registers no parser.
+        jest.resetModules();
+        loader = await import('../config-loader.js');
+        // Registers the parsers.
+        await loader.initConfig(makeSettings());
+    });
+
+    afterEach(() => {
+        errorSpy.mockRestore();
+    });
+
+    /**
+     * Reloads a config whose files are read with the parser the loader registered, and wraps its
+     * errors as node-config does.
+     *
+     * @param {Array<[string|null, string]>} files - Each file read, and its text.
+     * @returns {Promise<{result: object, warnings: string[]}>} The outcome, and what was warned
+     *     about.
+     */
+    async function reload(files) {
+        const config = {};
+        Object.defineProperty(config, 'util', {
+            value: {
+                /**
+                 * Reads the files.
+                 *
+                 * @returns {object} The latest file's config.
+                 */
+                loadFileConfigs() {
+                    let tree;
+                    for (const [name, text] of files) {
+                        try {
+                            tree = registeredParsers.yaml(name, text);
+                        } catch (err) {
+                            throw new Error(`Cannot parse config file: '${name}': ${err}`);
+                        }
+                    }
+                    return tree;
+                },
+                attachProtoDeep: jest.fn(),
+            },
+        });
+        const log = { info: jest.fn(), warn: jest.fn() };
+        const settings = { options: { skipConfigVerification: true }, configFile: file, config };
+        const result = await loader.loadConfigForReload(settings, log);
+        const warnings = log.warn.mock.calls
+            .map(([message]) => message)
+            .filter((message) => message.includes('is not read as'));
+        return { result, warnings, all: log.warn.mock.calls.flat() };
+    }
+
+    test('is done for both extensions, with the values the yaml package gives', () => {
+        expect(Object.keys(registeredParsers).sort()).toEqual(['yaml', 'yml']);
+        const text = 'a: 1\nb: [yes, 0o17, 2026-01-02]\nc: &x {d: "e"}\nf: {<<: *x}\ng:\n';
+        expect(registeredParsers.yaml(file, text)).toEqual({
+            a: 1,
+            b: ['yes', 15, '2026-01-02'],
+            c: { d: 'e' },
+            f: { '<<': { d: 'e' } },
+            g: null,
+        });
+        expect(registeredParsers.yml(null, '5')).toBe(5);
+        expect(registeredParsers.yaml(file, '')).toBeNull();
+    });
+
+    test('gives a config file that is not valid YAML the report the file check gives', async () => {
+        const { result } = await reload([
+            [file, 'Butler-SOS:\n  password: *hunter2secret\n  logLevel: info\n'],
+        ]);
+        expect(result).toEqual({
+            problems: [
+                {
+                    path: null,
+                    line: 2,
+                    column: 13,
+                    message: expect.stringMatching(
+                        /^The file is not valid YAML: unidentified alias\. .* put it in single quotes\.$/
+                    ),
+                    snippet: expect.stringContaining('2 |   password: ...'),
+                },
+            ],
+        });
+        expect(JSON.stringify(result)).not.toContain('hunter2secret');
+    });
+
+    test('gives the line and column of a mistake only node-config finds', async () => {
+        const { result } = await reload([[file, 'Butler-SOS:\n  password: ,hunter2secret\n']]);
+        expect(result.problems).toHaveLength(1);
+        expect(result.problems[0]).toMatchObject({ line: 2, column: 13 });
+        expect(result.problems[0].message).toContain('The value starts with ",", which has ');
+        expect(JSON.stringify(result)).not.toContain('hunter2secret');
+    });
+
+    test('names another file with the mistake, and where in it', async () => {
+        const { result } = await reload([
+            [file, 'Butler-SOS: {}\n'],
+            ['/config/local.yaml', 'Butler-SOS:\n  password: "hunter2secret\\q"\n'],
+        ]);
+        expect(result.problems).toEqual([
+            {
+                path: null,
+                line: null,
+                column: null,
+                message: expect.stringMatching(
+                    /^The config could not be loaded, because of a problem in \/config\/local\.yaml, line 2, column \d+\. The file is not valid YAML: unknown escape sequence\.$/
+                ),
+                snippet: expect.stringContaining('2 |   password: ...'),
+            },
+        ]);
+        expect(JSON.stringify(result)).not.toContain('hunter2secret');
+    });
+
+    test('names another file with a mistake that has no position', async () => {
+        const { result } = await reload([['/config/local.yaml', 'a: 1\n---\nb: hunter2secret\n']]);
+        expect(result.problems[0].message).toBe(
+            'The config could not be loaded, because of a problem in /config/local.yaml. The file is not valid YAML: expected a single document in the stream, but found more.'
+        );
+    });
+
+    test('says that a value from an environment variable is not valid', () => {
+        expect(() => registeredParsers.yaml(null, '*hunter2secret')).toThrow(
+            /^The value is not valid YAML: unidentified alias\. The value starts with "\*"/
+        );
+    });
+
+    test('warns about a value that loads as something else, without the value', async () => {
+        const { result, warnings } = await reload([
+            [file, 'Butler-SOS:\n  token: !hunter2secret\n  password: {{hunter2secret}}\n'],
+        ]);
+        expect(result.problems).toEqual([]);
+        expect(warnings).toEqual([
+            expect.stringMatching(
+                /^MAIN: Config file \/config\/production\.yaml, line 2, column 10: The value is not read as it is written\. It starts with "!"/
+            ),
+            expect.stringMatching(
+                /^MAIN: Config file \/config\/production\.yaml, line 3, column 13: The value is not read as it is written\. It starts with "\{"/
+            ),
+        ]);
+        expect(warnings.join('\n')).not.toContain('hunter2secret');
+    });
+
+    test('warns about anything else the parser does, without text from the file', async () => {
+        const { result, all } = await reload([[file, '%hunter2secret\n---\nButler-SOS: {}\n']]);
+        expect(result.problems).toEqual([]);
+        expect(all).toContain(
+            'MAIN: Config file /config/production.yaml, line 1, column 1: Unknown directive.'
+        );
+    });
+
+    test('forgets what an earlier load found', async () => {
+        await reload([[file, 'Butler-SOS:\n  password: !hunter2secret\n']]);
+        const second = await reload([[file, 'Butler-SOS: {}\n']]);
+        expect(second.result.problems).toEqual([]);
+        expect(second.warnings).toEqual([]);
+
+        await reload([[file, 'password: *hunter2secret\n']]);
+        const settings = {
+            options: { skipConfigVerification: true },
+            configFile: file,
+            config: {},
+        };
+        Object.defineProperty(settings.config, 'util', {
+            value: {
+                /** Fails for another reason than the load before. */
+                loadFileConfigs() {
+                    throw new Error('Config file cannot be read');
+                },
+            },
+        });
+        const { problems } = await loader.loadConfigForReload(settings, { info() {}, warn() {} });
+        expect(problems[0].message).toBe(
+            'The config could not be loaded: Config file cannot be read'
+        );
+    });
+
+    test('masks what node-config says about files of other kinds', async () => {
+        const settings = {
+            options: { skipConfigVerification: true },
+            configFile: file,
+            config: {},
+        };
+        Object.defineProperty(settings.config, 'util', {
+            value: {
+                /** Fails as a script among the config files can. */
+                loadFileConfigs() {
+                    throw new Error('Cannot parse config file: password=hunter2secret');
+                },
+            },
+        });
+        const { problems } = await loader.loadConfigForReload(settings, { info() {}, warn() {} });
+        expect(problems[0].message).toBe(
+            'The config could not be loaded: Cannot parse config file: password=[REDACTED]'
+        );
     });
 });
 

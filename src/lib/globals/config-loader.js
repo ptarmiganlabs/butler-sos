@@ -1,9 +1,16 @@
 import upath from 'path';
 import fs from 'fs-extra';
 import { fileURLToPath } from 'url';
+import { parseDocument, LineCounter, visit, isCollection } from 'yaml';
 import sea from '../sea-wrapper.js';
 import { verifyConfigFileSchema, verifyAppConfig } from '../config-file-verify.js';
-import { renderConfigReport, yamlSyntaxProblem } from '../config-error-format.js';
+import {
+    misreadValue,
+    reasonWithoutValues,
+    renderConfigReport,
+    yamlSyntaxProblem,
+} from '../config-error-format.js';
+import { redactSensitivePatterns } from '../secret-patterns.js';
 import configFileSchema from '../config-file-schema.js';
 import { extensions } from '#extensions';
 import { applyConfigSchema } from '../extensions/apply.js';
@@ -47,13 +54,154 @@ function fileProblem(message) {
 }
 
 /**
+ * What {@link parseYamlFile} found in the files of the latest load: the problem that stopped it,
+ * and warnings about values that are not read as they are written.
+ *
+ * @type {{file: string|null, problem: import('../config-error-format.js').ConfigProblem|null,
+ *     warnings: string[]}}
+ */
+const yamlFindings = { file: null, problem: null, warnings: [] };
+
+/** Forgets what was found in the files of an earlier load. */
+function clearYamlFindings() {
+    Object.assign(yamlFindings, { file: null, problem: null, warnings: [] });
+}
+
+/**
+ * Reads one YAML text for node-config, in place of the YAML parser node-config brings in itself.
+ *
+ * The values are the same: this is the parser node-config uses, with its options. What differs is
+ * what is said about a faulty file. The parser's own errors and warnings quote the line they are
+ * about, which can hold a password, and end up in the log. So an error is worded as the config file
+ * check words it, and warnings are kept in {@link yamlFindings} for the caller to print.
+ *
+ * node-config also looks for its parser in the folder Butler SOS is started from, and reads no
+ * YAML file at all when it is not there (issue #1675).
+ *
+ * @param {string|null} file - The file, or null for a value from an environment variable.
+ * @param {string} text - The YAML text.
+ * @param {(text: string) => unknown} loadYaml - js-yaml's `load`, which the config file check uses.
+ * @returns {unknown} The parsed value.
+ * @throws {Error} When the text is not valid YAML. The message holds no value.
+ */
+function parseYamlFile(file, text, loadYaml) {
+    const lineCounter = new LineCounter();
+    const doc = parseDocument(text, { logLevel: 'error', prettyErrors: false, lineCounter });
+
+    let value;
+    try {
+        if (doc.errors.length > 0) throw doc.errors[0];
+        value = doc.toJS();
+    } catch (err) {
+        const problem = yamlSyntaxProblem(
+            checkedYamlError(err, text, lineCounter, loadYaml),
+            text,
+            file ? 'file' : 'value'
+        );
+        if (file) Object.assign(yamlFindings, { file, problem });
+        // The parser's own error is not kept as the cause, as it quotes the file.
+        throw new Error(problem.message);
+    }
+
+    /**
+     * Notes a warning about a place in the text.
+     *
+     * @param {number} offset - The offset of the place.
+     * @param {string} [reason] - What the parser says, when it is not that the value there is read
+     *     as something else.
+     */
+    const warn = (offset, reason) => {
+        const { line, col } = lineCounter.linePos(offset);
+        const { column, message } = reason
+            ? { column: col, message: `${reasonWithoutValues(reason)}.` }
+            : misreadValue(text, line, col);
+        const where = file ? `Config file ${file}` : 'Config in an environment variable';
+        yamlFindings.warnings.push(`${where}, line ${line}, column ${column}: ${message}`);
+    };
+
+    for (const { code, message, pos } of doc.warnings) {
+        warn(pos[0], code === 'TAG_RESOLVE_FAILED' ? undefined : message);
+    }
+    visit(doc, {
+        /**
+         * Notes a list or a section used as a setting's name, as `{{x}}` is read.
+         *
+         * @param {unknown} _key - Where the pair is.
+         * @param {import('yaml').Pair} pair - The pair.
+         */
+        Pair(_key, pair) {
+            if (isCollection(pair.key)) warn(pair.key.range[0]);
+        },
+    });
+    return value;
+}
+
+/**
+ * The error the config file check gives for a YAML text, so that the same mistake is worded the
+ * same way wherever it is found. For a text the check accepts, the error node-config's parser gave.
+ *
+ * @param {Error & {pos?: [number, number]}} err - The error node-config's parser gave.
+ * @param {string} text - The YAML text.
+ * @param {LineCounter} lineCounter - The lines of the text.
+ * @param {(text: string) => unknown} loadYaml - js-yaml's `load`.
+ * @returns {Error|{reason: string, mark?: {line: number, column: number}}} An error for
+ *     {@link yamlSyntaxProblem}.
+ */
+function checkedYamlError(err, text, lineCounter, loadYaml) {
+    try {
+        loadYaml(text);
+    } catch (checkErr) {
+        return checkErr;
+    }
+    if (!err.pos) return err;
+    const { line, col } = lineCounter.linePos(err.pos[0]);
+    return { reason: err.message, mark: { line: line - 1, column: col - 1 } };
+}
+
+/**
  * Loads the config through node-config, from where the environment variables set earlier point.
+ *
+ * A packaged build has parsed the file already, and gives node-config no YAML file to read.
  *
  * @returns {Promise<object>} The loaded config.
  * @throws {Error} When node-config cannot load the config.
  */
 async function loadNodeConfig() {
+    clearYamlFindings();
+    if (!sea.isSea()) {
+        const { default: parser } = await import('config/parser.js');
+        const { load } = await import('js-yaml');
+        for (const extension of ['yaml', 'yml']) {
+            parser.setParser(extension, (file, text) => parseYamlFile(file, text, load));
+        }
+    }
     return (await import('config')).default;
+}
+
+/**
+ * The problem to report when node-config could not load the config.
+ *
+ * @param {object} settings - The settings object, with `settings.configFile` set.
+ * @param {Error} err - The error node-config gave.
+ * @returns {import('../config-error-format.js').ConfigProblem} The problem.
+ */
+function loadProblem(settings, err) {
+    const { file, problem } = yamlFindings;
+    if (!problem) {
+        return fileProblem(
+            `The config could not be loaded: ${redactSensitivePatterns(err.message)}`
+        );
+    }
+    if (upath.resolve(file) === settings.configFile) return problem;
+
+    // node-config reads other files beside the config file too, such as local.yaml.
+    const position = problem.line ? `, line ${problem.line}, column ${problem.column}` : '';
+    return {
+        ...problem,
+        line: null,
+        column: null,
+        message: `The config could not be loaded, because of a problem in ${file}${position}. ${problem.message}`,
+    };
 }
 
 /**
@@ -421,14 +569,16 @@ export async function loadConfigForReload(settings, log) {
     }
 
     let config;
+    clearYamlFindings();
     try {
         // A fresh load, from the same files and environment variables as at startup. The config
         // Butler SOS runs on is left alone.
         config = settings.config.util.loadFileConfigs();
         settings.config.util.attachProtoDeep(config);
     } catch (err) {
-        return { problems: [fileProblem(`The config could not be loaded: ${err.message}`)] };
+        return { problems: [loadProblem(settings, err)] };
     }
+    yamlFindings.warnings.forEach((warning) => log.warn(`MAIN: ${warning}`));
 
     const problems = await finishLoadedConfig(settings, config, log);
     if (problems.length > 0) {
@@ -493,11 +643,10 @@ export async function initConfig(settings) {
     try {
         settings.config = await loadNodeConfig();
     } catch (err) {
-        await configNotValid(settings, [
-            fileProblem(`The config could not be loaded: ${err.message}`),
-        ]);
+        await configNotValid(settings, [loadProblem(settings, err)]);
         return;
     }
+    yamlFindings.warnings.forEach((warning) => console.warn(`MAIN: ${warning}`));
 
     const problems = await finishLoadedConfig(settings, settings.config, console);
     if (problems.length > 0) {

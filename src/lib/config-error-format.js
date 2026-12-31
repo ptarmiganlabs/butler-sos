@@ -12,10 +12,12 @@
  * build contributes through the extension seam - get the same messages without changes here.
  *
  * The report goes to the console and from there into service and container logs, so it never
- * shows the value of a setting that holds a credential, and never shows the values in an excerpt
- * of the file: see {@link containsSecret} and {@link yamlSyntaxProblem}.
+ * shows the value of a setting that holds a credential, nor an address or another text that may
+ * have one in it, and never shows the values in an excerpt of the file: see {@link containsSecret},
+ * {@link mayHoldCredential} and {@link yamlSyntaxProblem}.
  */
 
+import { isIP } from 'node:net';
 import { parseDocument, LineCounter, isMap, isSeq, isAlias, isScalar } from 'yaml';
 
 import { isSecretConfigPath } from './secret-patterns.js';
@@ -45,6 +47,9 @@ import { isSecretConfigPath } from './secret-patterns.js';
 
 /** What is shown in place of a value that must not be printed. */
 const HIDDEN_VALUE = 'a secret value (not shown)';
+
+/** What is shown in place of a value that is no credential, but may have one in it. */
+const HIDDEN_ADDRESS = 'a value that may have a password in it (not shown)';
 
 /** What is shown in place of each value in an excerpt of the file. */
 const EXCERPT_VALUE = '...';
@@ -266,20 +271,59 @@ function definitionsAt(root, segments) {
     return nodes;
 }
 
+/** The formats of a setting that holds an address. */
+const ADDRESS_FORMATS = new Set(['hostname', 'ipv4', 'ipv6', 'uri', 'uri-reference']);
+
+/**
+ * Tells whether a text may have a credential in it, although its setting does not hold one: an
+ * address with a user name and password, or with a token after the `?`.
+ *
+ * An address is only described here when it is not a valid one, so where its password starts and
+ * ends cannot be told. The value of an address setting is therefore taken to have one as soon as
+ * it is more than a name. In any other setting, where a text is seldom an address, it takes one of
+ * the parts only an address with a credential has.
+ *
+ * @param {string} value - The text.
+ * @param {boolean} isAddress - Whether the setting holds an address.
+ * @returns {boolean} True when the text must not be shown.
+ */
+function mayHoldCredential(value, isAddress) {
+    return isAddress ? /[@/?#:]/.test(value) : /@|:\/\/|[?&][\w.-]+=/.test(value);
+}
+
+/**
+ * Describes the value of an address setting, for a message that is not about its form.
+ *
+ * @param {unknown} value - The value.
+ * @returns {string} The value in quotes when it is only a name or an IP address, otherwise words
+ *     that say why it is not shown.
+ */
+export function describeAddress(value) {
+    const text = String(value);
+    // An IPv6 address has colons in it, but no password.
+    if (isIP(text) === 0 && mayHoldCredential(text, true)) return HIDDEN_ADDRESS;
+    return `"${text}"`;
+}
+
 /**
  * Describes a value as found in the config file.
  *
  * @param {unknown} value - The value.
- * @param {boolean} [secret] - Whether the value must not be shown.
- * @returns {string} The value in words: strings quoted, numbers and booleans as written.
+ * @param {object} [setting] - What is known about its setting.
+ * @param {boolean} [setting.secret] - Whether the setting holds a credential.
+ * @param {boolean} [setting.isAddress] - Whether the setting holds an address.
+ * @returns {string} The value in words: strings quoted, numbers and booleans as written, and
+ *     neither when it must not be shown.
  */
-function describeValue(value, secret = false) {
+function describeValue(value, { secret = false, isAddress = false } = {}) {
     if (value === undefined) return 'missing';
     if (value === null) return 'empty';
     if (Array.isArray(value)) return 'a list';
     if (typeof value === 'object') return 'a section of settings';
     if (secret) return HIDDEN_VALUE;
-    if (typeof value === 'string') return JSON.stringify(value);
+    if (typeof value === 'string') {
+        return mayHoldCredential(value, isAddress) ? HIDDEN_ADDRESS : JSON.stringify(value);
+    }
     if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
         return String(value);
     }
@@ -519,6 +563,18 @@ function quotedValueHint(data, types) {
 }
 
 /**
+ * Points out an address given where only a host name or an IP address belongs.
+ *
+ * @param {unknown} data - The value found.
+ * @param {string} format - The format expected.
+ * @returns {string} The hint, with a leading space, or an empty string.
+ */
+function nameOnlyHint(data, format) {
+    if (!['hostname', 'ipv4'].includes(format) || typeof data !== 'string') return '';
+    return mayHoldCredential(data, true) ? ' Leave out http://, the port and the path.' : '';
+}
+
+/**
  * Counts entries in words.
  *
  * @param {number} n - The count.
@@ -632,15 +688,32 @@ function withoutDuplicates(errors) {
 }
 
 /**
+ * The name to show for a setting that is not allowed.
+ *
+ * With no space after its colon, inside braces or quotes, YAML takes a setting and its value for
+ * one long name: `{password:abc}` is a setting called `password:abc`. So the name ends at the
+ * first colon or equals sign. For a name that looks like a credential, it also ends at the first
+ * space.
+ *
+ * @param {string} name - The name as YAML reads it.
+ * @returns {string} The part of it that is the setting's name.
+ */
+function shownSettingName(name) {
+    const [beforeColon] = name.split(/[:=]/, 1);
+    const [firstWord] = beforeColon.trim().split(/\s/, 1);
+    return (isSecretConfigPath(firstWord) ? firstWord : beforeColon.trim()) || EXCERPT_VALUE;
+}
+
+/**
  * Finds the closest allowed setting for each setting that is not allowed.
  *
  * This is worked out before any message is written, so that a missing required setting a
  * misspelling accounts for is left out wherever it comes in the list.
  *
  * @param {object[]} errors - AJV errors.
- * @returns {{suggestions: Map<object, {suggestion: string|null, required: boolean}>, merged:
- *     Set<object>}} The suggestion for each `additionalProperties` error, and the `required`
- *     errors folded into one.
+ * @returns {{suggestions: Map<object, {name: string, suggestion: string|null, required: boolean}>,
+ *     merged: Set<object>}} The name to show and the suggestion for each `additionalProperties`
+ *     error, and the `required` errors folded into one.
  */
 function findMisspellings(errors) {
     const missingBySection = new Map();
@@ -659,11 +732,12 @@ function findMisspellings(errors) {
         const candidates = Object.keys(error.parentSchema?.properties ?? {}).filter(
             (candidate) => !Object.hasOwn(present, candidate)
         );
-        const suggestion = closestSetting(error.params.additionalProperty, candidates);
+        const name = shownSettingName(error.params.additionalProperty);
+        const suggestion = closestSetting(name, candidates);
         const missing = suggestion && missingBySection.get(error.instancePath)?.get(suggestion);
         const required = Boolean(missing) && !merged.has(missing);
         if (required) merged.add(missing);
-        suggestions.set(error, { suggestion, required });
+        suggestions.set(error, { name, suggestion, required });
     }
 
     return { suggestions, merged };
@@ -672,12 +746,19 @@ function findMisspellings(errors) {
 /**
  * Says what is wrong with a setting that is not allowed.
  *
- * @param {{suggestion: string|null, required: boolean}} misspelling - The closest allowed setting.
+ * @param {{name: string, suggestion: string|null, required: boolean}} misspelling - The name
+ *     shown for the setting, and the closest allowed one.
+ * @param {string} fullName - The setting's name as YAML reads it.
  * @returns {string} The message.
  */
-function unknownSettingMessage({ suggestion, required }) {
-    if (!suggestion) return 'is not a known setting. Check the spelling, or remove it.';
+function unknownSettingMessage({ name, suggestion, required }, fullName) {
     const requiredText = required ? ` "${suggestion}" is required.` : '';
+    if (name !== fullName) {
+        const meant =
+            suggestion && suggestion !== name ? ` Did you mean the setting "${suggestion}"?` : '';
+        return `is not written as a setting. Write its name, a colon, a space and then its value.${meant}${requiredText}`;
+    }
+    if (!suggestion) return 'is not a known setting. Check the spelling, or remove it.';
     return `is not a known setting. Did you mean "${suggestion}"?${requiredText}`;
 }
 
@@ -728,9 +809,11 @@ function messageFor(error, { data, schema, branchErrors, suggestions }) {
     const section = pointerToSegments(error.instancePath);
 
     if (error.keyword === 'additionalProperties') {
-        const segments = [...section, error.params.additionalProperty];
-        const message = unknownSettingMessage(suggestions.get(error));
-        return { segments, path: toDottedPath(segments, data), message, found: null };
+        const fullName = error.params.additionalProperty;
+        const misspelling = suggestions.get(error);
+        const message = unknownSettingMessage(misspelling, fullName);
+        const path = toDottedPath([...section, misspelling.name], data);
+        return { segments: [...section, fullName], path, message, found: null };
     }
 
     if (error.keyword === 'required') {
@@ -743,15 +826,20 @@ function messageFor(error, { data, schema, branchErrors, suggestions }) {
     }
 
     const path = toDottedPath(section, data);
+    const definitions = definitionsAt(schema, section);
     const secret =
         containsSecret(path, error.parentSchema) ||
-        definitionsAt(schema, section).some((definition) => containsSecret(path, definition));
-    const found = describeValue(error.data, secret);
+        definitions.some((definition) => containsSecret(path, definition));
+    const isAddress = [...withBranches(error.parentSchema, new Set()), ...definitions].some(
+        ({ format }) => ADDRESS_FORMATS.has(format)
+    );
+    const found = describeValue(error.data, { secret, isAddress });
     const message =
         error.keyword === 'anyOf' || error.keyword === 'oneOf'
             ? alternativesMessage(error, found, branchErrors.get(error))
             : describeError(error, found, secret);
-    return { segments: section, path, message, found };
+    const hint = error.keyword === 'format' ? nameOnlyHint(error.data, error.params.format) : '';
+    return { segments: section, path, message: `${message}${hint}`, found };
 }
 
 /**
@@ -765,7 +853,8 @@ function messageFor(error, { data, schema, branchErrors, suggestions }) {
  * - A setting that is not allowed (`additionalProperties`) is named, with the closest allowed one
  *   suggested; if that one is also reported missing, the two become one message.
  * - Messages about the same setting are joined.
- * - The value of a setting that holds a credential is not shown.
+ * - The value of a setting that holds a credential is not shown, nor one that may have a
+ *   credential in it, such as an address with a user name and password.
  *
  * @param {object[]} errors - AJV's `validate.errors`, from a validator compiled with `verbose: true`.
  * @param {object} [options] - Options.
@@ -818,6 +907,9 @@ function joinMessages(messages, found) {
 /**
  * Joins messages about the same setting into one problem, adds positions and sorts by line.
  *
+ * Settings are told apart by their segments, not by the path shown, which two settings may share:
+ * see {@link shownSettingName}.
+ *
  * @param {Array<{segments: string[], path: string|null, message: string, found: string|null}>}
  *     entries - Messages with the setting each is about.
  * @param {Locator} locate - Position lookup.
@@ -827,7 +919,7 @@ function groupBySetting(entries, locate) {
     const bySetting = new Map();
 
     for (const { segments, path, message, found } of entries) {
-        const key = path ?? '';
+        const key = JSON.stringify(segments);
         const existing = bySetting.get(key);
         if (!existing) {
             bySetting.set(key, { path, segments, found, messages: [message] });
@@ -885,11 +977,15 @@ export function settingProblem(segments, message, locate = () => null) {
     };
 }
 
+/** What a setting's name looks like, with or without quotes around it. */
+const SETTING_NAME = /^(["']?)[\w.-]+\1$/;
+
 /**
  * Writes one line of the file for an excerpt, with its value left out.
  *
  * Keys, list dashes and indentation stay, because they are what a YAML syntax error is usually
- * about. Values go, because the file may hold passwords and the excerpt goes to the log.
+ * about. Values go, because the file may hold passwords and the excerpt goes to the log. So does a
+ * key that does not look like the name of a setting, as in `password:abc : x`.
  *
  * @param {string} line - A line of the file.
  * @returns {string} The line without its value.
@@ -910,7 +1006,7 @@ function withoutValue(line) {
     if (rest.trim() === '') return line.trimEnd();
 
     const colon = keySeparator(rest);
-    if (colon > 0 && !rest.slice(0, colon).includes('#')) {
+    if (colon > 0 && SETTING_NAME.test(rest.slice(0, colon).trimEnd())) {
         const value = rest.slice(colon + 1).trim();
         return value === '' ? line.trimEnd() : `${prefix}${rest.slice(0, colon)}: ${EXCERPT_VALUE}`;
     }
@@ -961,29 +1057,131 @@ function excerpt(text, line, column) {
 }
 
 /**
+ * What a YAML parser says is wrong, without the parts that quote the file.
+ *
+ * Some of the reasons of js-yaml, and of the `yaml` package, name what they found, and that can be
+ * a password: `unknown scalar tag !<!abc>`, `unidentified alias "abc"`,
+ * `tag name cannot contain such characters: a^b`, `Invalid escape sequence \q`.
+ *
+ * @param {string} reason - What the parser says.
+ * @returns {string} The same, with `...` for a part inside the sentence that quotes the file, and
+ *     without one at its end. It has no full stop.
+ */
+export function reasonWithoutValues(reason) {
+    let text = reason
+        .replaceAll(/".*"|!?<.*>|(?:[!\\]|%(?!YAML|TAG))\S+/gs, EXCERPT_VALUE)
+        .replace(/(?<=[\w)]):\s.*/s, '');
+    while (text.endsWith('.')) text = text.slice(0, -1).trimEnd();
+    return text;
+}
+
+/** Characters that mean something else than text at the start of a YAML value. */
+const YAML_INDICATORS = '!*&%@`{[|>}],';
+
+/**
+ * Tells whether a YAML value starts right after a piece of a line.
+ *
+ * @param {string} before - The line up to there.
+ * @param {string} character - The character that follows.
+ * @returns {boolean} True after a key and its colon. For a character that does not end or separate
+ *     entries in braces, also at the start of a line, after a list dash and between the entries.
+ */
+function startsValue(before, character) {
+    const text = before.trimEnd();
+    const spaced = text !== before;
+    if (spaced && text.endsWith(':')) return true;
+    if ('}],'.includes(character)) return false;
+    if (text === '' || (spaced && text.trimStart() === '-')) return true;
+    if (text.endsWith('{') || text.endsWith('[')) return true;
+    return text.endsWith(',') && (text.includes('{') || text.includes('['));
+}
+
+/**
+ * Finds the start of the value a position is in, when it starts with a character that means
+ * something else than text in YAML.
+ *
+ * js-yaml gives the end of such a value for some of its errors and the start for others.
+ *
+ * @param {string} text - The file's contents.
+ * @param {number} line - 1-based line.
+ * @param {number} column - 1-based column.
+ * @returns {{character: string, column: number}|null} The character, and the column it is in.
+ */
+function indicatorBefore(text, line, column) {
+    const content = text.split(/\r?\n/)[line - 1] ?? '';
+    for (let index = Math.min(column, content.length) - 1; index >= 0; index--) {
+        const character = content[index];
+        if (!YAML_INDICATORS.includes(character)) continue;
+        if (!startsValue(content.slice(0, index), character)) continue;
+        // `{{x}}` starts at the first brace.
+        let start = index;
+        if (character === '{') {
+            while (content[start - 1] === '{') start--;
+        }
+        return { character, column: start + 1 };
+    }
+    return null;
+}
+
+/**
+ * Says that a value has to be in quotes to be read as text.
+ *
+ * @param {string} subject - What the sentence starts with: `The value` or `It`.
+ * @param {string} character - The character the value starts with.
+ * @returns {string} The advice.
+ */
+function quotesAdvice(subject, character) {
+    return `${subject} starts with "${character}", which has a meaning of its own in YAML. If it is meant as text, such as a password, put it in single quotes.`;
+}
+
+/**
+ * Describes a value that YAML accepts, but reads as something else than what is written.
+ *
+ * @param {string} text - The file's contents.
+ * @param {number} line - 1-based line of the value.
+ * @param {number} column - 1-based column, in the value.
+ * @returns {{column: number, message: string}} The column the value starts in, and what is wrong
+ *     and what to do. The value is not in it.
+ */
+export function misreadValue(text, line, column) {
+    const indicator = indicatorBefore(text, line, column);
+    const advice = indicator ? quotesAdvice('It', indicator.character) : 'Put it in single quotes.';
+    return {
+        column: indicator?.column ?? column,
+        message: `The value is not read as it is written. ${advice}`,
+    };
+}
+
+/**
  * Turns a YAML parse error into one problem with its line and column.
  *
  * The problem carries an excerpt of the file around the position, built from the file itself
  * rather than taken from the parser, so that every value can be left out of it.
  *
  * @param {Error & {reason?: string, mark?: {line: number, column: number}}} err - The error
- *     js-yaml threw.
+ *     js-yaml threw, or another with the same fields.
  * @param {string} [text] - The file's contents, for the excerpt.
- * @param {string} [subject] - What the config is called in the message: `file`, or `config` for
- *     text that is not in a file.
+ * @param {string} [subject] - What the text is called in the message: `file`, `config` for a
+ *     config that is not in a file, or `value` for the value of an environment variable.
  * @returns {ConfigProblem} The problem.
  */
 export function yamlSyntaxProblem(err, text, subject = 'file') {
     const mark = err?.mark;
-    const reason = err?.reason ?? err?.message ?? String(err);
+    const reason = reasonWithoutValues(err?.reason ?? err?.message ?? String(err));
     const line = typeof mark?.line === 'number' ? mark.line + 1 : null;
-    const column = typeof mark?.column === 'number' ? mark.column + 1 : null;
+    let column = typeof mark?.column === 'number' ? mark.column + 1 : null;
+
+    const indicator =
+        typeof text === 'string' && line && column ? indicatorBefore(text, line, column) : null;
+    const advice = indicator ? ` ${quotesAdvice('The value', indicator.character)}` : '';
+    // The marker goes under the start of a value that is wrong from there.
+    if (indicator && '!*'.includes(indicator.character)) column = indicator.column;
 
     const problem = {
         path: null,
         line,
         column,
-        message: `The ${subject} is not valid YAML: ${reason}.`,
+        message: `The ${subject} is not valid YAML: ${reason}.${advice}`,
     };
     if (line !== null && typeof text === 'string') problem.snippet = excerpt(text, line, column);
     return problem;

@@ -127,6 +127,27 @@ describe('healthCheckPlan', () => {
     ])('when %s, the default port is asked, as before', (_, procRoot) => {
         expect(healthCheckPlan(procRoot)).toMatchObject({ check: true, port: DEFAULT_PORT });
     });
+
+    // What js-yaml says about each of these has the lines around the mistake in it, and Docker
+    // keeps what the healthcheck prints.
+    test.each([
+        ['in the line with the mistake', '  password: !hunter2secret\n', ', line 2, column 13'],
+        ['before the mistake', '  password: hunter2secret\n   port: 1\n', ', line 3, column 8'],
+        ['after the mistake', '  port: @1\n  password: hunter2secret\n', ', line 2, column 9'],
+        ['in a second document', '  port: 1\n---\npassword: hunter2secret\n', ''],
+    ])('a password %s is not in the reason, which says where the mistake is', (name, text, at) => {
+        const procRoot = procWithConfig(name.replaceAll(' ', '-'), `Butler-SOS:\n${text}`);
+        expect(healthCheckPlan(procRoot)).toEqual({
+            check: true,
+            port: DEFAULT_PORT,
+            why: `config file config/production.yaml is not valid YAML${at}`,
+        });
+    });
+
+    test('a config file that cannot be read: the reason says why', () => {
+        const { why } = healthCheckPlan(procWithConfig('missing-why', null));
+        expect(why).toMatch(/^config file config\/production\.yaml could not be read: ENOENT/);
+    });
 });
 
 describe('findButlerSosProcess', () => {

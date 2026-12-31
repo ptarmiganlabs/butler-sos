@@ -8,7 +8,9 @@ import {
     closestSetting,
     createPositionLocator,
     formatAjvErrors,
+    misreadValue,
     pointerToSegments,
+    reasonWithoutValues,
     renderConfigReport,
     settingProblem,
     toDottedPath,
@@ -496,6 +498,79 @@ describe('config-error-format', () => {
         });
     });
 
+    describe('settings with no space after the colon', () => {
+        // In braces or quotes YAML takes `password:abc` for one long name, and the report names
+        // each setting it does not know.
+        test.each([
+            ['a colon', '{enable: true, "remoteURL:73519246": }'],
+            ['an equals sign', '{enable: true, remoteURL=73519246}'],
+        ])('are named without what follows %s, and with how to write them', (_label, section) => {
+            const problems = check(yaml(`  heartbeat: ${section}`));
+            expect(problems).toHaveLength(1);
+            expect(problems[0]).toMatchObject({
+                path: 'Butler-SOS.heartbeat.remoteURL',
+                line: 3,
+                message:
+                    'is not written as a setting. Write its name, a colon, a space and then its value. "remoteURL" is required.',
+            });
+        });
+
+        test('are named without what follows a space when the name is that of a credential', () => {
+            const [problem] = check(
+                yaml('  heartbeat: {enable: true, remoteURL: a, token 73519246}')
+            );
+            expect(problem.path).toBe('Butler-SOS.heartbeat.token');
+            expect(problem.message).not.toContain('73519246');
+        });
+
+        test('get the setting they were meant to be when the name is misspelt too', () => {
+            const [problem] = check(yaml('  heartbeat: {enable: true, "remoteUrll:73519246": }'));
+            expect(problem.path).toBe('Butler-SOS.heartbeat.remoteUrll');
+            expect(problem.message).toBe(
+                'is not written as a setting. Write its name, a colon, a space and then its value. Did you mean the setting "remoteURL"? "remoteURL" is required.'
+            );
+        });
+
+        test('are two problems when two of them have the same name', () => {
+            const problems = check(
+                yaml(
+                    '  heartbeat:',
+                    '    enable: true',
+                    '    remoteURL: a',
+                    '    "pin:73519246": 1',
+                    '    "pin:11223344": 1'
+                )
+            );
+            expect(problems.map(({ path, line }) => [path, line])).toEqual([
+                ['Butler-SOS.heartbeat.pin', 6],
+                ['Butler-SOS.heartbeat.pin', 7],
+            ]);
+        });
+
+        test('are shown as ... when they have no name', () => {
+            const [problem] = check(
+                yaml('  heartbeat: {enable: true, remoteURL: a, ":73519246": 1}')
+            );
+            expect(problem.path).toBe('Butler-SOS.heartbeat....');
+        });
+
+        test("a setting whose name holds a space or is the administrator's own stays whole", () => {
+            const [unknown] = check(
+                yaml('  heartbeat: {enable: true, remoteURL: a, my setting: 1}')
+            );
+            expect(unknown.path).toBe('Butler-SOS.heartbeat.my setting');
+            expect(unknown.message).toBe(
+                'is not a known setting. Check the spelling, or remove it.'
+            );
+
+            // The names of server tags are chosen in the config, and may have a colon in them.
+            const [tag] = check(
+                yaml('  serversToMonitor: {servers: [{headers: {"site:main": 5}}]}')
+            );
+            expect(tag.path).toBe('Butler-SOS.serversToMonitor.servers[0].headers.site:main');
+        });
+    });
+
     describe('YAML syntax errors', () => {
         test('are one problem with the line, the column and what the parser expected', () => {
             let parseError;
@@ -555,6 +630,176 @@ describe('config-error-format', () => {
             expect(nearList.snippet).not.toContain('qlik.example.com');
             expect(nearList.snippet).toContain('2 |   servers:');
             expect(nearList.snippet).toContain('3 |     - host: ...');
+
+            const nearName = excerptFor([
+                'Butler-SOS:',
+                '  "password:hunter2secret": 1',
+                '  "quoted-name": 1',
+                ' oops: true',
+            ]);
+            expect(nearName.snippet).not.toContain('hunter2secret');
+            expect(nearName.snippet).toContain('2 |   ...');
+            expect(nearName.snippet).toContain('3 |   "quoted-name": ...');
+
+            // The end of a text in quotes that goes on from the line before.
+            const nearQuote = excerptFor([
+                'Butler-SOS:',
+                '  password: "abc',
+                '    hunter2secret": 1',
+                ' oops: true',
+            ]);
+            expect(nearQuote.snippet).not.toContain('hunter2secret');
+        });
+
+        /**
+         * The problem for a config whose password is written as given.
+         *
+         * @param {string} value - What follows `password: ` in the file.
+         * @returns {object} The problem.
+         */
+        const problemWithPassword = (value) => {
+            const text = `Butler-SOS:\n  password: ${value}\n  port: 1\n`;
+            try {
+                load(text);
+            } catch (err) {
+                return yamlSyntaxProblem(err, text);
+            }
+            throw new Error('expected a YAML syntax error');
+        };
+
+        // js-yaml quotes the value in its reason for each of these.
+        test.each([
+            ['!hunter2secret', '!', 'unknown scalar tag'],
+            ['!!hunter2secret', '!', 'unknown scalar tag'],
+            ['!<hunter2secret>', '!', 'unknown scalar tag'],
+            ['!hunter2secret [a]', '!', 'unknown sequence tag'],
+            ['!hunter2secret {a: b}', '!', 'unknown mapping tag'],
+            ['!hunter2secret!abc', '!', 'undeclared tag handle'],
+            ['!hunter2secret^abc', '!', 'tag name cannot contain such characters'],
+            ['*hunter2secret', '*', 'unidentified alias'],
+        ])(
+            'for the value %s leave the value out, and say to use quotes',
+            (value, start, reason) => {
+                const problem = problemWithPassword(value);
+                expect(problem.message).toBe(
+                    `The file is not valid YAML: ${reason}. The value starts with "${start}", which has a meaning of its own in YAML. If it is meant as text, such as a password, put it in single quotes.`
+                );
+                // The start of the value, although js-yaml gives the end of some of them.
+                expect(problem).toMatchObject({ line: 2, column: 13 });
+                expect(problem.snippet).not.toContain('hunter2secret');
+            }
+        );
+
+        test.each(['@', '%', '`', '|', '>'])(
+            'for a value that starts with %s, say to use quotes',
+            (start) => {
+                const problem = problemWithPassword(`${start}hunter2secret`);
+                expect(problem.message).toContain(` The value starts with "${start}", which has `);
+                expect(problem.message).not.toContain('hunter2secret');
+            }
+        );
+
+        test('say nothing about quotes for a value that is text', () => {
+            expect(problemWithPassword('hunter2secret: !abc').message).not.toContain('quotes');
+            expect(problemWithPassword('a, !b: hunter2secret').message).not.toContain('quotes');
+            expect(problemWithPassword("'a'hunter2secret").message).not.toContain('quotes');
+            // The end of a list, not the start of a value.
+            expect(problemWithPassword('[a,\n    b\n  ]hunter2secret').message).not.toContain(
+                'quotes'
+            );
+        });
+
+        test('find the value among entries in braces, and after a list dash', () => {
+            const text = 'auth: {user: foo, password: *hunter2secret}\n';
+            const list = 'pins:\n  - !hunter2secret\n';
+            for (const [content, line, column] of [
+                [text, 1, 29],
+                [list, 2, 5],
+                ['pins: [a, *hunter2secret]\n', 1, 11],
+            ]) {
+                let parseError;
+                try {
+                    load(content);
+                } catch (err) {
+                    parseError = err;
+                }
+                expect(yamlSyntaxProblem(parseError, content)).toMatchObject({ line, column });
+            }
+        });
+
+        test('take an error without a position, or without the text', () => {
+            expect(yamlSyntaxProblem(new Error('Unresolved alias: hunter2secret'))).toEqual({
+                path: null,
+                line: null,
+                column: null,
+                message: 'The file is not valid YAML: Unresolved alias.',
+            });
+            const err = {
+                reason: 'unidentified alias "hunter2secret"',
+                mark: { line: 0, column: 3 },
+            };
+            expect(yamlSyntaxProblem(err)).toEqual({
+                path: null,
+                line: 1,
+                column: 4,
+                message: 'The file is not valid YAML: unidentified alias.',
+            });
+        });
+
+        // What js-yaml and the `yaml` package can say, with `hunter2` where they quote the file.
+        test.each([
+            [
+                'cannot resolve a node with !<!hunter2> explicit tag',
+                'cannot resolve a node with ... explicit tag',
+            ],
+            [
+                'there is a previously declared suffix for "!hunter2!" tag handle',
+                'there is a previously declared suffix for ... tag handle',
+            ],
+            ['unidentified alias "a"hunter2"b"', 'unidentified alias'],
+            ['Could not resolve tag: !hunter2', 'Could not resolve tag'],
+            [
+                'Unresolved alias (the anchor must be set before the alias): hunter2',
+                'Unresolved alias (the anchor must be set before the alias)',
+            ],
+            [
+                'Block scalar header includes extra characters: |hunter2',
+                'Block scalar header includes extra characters',
+            ],
+            ['Invalid escape sequence \\hunter2', 'Invalid escape sequence'],
+            ['The !hunter2! tag has no suffix', 'The ... tag has no suffix'],
+            ['Unknown directive %hunter2', 'Unknown directive'],
+            [
+                'Unexpected scalar token in YAML stream: "hunter2"',
+                'Unexpected scalar token in YAML stream',
+            ],
+            // Nothing is quoted in these.
+            ['bad indentation of a mapping entry', 'bad indentation of a mapping entry'],
+            ['Missing , or : between flow map items', 'Missing , or : between flow map items'],
+            ['duplication of %YAML directive', 'duplication of %YAML directive'],
+            ["expected ':' after a mapping key", "expected ':' after a mapping key"],
+        ])('the reason %s has no text from the file', (reason, expected) => {
+            expect(reasonWithoutValues(reason)).toBe(expected);
+        });
+    });
+
+    describe('values YAML reads as something else', () => {
+        test.each([
+            ['  password: !hunter2secret', 13, 13, '!'],
+            ['  password: {{hunter2secret}}', 14, 13, '{'],
+        ])('%s is described with what it starts with', (text, from, column, start) => {
+            expect(misreadValue(text, 1, from)).toEqual({
+                column,
+                message: `The value is not read as it is written. It starts with "${start}", which has a meaning of its own in YAML. If it is meant as text, such as a password, put it in single quotes.`,
+            });
+        });
+
+        test('a position where no such value starts is kept', () => {
+            expect(misreadValue('a: b', 1, 4)).toEqual({
+                column: 4,
+                message: 'The value is not read as it is written. Put it in single quotes.',
+            });
+            expect(misreadValue('a: b', 9, 1).column).toBe(1);
         });
     });
 
@@ -681,6 +926,69 @@ describe('config-error-format', () => {
             expect(problem.path).toBe('Butler-SOS.archive.2024');
             expect(problem.message).toMatch(/^is a secret value \(not shown\), but must be /);
             expect(problem.message).not.toContain('73519246');
+        });
+
+        // An address that is not valid cannot be taken apart, so where its password is cannot be
+        // told, and the whole of it is left out.
+        test.each([
+            'http://admin:hunter2secret@monitor .local/x',
+            'admin:hunter2secret@monitor.local/some path',
+            'monitor.local/ping?token=hunter2secret',
+            'monitor .local#hunter2secret',
+            'http://admin:a@b/hunter2secret@monitor .local',
+            'http://admin:a#hunter2secret@monitor .local',
+            'monitor.local/hunter2secret',
+        ])('the URL %s is not shown', (address) => {
+            const [problem] = check(yaml(`  url: "${address}"`));
+            expect(problem.message).toBe(
+                'is a value that may have a password in it (not shown), but must be a full URL, for example https://example.com/path.'
+            );
+        });
+
+        test.each(['http://influx.local', 'admin:hunter2secret@influx.local:8086', 'influx:8086'])(
+            'the address %s in place of a host name is not shown, and the message says what to leave out',
+            (address) => {
+                const [name] = check(yaml(`  host: "${address}"`));
+                expect(name.message).toBe(
+                    'is a value that may have a password in it (not shown), but must be a host name, for example qlik.example.com. Leave out http://, the port and the path.'
+                );
+                const [ip] = check(yaml(`  address: "${address}"`));
+                expect(ip.message).toBe(
+                    'is a value that may have a password in it (not shown), but must be an IPv4 address, for example 192.0.2.10. Leave out http://, the port and the path.'
+                );
+                const [either] = check(yaml(`  hostIP: "${address}"`));
+                expect(either.message).toBe(
+                    'is a value that may have a password in it (not shown), but must be an IPv4 address or a host name.'
+                );
+            }
+        );
+
+        test('a host name that is not valid is still shown', () => {
+            const [problem] = check(yaml('  host: my server'));
+            expect(problem.message).toBe(
+                'is "my server", but must be a host name, for example qlik.example.com.'
+            );
+        });
+
+        test.each([
+            'http://admin:hunter2secret@monitor.local',
+            'http://monitor.local/hunter2secret',
+            'admin:hunter2secret@monitor',
+            'ping?token=hunter2secret',
+            'ping&access-token=hunter2secret',
+        ])('the address %s in a setting for something else is not shown', (address) => {
+            const [problem] = check(yaml(`  code: "${address}"`));
+            expect(problem.message).toBe(
+                'is a value that may have a password in it (not shown), but must be text of the form ^[A-Z]{3}$.'
+            );
+        });
+
+        test('a setting whose error comes without its schema is still taken for a credential', () => {
+            const error = { keyword: 'type', instancePath: '/a/token', params: { type: 'number' } };
+            const [problem] = formatAjvErrors([
+                { ...error, schemaPath: '#/type', data: 'hunter2secret' },
+            ]);
+            expect(problem.message).toBe('is a secret value (not shown), but must be a number.');
         });
 
         test('an ordinary setting still shows its value', () => {

@@ -137,11 +137,22 @@ export function healthCheckPlan(procRoot = '/proc') {
     const configFile = configFileFromArgs(proc.args);
     if (!configFile) return fallback('no config file on the Butler SOS command line');
 
-    let settings;
+    let text;
     try {
-        settings = healthCheckSettings(fs.readFileSync(path.resolve(proc.cwd, configFile), 'utf8'));
+        text = fs.readFileSync(path.resolve(proc.cwd, configFile), 'utf8');
     } catch (err) {
         return fallback(`config file ${configFile} could not be read: ${err.message}`);
+    }
+
+    let settings;
+    try {
+        settings = healthCheckSettings(text);
+    } catch (err) {
+        // Not the parser's own message: it quotes the lines around the mistake, which can hold a
+        // password, and Docker keeps what is printed here. Butler SOS's own report says more.
+        const mark = err?.mark;
+        const position = mark ? `, line ${mark.line + 1}, column ${mark.column + 1}` : '';
+        return fallback(`config file ${configFile} is not valid YAML${position}`);
     }
     if (!settings) return fallback(`config file ${configFile} has no dockerHealthCheck settings`);
 
