@@ -2,8 +2,8 @@
  * Shared vocabulary of key names that identify credentials.
  *
  * Two places in Butler SOS have to recognise secrets, and they must not drift apart:
- * - `crash-dump.js` redacts `key=value` and JSON-style pairs out of error text and stack
- *   traces before writing a crash dump to disk.
+ * - `crash-dump.js` redacts `name=value` and JSON-style pairs out of error text and stack
+ *   traces before writing a crash dump to disk, with {@link redactSensitivePatterns}.
  * - `config-obfuscate.js` masks config values before the config visualisation web server
  *   serves them over an unauthenticated HTTP endpoint.
  *
@@ -19,14 +19,15 @@
  */
 
 /**
- * Alternation source shared by every secret-detection regex below.
+ * The words that make a name in free text the name of a credential, when it ends with one of them:
+ * `insertApiKey=...` and `clientCertPassphrase: ...` count, `tokenCount: 5` does not.
  *
- * `[_-]?` makes the multi-word keywords tolerate `api_key`, `api-key` and `apikey`. Ordering
- * matters for the longer alternatives: `api[_-]?token` must precede a bare `token` match in
- * the key=value patterns so the captured group reports the more specific name.
+ * `[_-]?` makes the multi-word keywords tolerate `api_key`, `api-key` and `apikey`. A session
+ * cookie of Qlik Sense has the name of its virtual proxy at the end. That part has a limit, so that
+ * a long text of such names does not take long.
  */
 export const SECRET_KEYWORD_SOURCE =
-    'password|passwd|pwd|secret|credential|token|api[_-]?key|api[_-]?token|access[_-]?key|auth|passphrase|client[_-]?secret';
+    'password|passwd|pwd|passphrase|secret|credentials?|token|auth|(?:api|access|private|secret)[_-]?key|(?:qlik|qps)[_-]?ticket|x-qlik-session[\\w-]{0,64}';
 
 /**
  * Keywords used to identify a *config key name* as holding a credential.
@@ -132,35 +133,416 @@ export function isSecretConfigPath(path) {
     return false;
 }
 
+/** What a masked value is replaced by. */
+const MASK = '[REDACTED]';
+
+/** Values that give nothing away, and say what is wrong. They are shown. */
+const HARMLESS_VALUES = new Set(['', 'true', 'false', 'null', 'undefined']);
+
+const NAME_SOURCE = `authorization|cookie|${SECRET_KEYWORD_SOURCE}`;
+const NAME_AT_END = new RegExp(`(?:${NAME_SOURCE})$`, 'i');
+
+/** A name with its separator, right before a value. */
+const NAMED_AT_END = new RegExp(`(?:${NAME_SOURCE})\\\\*["'\`]?(?:=>|[=:])$`, 'i');
+/** A name with its separator, after something else. */
+const NAMED_AFTER_OTHER = new RegExp(
+    `[,;&{("'\`][\\w.$-]*(?:${NAME_SOURCE})\\\\*["'\`]?(?:=>|[=:])`,
+    'i'
+);
+
 /**
- * Builds the `key=value` / `key: value` matcher used to redact secrets from free text.
- *
- * A fresh RegExp is returned on every call because these carry the `g` flag, and a shared
- * global regex would leak `lastIndex` state between callers.
- *
- * @returns {RegExp} Matcher for `secretName=value` and `secretName: value` pairs.
+ * What comes before a value that must be masked. Group 1 is the name, and it has one of these after
+ * it: a separator, with the quote before that in group 2, or what is between the two texts of a pair
+ * such as `"name":"Api-Key","value":"..."` or `'Cookie', '...'`, in group 3. The scheme of an
+ * authorization header counts on its own.
  */
-export function buildSecretKeyValueRegex() {
-    return new RegExp(`\\b(${SECRET_KEYWORD_SOURCE})\\s*[=:]\\s*[^\\s&,;"'[\\]{}()]+`, 'gi');
+const BEFORE_VALUE = new RegExp(
+    `(${NAME_SOURCE})(?:(\\\\*["'\`])?\\s*(?:=>|[=:])\\s*|(\\\\*["'\`]\\s*,\\s*(?:\\\\*["'\`]?value\\\\*["'\`]?\\s*[=:]\\s*|(?=\\\\*["'\`]))))|\\b(?:Bearer|Basic|Token)\\s+(?=[A-Za-z0-9+/=._-]{8})`,
+    'gi'
+);
+
+// The expressions below are read at one position of a text, with matchAt.
+const OPENING_QUOTE = /\\*["'`]/y;
+const SCHEME =
+    /(?:Bearer|Basic|Token|Digest|NTLM|Negotiate|Kerberos|Api-?Key|OAuth|Signature|HMAC|AWS4-HMAC-SHA256)[^\S\n]+(?=\S)/iy;
+const PARAMETERS =
+    /[\w-]+=(?:"[^"\n]*"?|'[^'\n]*'|[^\s,"]+)(?:,[^\S\n]*[\w-]+=(?:"[^"\n]*"?|'[^'\n]*'|[^\s,"]+))*/y;
+const SPACE_BEFORE_WORD = /[^\S\n]+(?=\S)/y;
+const LIST_SEPARATOR = /[\s,]*/y;
+/** What Node writes between the parts of a long text with line breaks. */
+const JOINED_WITH = /\s*\+\s*(?=["'`])/y;
+/** A buffer and the start of a set, as Node writes them. */
+const BUFFER = /<Buffer[^>\n]*>?/y;
+const SET = /Set\(\d+\) (?=\{)/y;
+const SPACE_OR_END = /\s|$/y;
+/** An opening bracket that starts an object or a list, or has nothing in it. */
+const NOT_A_VALUE = /[[({](?:$|[\s"'`[({\\])|\{\}|\[\]|\(\)/y;
+/** What follows a quote or a closing bracket that is not part of the value before it. */
+const AFTER_CLOSING = /[)}\]"'\\]{0,8}(?:$|\s|[,;:.](?:$|[\s"'[({\\]))/y;
+/** What can follow the closing quote of a value. */
+const AFTER_QUOTED = /$|[\s,;:.&)}\]"'`\\<]/y;
+const ALREADY_MASKED = /\[REDACTED\](?=$|[\s,;:.=&@)}\]"'`\\<[({])/y;
+/** Another `name=value`. Group 1 is the name, group 2 what its value starts with. */
+const NEXT_PAIR = /["'`]?([a-z_$][\w.$-]*)["'`]? ?[=:](?=([^=\s])?)/iy;
+
+/**
+ * Matches an expression at one position of a text.
+ *
+ * @param {RegExp} regex - A sticky expression.
+ * @param {string} text - The text.
+ * @param {number} index - The position.
+ * @returns {RegExpExecArray|null} The match, or null when the text at that position is not one.
+ */
+function matchAt(regex, text, index) {
+    regex.lastIndex = index;
+    return regex.exec(text);
 }
 
 /**
- * Builds the JSON-style quoted-pair matcher used to redact secrets from free text.
+ * Tells whether another `name=value` starts at a position, so that a separator before it ends the
+ * value it follows.
  *
- * e.g. `"password": "mysecret"` or `'token': 'abc123'`.
- *
- * @returns {RegExp} Matcher for quoted secret key/value pairs.
+ * @param {string} text - The text.
+ * @param {number} index - The position after the separator.
+ * @returns {boolean} True for a name with a value, and for the name of a credential.
  */
-export function buildSecretJsonPairRegex() {
-    return new RegExp(`["'](${SECRET_KEYWORD_SOURCE})["']\\s*:\\s*["'][^"']+["']`, 'gi');
+function startsPair(text, index) {
+    const pair = matchAt(NEXT_PAIR, text, index);
+    return pair !== null && (pair[2] !== undefined || NAME_AT_END.test(pair[1]));
+}
+
+/**
+ * Tells whether the text before a position is the name of a credential with its separator.
+ *
+ * @param {string} text - The text.
+ * @param {number} start - Where the part to look at starts.
+ * @param {number} index - The position.
+ * @returns {boolean} True for a name with its separator.
+ */
+function isAfterName(text, start, index) {
+    if (!'=:>'.includes(text.charAt(index - 1))) return false;
+    // No name with its separator is longer than this.
+    return NAMED_AT_END.test(text.slice(Math.max(start, index - 90), index));
+}
+
+/**
+ * Finds the end of the line.
+ *
+ * @param {string} text - The text.
+ * @param {number} start - A position in the line.
+ * @returns {number} The position of the line break, or the end of the text.
+ */
+function endOfLine(text, start) {
+    const end = text.indexOf('\n', start);
+    return end === -1 ? text.length : end;
+}
+
+/**
+ * Finds where a text in quotes ends.
+ *
+ * The quotes of JSON inside JSON have backslashes before them. Such a text ends at a quote with as
+ * many, where a quote that belongs to the text has more.
+ *
+ * @param {string} text - The text.
+ * @param {number} start - The position after the opening quote.
+ * @param {string} opening - The opening quote, with the backslashes before it.
+ * @param {boolean} acrossLines - Whether the text in quotes can go on on the next line.
+ * @returns {number} The position of the closing quote and its backslashes, or -1 without one.
+ */
+function endOfQuoted(text, start, opening, acrossLines) {
+    const quote = opening.at(-1);
+    const escapes = opening.length - 1;
+    const quotes = /(?<!\\)\\*["'`]|\n/g;
+    quotes.lastIndex = start;
+
+    for (let found = quotes.exec(text); found; found = quotes.exec(text)) {
+        const [mark] = found;
+        if (mark === '\n') {
+            if (!acrossLines) return -1;
+        } else if (mark.at(-1) === quote && (mark.length - 1) % (2 * opening.length) === escapes) {
+            // YAML writes a single quote inside single quotes twice.
+            const isDoubled = opening === "'" && text[quotes.lastIndex] === "'";
+            if (!isDoubled) return quotes.lastIndex - opening.length;
+            quotes.lastIndex += 1;
+        }
+    }
+    return -1;
+}
+
+/**
+ * Tells whether a value without quotes ends at a character that can also be part of it.
+ *
+ * @param {string} text - The text.
+ * @param {string} mark - The character: a quote, a bracket or a separator.
+ * @param {number} after - The position after it.
+ * @returns {boolean} True when the value ends before the character.
+ */
+function endsBareValue(text, mark, after) {
+    if ('[({'.includes(mark)) return matchAt(SPACE_OR_END, text, after) !== null;
+    if ('&,;'.includes(mark)) {
+        return matchAt(SPACE_OR_END, text, after) !== null || startsPair(text, after);
+    }
+    return (
+        matchAt(AFTER_CLOSING, text, after) !== null ||
+        startsPair(text, after) ||
+        (/[,;]/.test(text.charAt(after)) && startsPair(text, after + 1))
+    );
+}
+
+/**
+ * Finds where a value without quotes ends.
+ *
+ * It ends at a space. A separator, quote or bracket can be part of a password, and is taken for
+ * one unless what follows shows that the value was over: `ab;cd` is one value, and in
+ * `ab;Database=x` it is `ab`. It also ends where a value in quotes with a name of its own starts, so
+ * that all of that value is masked: `credentials: password="a b"`.
+ *
+ * @param {string} text - The text.
+ * @param {number} start - The position of the value.
+ * @returns {number} The position after the value.
+ */
+function endOfBare(text, start) {
+    const marks = /\s|(?<!\\)\\*["']|[&,;[\](){}]/g;
+    marks.lastIndex = start;
+
+    for (let found = marks.exec(text); found; found = marks.exec(text)) {
+        const mark = found[0].at(-1);
+        if (/\s/.test(mark) || endsBareValue(text, mark, marks.lastIndex)) return found.index;
+        if (/["']/.test(mark) && isAfterName(text, start, found.index)) {
+            return found.index - (text[found.index - 1] === '>' ? 2 : 1);
+        }
+    }
+    return text.length;
+}
+
+/**
+ * Finds where a list of texts in quotes ends.
+ *
+ * @param {string} text - The text.
+ * @param {number} start - The position of the opening bracket.
+ * @returns {number} The position after the list, or -1 when it is not such a list.
+ */
+function endOfList(text, start) {
+    let index = start + 1;
+    let endOfLast = -1;
+
+    for (;;) {
+        index += matchAt(LIST_SEPARATOR, text, index)[0].length;
+        const opening = matchAt(OPENING_QUOTE, text, index)?.[0];
+        if (!opening) break;
+        const end = endOfQuoted(text, index + opening.length, opening, false);
+        if (end === -1) return endOfLine(text, index);
+        endOfLast = end + opening.length;
+        index = endOfLast;
+    }
+    if (endOfLast === -1) return -1;
+
+    // Without a closing bracket the list is cut off, or goes on with "... 5 more items".
+    const after = '])}'.includes(text.charAt(index) || ' ') ? index + 1 : endOfLast;
+    return matchAt(AFTER_QUOTED, text, after) ? after : endOfBare(text, after);
+}
+
+/**
+ * Finds where the credential of an authorization header ends: one word, or a list of parameters
+ * such as `username="x", response="y"`.
+ *
+ * @param {string} text - The text.
+ * @param {number} start - The position of the credential.
+ * @returns {number} The position after it.
+ */
+function endOfCredential(text, start) {
+    const parameters = matchAt(PARAMETERS, text, start);
+    if (!parameters) return endOfBare(text, start);
+
+    const end = start + parameters[0].length;
+    return matchAt(AFTER_QUOTED, text, end) ? end : endOfBare(text, end);
+}
+
+/**
+ * Finds where the cookies of a header end: at the end of the line, or at the quote that closes the
+ * text the header is in. The value of a cookie can be in quotes too.
+ *
+ * @param {string} text - The text.
+ * @param {number} start - The position of the cookies.
+ * @returns {number} The position after them.
+ */
+function endOfCookies(text, start) {
+    const ends =
+        /=\\*"[^"\n]*"(?=[^\S\n]*(?:[,;]|\\*["'`]|$))|\n|(?<!\\)\\*["'`](?=[^\S\n]*(?:[,)}\]\n]|$))/g;
+    ends.lastIndex = start;
+
+    let found = ends.exec(text);
+    while (found?.[0].startsWith('=')) found = ends.exec(text);
+    return found?.index ?? text.length;
+}
+
+/**
+ * Finds the part to mask of a value in quotes.
+ *
+ * @param {string} text - The text.
+ * @param {number} start - The position of the opening quote.
+ * @param {string} opening - The opening quote, with the backslashes before it.
+ * @param {boolean} nameInQuotes - Whether the name is in quotes too, as in JSON.
+ * @returns {number[]} Where the part starts and ends.
+ */
+function quotedValue(text, start, opening, nameInQuotes) {
+    const from = start + opening.length;
+    let end = endOfQuoted(text, from, opening, nameInQuotes);
+
+    let joined = end === -1 ? null : matchAt(JOINED_WITH, text, end + opening.length);
+    while (joined) {
+        const next = joined.index + joined[0].length + 1;
+        end = endOfQuoted(text, next, text[next - 1], false);
+        if (end === -1) return [from, endOfLine(text, next)];
+        joined = matchAt(JOINED_WITH, text, end + 1);
+    }
+    if (end === -1) return [from, endOfLine(text, from)];
+
+    // Text right after the closing quote: the quotes are part of a value without quotes.
+    const after = end + opening.length;
+    if (!matchAt(AFTER_QUOTED, text, after)) return [start, endOfBare(text, after)];
+
+    return [from, end];
+}
+
+/**
+ * Finds the part to mask of a value without quotes.
+ *
+ * @param {string} text - The text.
+ * @param {number} start - The position of the value.
+ * @param {string|undefined} name - The name of the credential, in lower case.
+ * @returns {number[]} Where the part starts and ends.
+ */
+function bareValue(text, start, name) {
+    if (name === 'cookie') return [start, endOfCookies(text, start)];
+    if (matchAt(NOT_A_VALUE, text, start)) return [start, start];
+
+    const buffer = matchAt(BUFFER, text, start);
+    if (buffer) return [start, start + buffer[0].length];
+
+    const scheme = matchAt(SCHEME, text, start);
+    if (scheme) {
+        const from = start + scheme[0].length;
+        // Shown for the header only: it can also be the whole password, or the start of it.
+        if (name !== undefined && name !== 'authorization') {
+            return [start, endOfCredential(text, from)];
+        }
+        return [from, matchAt(ALREADY_MASKED, text, from) ? from : endOfCredential(text, from)];
+    }
+    if (name !== 'authorization') return [start, endOfBare(text, start)];
+
+    // Not a scheme known here, or a credential without one: the word after it goes too.
+    const end = endOfCredential(text, start);
+    const space = isAfterName(text, start, end) ? null : matchAt(SPACE_BEFORE_WORD, text, end);
+    return [start, space ? endOfCredential(text, end + space[0].length) : end];
+}
+
+/**
+ * Finds the part to mask of a value that belongs to the name of a credential.
+ *
+ * @param {string} text - The text.
+ * @param {number} start - The position of the value.
+ * @param {string|undefined} name - The name of the credential, in lower case. Undefined for what
+ *     follows the scheme of an authorization header.
+ * @param {boolean} nameInQuotes - Whether the name is in quotes, as in JSON.
+ * @returns {number[]} Where the part starts and ends. The same position twice means none.
+ */
+function valueAt(text, start, name, nameInQuotes) {
+    if (matchAt(ALREADY_MASKED, text, start)) return [start, start];
+
+    const opening = matchAt(OPENING_QUOTE, text, start)?.[0];
+    if (opening) {
+        const [from, to] = quotedValue(text, start, opening, nameInQuotes);
+        const scheme = name === 'authorization' ? matchAt(SCHEME, text, from) : null;
+        const credential = from + (scheme?.[0].length ?? 0);
+        return [credential < to ? credential : from, to];
+    }
+
+    const list = start + (matchAt(SET, text, start)?.[0].length ?? 0);
+    const isList = list > start || '[('.includes(text.charAt(start) || ' ');
+    const listEnd = isList ? endOfList(text, list) : -1;
+    return listEnd === -1 ? bareValue(text, start, name) : [start, listEnd];
+}
+
+/**
+ * Tells whether what was found before a value is the name of that value. Two texts next to each
+ * other are taken for a name and its value only when the first is the name of a header, because a
+ * list of names such as `'password', 'token'` has no values.
+ *
+ * @param {string} text - The text.
+ * @param {RegExpMatchArray} match - A match of BEFORE_VALUE.
+ * @returns {boolean} True when what follows is the value.
+ */
+function isNameOfValue(text, match) {
+    const [, name, , between] = match;
+    if (between === undefined || /value/i.test(between)) return true;
+    return /^(?:authorization|cookie)$|-/i.test(name) || text[match.index - 1] === '-';
+}
+
+/**
+ * Finds the values in a text that have the name of a credential.
+ *
+ * @param {string} text - The text.
+ * @returns {number[][]} Where each part to mask starts and ends, in order.
+ */
+function namedSecrets(text) {
+    const parts = [];
+    let done = 0;
+
+    for (const match of text.matchAll(BEFORE_VALUE)) {
+        const start = match.index + match[0].length;
+        // A name inside a value that is masked already. One at its very end, as in
+        // `password=abc(token: x`, can still have a value after it.
+        if (start > done && isNameOfValue(text, match)) {
+            const inQuotes = Boolean(match[2] ?? match[3]);
+            const [from, to] = valueAt(text, start, match[1]?.toLowerCase(), inQuotes);
+            const value = text.slice(from, to);
+            if (!HARMLESS_VALUES.has(value.toLowerCase())) {
+                parts.push([from, to]);
+                done = to;
+            }
+        }
+    }
+    return parts;
+}
+
+/**
+ * Finds credentials in addresses where the @ comes after a slash, question mark or hash: a password
+ * that is not encoded can have those in it.
+ *
+ * The path of a `file:///` address is left alone. It has no credentials, and often a folder that
+ * starts with an @.
+ *
+ * @param {string} text - The text, with the ordinary credentials in addresses masked.
+ * @returns {number[][]} Where each part to mask starts and ends, in order.
+ */
+function addressSecrets(text) {
+    const parts = [];
+
+    for (const word of text.matchAll(/(?<!\S)\S+/g)) {
+        // Up to the last @, so that the search below never runs to the end of the word in vain.
+        const upToAt = word[0].slice(0, word[0].lastIndexOf('@') + 1);
+        for (const address of upToAt.matchAll(
+            /(?<!(?<![\w+.-])file(?=:\/\/\/)):\/\/(?!\[REDACTED\])[^@]+(?:@[^/?#@]*(?=@))*(?=@)/gi
+        )) {
+            const start = word.index + address.index;
+            parts.push([start + '://'.length, start + address[0].length]);
+        }
+    }
+    return parts;
 }
 
 /**
  * Applies best-effort redaction of common sensitive patterns to a string.
  *
- * Covers URLs with embedded credentials, bearer/basic/token authorization headers, and the
- * `key=value` and JSON-pair forms of the keywords above. Best-effort only: it cannot
- * guarantee every secret is removed, especially when errors embed unusual formats.
+ * Covers credentials in addresses, authorization and cookie headers, and the value of anything
+ * whose name ends with one of the keywords above, written as `name=value`, `name: value` or in
+ * JSON, with or without quotes. What is before the value stays as it was written, and masking a
+ * text a second time does not change it.
+ *
+ * Best-effort only: it cannot guarantee every secret is removed, especially when errors embed
+ * unusual formats. A password without quotes that has a space in it, or something that looks like
+ * another setting (`ab;x=1`), is masked up to there.
  *
  * Used both by `crash-dump.js`, before error text is persisted to a dump file, and by
  * `process-safety-net.js`, before an escaped error is written to the log or stderr. Error
@@ -175,19 +557,24 @@ export function buildSecretJsonPairRegex() {
 export function redactSensitivePatterns(text) {
     if (!text) return '';
 
-    let result = text;
+    let source = text;
+    let parts = [];
+    if (text.includes('://') && text.includes('@')) {
+        // protocol://user:pass@host, up to the last @ before the path. With the name of another
+        // credential in it, the @ can be part of that one: the steps below mask both.
+        source = text.replace(/(?<=:\/\/)(?!@|\[REDACTED\]@)(?:[^\s/?#@]*@)+/g, (found) =>
+            NAMED_AFTER_OTHER.test(found) ? found : `${MASK}@`
+        );
+        parts = addressSecrets(source);
+    }
+    parts = [...parts, ...namedSecrets(source)].sort((a, b) => a[0] - b[0]);
 
-    // 1. URLs with embedded credentials: protocol://user:pass@host
-    result = result.replace(/([\w+.-]+:\/\/)[^@\s]+@/g, '$1[REDACTED]@');
-
-    // 2. Bearer / Basic / Token authorization headers
-    result = result.replace(/\b(Bearer|Basic|Token)\s+[A-Za-z0-9+/=._-]{8,}/gi, '$1 [REDACTED]');
-
-    // 3. Common key=value secret patterns (query strings, connection strings, etc.)
-    result = result.replace(buildSecretKeyValueRegex(), '$1=[REDACTED]');
-
-    // 4. JSON-style quoted key/value pairs for the same patterns
-    result = result.replace(buildSecretJsonPairRegex(), '"$1": "[REDACTED]"');
-
-    return result;
+    let result = '';
+    let done = 0;
+    for (const [from, to] of parts) {
+        // Parts that overlap or touch become one.
+        if (from > done || done === 0) result += source.slice(done, from) + MASK;
+        done = Math.max(done, to);
+    }
+    return result + source.slice(done);
 }

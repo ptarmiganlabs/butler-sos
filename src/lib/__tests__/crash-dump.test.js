@@ -472,6 +472,43 @@ describe('writeCrashDump', () => {
         expect(content.error.stack).not.toContain('my-very-secret-key');
     });
 
+    test('redacts headers, tickets and quoted values from the JSON and the text file', async () => {
+        const secret = 'Zq7made-up';
+        const message = [
+            `Request failed: https://sense/a.png?qlikTicket=${secret}&x=1`,
+            `Authorization: NTLM ${secret}`,
+            `Cookie: a=${secret}; b=${secret}`,
+            `clientCertPassphrase: "ab;${secret}"`,
+            `{"insertApiKey":"${secret}","timeout":5000}`,
+        ].join('\n');
+
+        await writeCrashDump(new Error(message), 'uncaughtException');
+
+        const files = fs.readdirSync(tempDir);
+        expect(files).toHaveLength(2);
+        for (const file of files) {
+            const content = fs.readFileSync(path.join(tempDir, file), 'utf8');
+            expect(content).not.toContain(secret);
+            expect(content).toContain('qlikTicket=[REDACTED]&x=1');
+            expect(content).toContain('Authorization: NTLM [REDACTED]');
+        }
+        const json = files.find((f) => f.endsWith('.json'));
+        const { error } = JSON.parse(fs.readFileSync(path.join(tempDir, json), 'utf8'));
+        expect(error.message).toContain('{"insertApiKey":"[REDACTED]","timeout":5000}');
+    });
+
+    test('keeps the path of a stack frame in a folder that starts with an @', async () => {
+        const err = new Error('write failed');
+        err.stack = 'Error: write failed\n    at f (file:///opt/x/node_modules/@scope/a.js:1:2)';
+
+        await writeCrashDump(err, 'uncaughtException');
+
+        const json = fs.readdirSync(tempDir).find((f) => f.endsWith('.json'));
+        const { error } = JSON.parse(fs.readFileSync(path.join(tempDir, json), 'utf8'));
+        expect(error.stack).toContain('node_modules/@scope/a.js:1:2');
+        expect(error.stack).not.toContain('REDACTED');
+    });
+
     // -----------------------------------------------------------------------
     // Non-blocking on write failure
     // -----------------------------------------------------------------------
