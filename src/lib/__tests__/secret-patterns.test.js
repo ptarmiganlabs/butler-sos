@@ -55,6 +55,11 @@ describe('isSecretConfigPath', () => {
 
 describe('redactSensitivePatterns', () => {
     const V = 'Zq7made-up';
+    // Put together from parts, because a git hook looks for the first line of a private key as a text.
+    const [KEY, RSA_KEY, EC_KEY] = ['', 'RSA ', 'EC '].map((kind) => ({
+        begin: `-----BEGIN ${kind}PRIVATE KEY-----`,
+        end: `-----END ${kind}PRIVATE KEY-----`,
+    }));
 
     const MASKED = [
         // Names
@@ -114,6 +119,12 @@ describe('redactSensitivePatterns', () => {
         ['a word that starts harmless', `password="true ${V}"`, 'password="[REDACTED]"'],
         ['JSON', `{"insertApiKey":"${V}","a":1}`, '{"insertApiKey":"[REDACTED]","a":1}'],
         ['JSON over two lines', `{"password": "a\n${V}"}`, '{"password": "[REDACTED]"}'],
+        [
+            'JSON over two lines with a quote in the value',
+            `{"password": "a\n${V}"b", "x": 1}`,
+            '{"password": [REDACTED]", "x": 1}',
+        ],
+        ['the last value in brackets', `{a:1,token:${V}}`, '{a:1,token:[REDACTED]}'],
         ['a number in JSON', '{"password": 12345, "a": 1}', '{"password": [REDACTED], "a": 1}'],
         ['a list', `{"token":["${V}", "${V}"],"a":1}`, '{"token":[REDACTED],"a":1}'],
         ['a list that is cut off', `"token":["${V}", "${V}`, '"token":[REDACTED]'],
@@ -241,6 +252,214 @@ describe('redactSensitivePatterns', () => {
         ],
         ['a value in brackets', `password: ('${V}'), a: 1`, 'password: [REDACTED], a: 1'],
         ['values in brackets', `credentials: ("a", "${V}") x`, 'credentials: [REDACTED] x'],
+        // A quoted value after a scheme
+        [
+            'a quoted value after the scheme of a header',
+            `Authorization: Bearer "my own ${V}" was refused`,
+            'Authorization: Bearer "[REDACTED]" was refused',
+        ],
+        [
+            'a quoted value after a scheme and another name',
+            `password: Token 'my own ${V}', x: 1`,
+            "password: [REDACTED]', x: 1",
+        ],
+        [
+            'a scheme at the end of a JSON text',
+            `{"a":"Authorization: Bearer ","token":"${V}"}`,
+            '{"a":"Authorization: Bearer ","token":"[REDACTED]"}',
+        ],
+        // A quoted value with a name of its own, in other forms
+        [
+            'a value in backticks after a name',
+            `credentials: password=\`my own ${V}\` x`,
+            'credentials: [REDACTED]=`[REDACTED]` x',
+        ],
+        [
+            'a quoted value after a name that looks like another setting',
+            `credentials: password='ab=cd ${V}' x`,
+            "credentials: [REDACTED]='[REDACTED]' x",
+        ],
+        [
+            'a quoted value after a name that starts with a separator',
+            `credentials: password=", ${V}" x`,
+            'credentials: [REDACTED]="[REDACTED]" x',
+        ],
+        ['a backtick in it', `password=ab\`${V}=1 x`, 'password=[REDACTED] x'],
+        ['a backtick and a separator in it', `password=ab\`,"${V} x`, 'password=[REDACTED] x'],
+        [
+            'a parameter with a name and a value in it',
+            `Authorization: x=password="my own ${V}" y z`,
+            'Authorization: [REDACTED] z',
+        ],
+        [
+            'a parameter with a name and a value in single quotes in it',
+            `Authorization: Digest x=password='my own ${V}' y`,
+            'Authorization: Digest [REDACTED] y',
+        ],
+        [
+            'a quote in a parameter',
+            `Authorization: Digest a=b"${V} y`,
+            'Authorization: Digest [REDACTED] y',
+        ],
+        // A name and its value as two texts, after an address
+        [
+            'an @ in a value in JSON after an address',
+            `{"url":"http://h:80","h":{"name":"Api-Key","value":"p@${V}"}}`,
+            '{"url":"http://[REDACTED]"}}',
+        ],
+        [
+            'an @ in a value in a list after an address',
+            `["http://h","X-Api-Key","p@${V}"]`,
+            '["http://[REDACTED]"]',
+        ],
+        // The name pass
+        ['a short name', `pass=${V} x`, 'pass=[REDACTED] x'],
+        ['a number after a short name', 'dbPass=123456 x', 'dbPass=[REDACTED] x'],
+        [
+            'longer names that end with pass',
+            `{ dbPass: '${V}', SMTP_PASS: '${V}', mqttpass: '${V}' }`,
+            "{ dbPass: '[REDACTED]', SMTP_PASS: '[REDACTED]', mqttpass: '[REDACTED]' }",
+        ],
+        // Private keys
+        [
+            'a private key over several lines',
+            `privateKey: ${KEY.begin}\nab\n${V}\n${KEY.end}\nnext`,
+            'privateKey: [REDACTED]\nnext',
+        ],
+        [
+            'a private key without a name',
+            `Bad key ${RSA_KEY.begin}\nDEK-Info: AES-128-CBC,AB\n\n${V}\n${RSA_KEY.end} x`,
+            'Bad key [REDACTED] x',
+        ],
+        ['a private key on one line', `${KEY.begin} ab ${V} ${KEY.end} x`, '[REDACTED] x'],
+        [
+            'a private key in JSON',
+            `{"key":"${KEY.begin}\\n${V}\\n${KEY.end}\\n","a":1}`,
+            '{"key":"[REDACTED]\\n","a":1}',
+        ],
+        ['a private key that is cut off', `key: ${EC_KEY.begin}\nab\n${V}`, 'key: [REDACTED]'],
+        // Values over several lines
+        [
+            'a quote that is not closed before a stack trace',
+            `password="a ${V}\n    at f (x)\n    at g ("b", c)`,
+            'password="[REDACTED]\n    at f (x)\n    at g ("b", c)',
+        ],
+        [
+            'a quote that is not closed before a stack trace with a quote in it',
+            `password="a ${V}\n    at f (x")`,
+            'password="[REDACTED]\n    at f (x")',
+        ],
+        ['a value over six lines', `password="a\n1\n2\n3\n4\n${V}" x`, 'password="[REDACTED]" x'],
+        [
+            'a value over many lines in JSON',
+            `{"password":"a\n1\n2\n3\n4\n5\n6\n${V}","a":1}`,
+            '{"password":"[REDACTED]","a":1}',
+        ],
+        [
+            'an object with names without quotes',
+            `tokens:{a:"${V}",b:1}`,
+            'tokens:{a:"[REDACTED]",b:1}',
+        ],
+        [
+            'a list with a quote inside a text',
+            `tokens: ["a"${V}"], x: 1`,
+            'tokens: [[REDACTED]], x: 1',
+        ],
+        [
+            'a value in JSON that is cut off before a stack trace',
+            `{"password":"a\n${V}\n    at f (x")\n    at g ("b")`,
+            '{"password":"[REDACTED]\n    at f (x")\n    at g ("b")',
+        ],
+        [
+            'a list that is cut off after a text, before a stack trace',
+            `{"tokens":["${V}",\n    at f (x)\n    at g ("b") {\n  code: 'c'`,
+            `{"tokens":["[REDACTED]",\n    at f (x)\n    at g ("b") {\n  code: 'c'`,
+        ],
+        [
+            'a text many levels deep',
+            `{"tokens":${'{"a":['.repeat(20)}"${V}"${']}'.repeat(20)},"b":"c"}`,
+            `{"tokens":${'{"a":['.repeat(20)}"[REDACTED]"${']}'.repeat(20)},"b":"c"}`,
+        ],
+        [
+            'a quote that is not closed on the next few lines',
+            `password="a ${V}\n1\n2\n3\n4\n5\n6" x`,
+            'password="[REDACTED]\n1\n2\n3\n4\n5\n6" x',
+        ],
+        [
+            'a private key that is cut off before a stack trace',
+            `key: ${KEY.begin}\n${V}\n    at f (x)`,
+            'key: [REDACTED]\n    at f (x)',
+        ],
+        [
+            'an object that is cut off before a stack trace',
+            `{"tokens":{"a":"${V}","b\n    at f ("x")`,
+            '{"tokens":{"a":"[REDACTED]","[REDACTED]\n    at f ("x")',
+        ],
+        [
+            'a value over two lines',
+            `Login failed: password="a\n${V}", x: 1`,
+            'Login failed: password="[REDACTED]", x: 1',
+        ],
+        ['a value over three lines', `password='a\r\nb\r\n${V}'`, "password='[REDACTED]'"],
+        // Lists and objects
+        [
+            'a list with a name in the plural',
+            `passwords: ["${V}"], a: 1`,
+            'passwords: ["[REDACTED]"], a: 1',
+        ],
+        [
+            'an object with a name in the plural',
+            `{"cookies":{"sid":"${V}","b":1},"a":1}`,
+            '{"cookies":{"sid":"[REDACTED]","b":1},"a":1}',
+        ],
+        [
+            'an object under a name',
+            `{"token":{"value":"${V}","for":["a"]},"a":1}`,
+            '{"token":{"value":"[REDACTED]","for":["[REDACTED]"]},"a":1}',
+        ],
+        [
+            'an object that is cut off',
+            `{"tokens":{"a":"${V}","b":{"c":"${V}`,
+            '{"tokens":{"a":"[REDACTED]","b":{"c":"[REDACTED]',
+        ],
+        [
+            'an object that is cut off after a value',
+            `{"tokens":{"a":5,"b":"${V}",`,
+            '{"tokens":{"a":5,"b":"[REDACTED]",',
+        ],
+        [
+            'objects of a class in a list',
+            `cookies: [ Cookie { value: '${V}' } ] x`,
+            "cookies: [ Cookie { value: '[REDACTED]' } ] x",
+        ],
+        ['text right after a list that is cut off', `token=["a"${V} x`, 'token=[REDACTED] x'],
+        [
+            'a set of credentials',
+            `credentials: Set(1) { '${V}' }, b: 1`,
+            'credentials: [REDACTED], b: 1',
+        ],
+        ['a list that starts with a comma', `token=[,"a ${V}"] x`, 'token=[REDACTED] x'],
+        [
+            'a list in a list',
+            `secrets: [ [ '${V}' ], [ '${V}' ] ] x`,
+            "secrets: [ [ '[REDACTED]' ], [ '[REDACTED]' ] ] x",
+        ],
+        [
+            'a map',
+            `password: Map(1) { 'a' => '${V}' }, b: 1`,
+            "password: Map(1) { '[REDACTED]' => '[REDACTED]' }, b: 1",
+        ],
+        ['a String object', `password: [String: '${V}'], b: 1`, 'password: [REDACTED], b: 1'],
+        [
+            'an object without a prototype',
+            `cookies: [Object: null prototype] { sid: '${V}' }, b: 1`,
+            "cookies: [Object: null prototype] { sid: '[REDACTED]' }, b: 1",
+        ],
+        [
+            'credentials in an object, and nothing else',
+            `auth: { user: 'x', pass: '${V}' }, credentials: [ { user: 'y', token: '${V}' } ]`,
+            "auth: { user: 'x', pass: '[REDACTED]' }, credentials: [ { user: 'y', token: '[REDACTED]' } ]",
+        ],
         // Cookies
         ['cookies', `Cookie: a=${V}; b=${V}\nHost: h`, 'Cookie: [REDACTED]\nHost: h'],
         ['a cookie that is set', `Set-Cookie: a=${V}; Path=/`, 'Set-Cookie: [REDACTED]'],
@@ -325,6 +544,16 @@ describe('redactSensitivePatterns', () => {
         ['a name only', 'The password must be set, and the token too.'],
         ['a name that only starts like one', 'tokenCount: 5, authenticated=yes, passwordless: 1'],
         ['an object', "auth: { mode: 'x' }, credentials: {}, tokens: 5"],
+        ['words that end with pass', 'bypass=1 compass: north, overpass: 5'],
+        ['words for no value in capitals', 'password=NULL, token: False'],
+        ['names in the plural', 'maxTokens=5 queryKeys=none keys: 3 tokens="a few"'],
+        [
+            'numbers in an object',
+            '{"tokens":{"used":5,"max":[10]},"password":{"min":8,"digits":true}}',
+        ],
+        ['harmless texts in an object', '{"tokens":{"a":"","b":"true"}}'],
+        ['a plural with an ordinary value', 'cookies: 5, tokens=few, passwords: [ ]'],
+        ['the first line of a private key', `expected ${KEY.begin} but got nothing`],
         ['a path with an @', 'at f (file:///opt/x/node_modules/@influxdata/a.js:1:2)'],
         ['a user ID with an @', 'user:anna@example.com mail anna@example.com'],
         ['a mail address after an address', 'see http://h/x or mail anna@example.com'],
@@ -404,6 +633,17 @@ describe('redactSensitivePatterns', () => {
         ['joined texts', "'a' + ", 'password: '],
         ['names in quotes', "'cookie', "],
         ['addresses with names', ',token=@', 'http://a'],
+        ['open brackets', '[', 'tokens: '],
+        ['open brackets after a name', '{ ', 'password: Map(1) '],
+        ['texts in an object', 'a:"b",', 'tokens:{'],
+        ['texts that are not closed', "\n'a", 'tokens: ['],
+        ['objects', 'token:{'],
+        ['objects without texts', 'token:{a:{b:1}},'],
+        ['lists in lists', 'token:[['],
+        ['private keys', KEY.begin],
+        ['private keys with line breaks', `${KEY.begin}\n`],
+        ['values over several lines', 'token=\'a\ntoken="a\ntoken=`a\n'],
+        ['parameters in parameters', 'a=', 'Authorization: '],
     ])('takes little time for a long text of %s', (_what, unit, before = '', after = '') => {
         const text = `${before}${unit.repeat(Math.ceil(64000 / unit.length))}${after}`;
         const start = performance.now();
