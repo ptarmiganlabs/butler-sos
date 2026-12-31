@@ -62,13 +62,9 @@ describe('Shared Utils - getFormattedTime', () => {
         expect(result).toBe('');
     });
 
-    test('should handle invalid date gracefully', () => {
-        // JavaScript Date constructor is lenient and converts Month 13 to January of next year
-        // So this doesn't actually fail - it's a valid date to JS
+    test('should return empty string for a date that does not exist', () => {
         const result = utils.getFormattedTime('20241301T250000');
-
-        // The function doesn't validate date ranges, so this will return a formatted time
-        expect(typeof result).toBe('string');
+        expect(result).toBe('');
     });
 
     test('should format valid timestamp correctly', () => {

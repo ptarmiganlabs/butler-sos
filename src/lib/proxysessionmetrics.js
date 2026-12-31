@@ -53,6 +53,9 @@ function tagPointV2(point, tags) {
  * This function processes raw session data from Qlik Sense and formats it into
  * structures suitable for InfluxDB, Prometheus, and New Relic.
  *
+ * Sessions of the users in `Butler-SOS.userSessions.excludeUser` are left out of all of it: the
+ * session count, the user list and the details of each session.
+ *
  * @param {string} serverName - Name of the server
  * @param {string} host - Host name or IP of the server
  * @param {string} virtualProxy - Virtual proxy prefix
@@ -79,14 +82,28 @@ function prepUserSessionMetrics(serverName, host, virtualProxy, body, tags) {
             userProxySessionsData.tags.user_session_virtual_proxy = virtualProxy;
             userProxySessionsData.tags.user_session_host = host;
 
-            // Build comma separated list of all user IDs connected via the current virtual proxy
-            const userArray = Array.prototype.map.call(
-                body,
-                (s) => `${s.UserDirectory}\\${s.UserId}`
+            const excludeList = getConfigArray(
+                globals.config,
+                'Butler-SOS.userSessions.excludeUser'
             );
+            const sessions = [...body].filter((session) => {
+                const isExcluded = excludeList.some(
+                    (user) =>
+                        user.directory === session.UserDirectory && user.userId === session.UserId
+                );
+                if (isExcluded) {
+                    globals.logger.debug(
+                        `PROXY SESSIONS: User ${session.UserDirectory}\\${session.UserId} in blacklist, not reporting session.`
+                    );
+                }
+                return !isExcluded;
+            });
+
+            // Build comma separated list of all user IDs connected via the current virtual proxy
+            const userArray = sessions.map((s) => `${s.UserDirectory}\\${s.UserId}`);
             userProxySessionsData.uniqueUserList = Array.from(new Set(userArray)).toString();
 
-            userProxySessionsData.sessionCount = body.length;
+            userProxySessionsData.sessionCount = sessions.length;
 
             // InfluxDB specific.
             if (globals.config.get('Butler-SOS.influxdbConfig.version') === 1) {
@@ -172,89 +189,64 @@ function prepUserSessionMetrics(serverName, host, virtualProxy, body, tags) {
             // Add details for each session
             // Discussion about forEach vs for...of: https://github.com/airbnb/javascript/issues/1271
             // https://gist.github.com/ljharb/58faf1cfcb4e6808f74aae4ef7944cff
-            for (const bodyItem of body) {
-                // Is user in blacklist?
-                // If so just skip this user's session
-
-                let includeUser = true;
-                const excludeList = getConfigArray(
-                    globals.config,
-                    'Butler-SOS.userSessions.excludeUser'
+            for (const bodyItem of sessions) {
+                globals.logger.debug(
+                    `PROXY SESSIONS: User session: Body item: ${sessionsToJson(bodyItem)}`
                 );
-                if (
-                    excludeList.some(
-                        (blacklistUser) =>
-                            blacklistUser.directory === bodyItem.UserDirectory &&
-                            blacklistUser.userId === bodyItem.UserId
-                    )
-                ) {
-                    // The user associated with the session was found in the blacklist. Return with no further action.
-                    globals.logger.debug(
-                        `PROXY SESSIONS: User ${bodyItem.UserDirectory}\\${bodyItem.UserId} in blacklist, not reporting session.`
-                    );
 
-                    includeUser = false;
+                // The session's ID works as its user's session cookie, so only a hash of it is
+                // stored
+                const sessionIdHash = hashSessionId(bodyItem.SessionId);
+
+                // InfluxDB specific.
+                // Add InfluxDB datapoints
+                const influxTags = { ...userProxySessionsData.tags };
+                // Add extra tags for this body item
+                influxTags.user_session_id = sessionIdHash;
+                influxTags.user_session_user_directory = bodyItem.UserDirectory;
+                influxTags.user_session_user_id = bodyItem.UserId;
+
+                let sessionDatapoint;
+                if (globals.config.get('Butler-SOS.influxdbConfig.version') === 1) {
+                    // Create data point for InfluxDB v1
+                    sessionDatapoint = {
+                        measurement: 'user_session_details',
+                        tags: influxTags,
+                        fields: {
+                            // attributes: bodyItem.Attributes,
+                            session_id: sessionIdHash,
+                            user_directory: bodyItem.UserDirectory,
+                            user_id: bodyItem.UserId,
+                        },
+                    };
+                } else if (globals.config.get('Butler-SOS.influxdbConfig.version') === 2) {
+                    // Create data point for InfluxDB v2
+                    // The server tags, the session's virtual proxy and host, and its own
+                    // session tags, as v1 writes them
+                    sessionDatapoint = tagPointV2(
+                        new Point('user_session_details')
+                            .stringField('session_id', sessionIdHash)
+                            .stringField('user_directory', bodyItem.UserDirectory)
+                            .stringField('user_id', bodyItem.UserId),
+                        influxTags
+                    );
+                } else if (globals.config.get('Butler-SOS.influxdbConfig.version') === 3) {
+                    // Create data point for InfluxDB v3
+                    sessionDatapoint = new Point3('user_session_details')
+                        .setStringField('session_id', sessionIdHash)
+                        .setStringField('user_directory', bodyItem.UserDirectory)
+                        .setStringField('user_id', bodyItem.UserId);
+                    // Apply all tags including server tags and session-specific tags
+                    applyTagsToPoint3(sessionDatapoint, userProxySessionsData.tags);
+                    // Add individual session tags
+                    sessionDatapoint
+                        .setTag('user_session_id', sessionIdHash)
+                        .setTag('user_session_user_directory', bodyItem.UserDirectory)
+                        .setTag('user_session_user_id', bodyItem.UserId);
                 }
 
-                if (includeUser === true) {
-                    globals.logger.debug(
-                        `PROXY SESSIONS: User session: Body item: ${sessionsToJson(bodyItem)}`
-                    );
-
-                    // The session's ID works as its user's session cookie, so only a hash of it is
-                    // stored
-                    const sessionIdHash = hashSessionId(bodyItem.SessionId);
-
-                    // InfluxDB specific.
-                    // Add InfluxDB datapoints
-                    const influxTags = { ...userProxySessionsData.tags };
-                    // Add extra tags for this body item
-                    influxTags.user_session_id = sessionIdHash;
-                    influxTags.user_session_user_directory = bodyItem.UserDirectory;
-                    influxTags.user_session_user_id = bodyItem.UserId;
-
-                    let sessionDatapoint;
-                    if (globals.config.get('Butler-SOS.influxdbConfig.version') === 1) {
-                        // Create data point for InfluxDB v1
-                        sessionDatapoint = {
-                            measurement: 'user_session_details',
-                            tags: influxTags,
-                            fields: {
-                                // attributes: bodyItem.Attributes,
-                                session_id: sessionIdHash,
-                                user_directory: bodyItem.UserDirectory,
-                                user_id: bodyItem.UserId,
-                            },
-                        };
-                    } else if (globals.config.get('Butler-SOS.influxdbConfig.version') === 2) {
-                        // Create data point for InfluxDB v2
-                        // The server tags, the session's virtual proxy and host, and its own
-                        // session tags, as v1 writes them
-                        sessionDatapoint = tagPointV2(
-                            new Point('user_session_details')
-                                .stringField('session_id', sessionIdHash)
-                                .stringField('user_directory', bodyItem.UserDirectory)
-                                .stringField('user_id', bodyItem.UserId),
-                            influxTags
-                        );
-                    } else if (globals.config.get('Butler-SOS.influxdbConfig.version') === 3) {
-                        // Create data point for InfluxDB v3
-                        sessionDatapoint = new Point3('user_session_details')
-                            .setStringField('session_id', sessionIdHash)
-                            .setStringField('user_directory', bodyItem.UserDirectory)
-                            .setStringField('user_id', bodyItem.UserId);
-                        // Apply all tags including server tags and session-specific tags
-                        applyTagsToPoint3(sessionDatapoint, userProxySessionsData.tags);
-                        // Add individual session tags
-                        sessionDatapoint
-                            .setTag('user_session_id', sessionIdHash)
-                            .setTag('user_session_user_directory', bodyItem.UserDirectory)
-                            .setTag('user_session_user_id', bodyItem.UserId);
-                    }
-
-                    if (sessionDatapoint) {
-                        userProxySessionsData.datapointInfluxdb.push(sessionDatapoint);
-                    }
+                if (sessionDatapoint) {
+                    userProxySessionsData.datapointInfluxdb.push(sessionDatapoint);
                 }
             }
 

@@ -287,9 +287,8 @@ export async function postLogEventToMQTT(msg) {
         // Get MQTT root topic
         let baseTopic = globals.config.get('Butler-SOS.logEvents.sendToMQTT.baseTopic');
 
-        const payload = msg;
-
-        payload.tags = {};
+        // A copy, as the other destinations get the same event object and must not see these tags
+        const payload = { ...msg, tags: {} };
 
         // Add custom tags from config file to payload
         for (const item of getConfigArray(globals.config, 'Butler-SOS.logEvents.tags')) {
@@ -302,7 +301,7 @@ export async function postLogEventToMQTT(msg) {
 
         // Send to MQTT root topic
         if (globals.config.get('Butler-SOS.logEvents.sendToMQTT.postTo.baseTopic') === true) {
-            publishes.push(publishAsync(baseTopic, JSON.stringify(msg)));
+            publishes.push(publishAsync(baseTopic, JSON.stringify(payload)));
         }
 
         // Send to MQTT sub-topics
@@ -319,7 +318,7 @@ export async function postLogEventToMQTT(msg) {
             // Remove / at end of topic path
             topicPath = topicPath.substring(0, topicPath.length - 1);
 
-            publishes.push(publishAsync(topicPath, JSON.stringify(msg)));
+            publishes.push(publishAsync(topicPath, JSON.stringify(payload)));
         }
 
         await Promise.all(publishes);

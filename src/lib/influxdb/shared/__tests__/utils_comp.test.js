@@ -42,14 +42,13 @@ describe('InfluxDB Shared Utils Comprehensive', () => {
 
     describe('getFormattedTime', () => {
         test('should format valid timestamp', () => {
-            // Mock Date.now to have a fixed reference
-            const now = new Date(2021, 10, 10, 15, 37, 26).getTime();
+            // One day and 0.972 seconds after the start time below, which is 13:37:26.028 UTC
+            const now = Date.UTC(2021, 10, 10, 13, 37, 27);
             jest.spyOn(Date, 'now').mockReturnValue(now);
 
             const serverStarted = '20211109T153726.028+0200';
             const result = utils.getFormattedTime(serverStarted);
-            // The result might vary by 1 hour due to timezone, so we check for both
-            expect(result).toMatch(/1 days, [01]h 00m 00s/);
+            expect(result).toBe('1 days, 0h 00m 00s');
 
             Date.now.mockRestore();
         });

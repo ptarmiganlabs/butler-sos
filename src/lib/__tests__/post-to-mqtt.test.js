@@ -648,8 +648,17 @@ describe('post-to-mqtt', () => {
                 expect.any(Function)
             );
 
-            const payload = JSON.parse(globals.mqttClient.publish.mock.calls[0][1]);
-            expect(payload.tags).toEqual({ tag1: 'val1' });
+            for (const [, payload] of globals.mqttClient.publish.mock.calls) {
+                expect(JSON.parse(payload)).toEqual({ ...msg, tags: { tag1: 'val1' } });
+            }
+
+            // The other destinations get the same object, so it must be left as it was (#1536)
+            expect(msg).toEqual({
+                source: 'qseow-engine',
+                level: 'ERROR',
+                message: 'Test message',
+                subsystem: 'Engine.Common',
+            });
         });
 
         test('should handle baseTopic with trailing slash', async () => {
