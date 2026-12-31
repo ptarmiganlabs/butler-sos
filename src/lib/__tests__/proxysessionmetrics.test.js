@@ -319,6 +319,57 @@ describe('proxysessionmetrics', () => {
             );
         });
 
+        test.each([1, 2, 3])(
+            'leaves excluded users out of the totals, but not out of MQTT (InfluxDB v%i)',
+            async (influxVersion) => {
+                globals.config.get.mockImplementation((path) => {
+                    if (path === 'Butler-SOS.userSessions.excludeUser')
+                        return [{ directory: 'DOMAIN', userId: 'svc' }];
+                    if (path === 'Butler-SOS.influxdbConfig.version') return influxVersion;
+                    return path.endsWith('.enable');
+                });
+                const sessions = [
+                    { UserDirectory: 'DOMAIN', UserId: 'svc', SessionId: 's1' },
+                    { UserDirectory: 'DOMAIN', UserId: 'anna', SessionId: 's2' },
+                    { UserDirectory: 'DOMAIN', UserId: 'svc', SessionId: 's3' },
+                    { UserDirectory: 'OTHER', UserId: 'svc', SessionId: 's4' },
+                ];
+                mockRequest.mockResolvedValueOnce({
+                    data: sessions,
+                    status: 200,
+                    config: { url: 'url' },
+                });
+
+                await getProxySessionStatsFromSense('server1', 'host1', '/', {});
+
+                const [data] = mockPostProxySessionsToInfluxdb.mock.calls[0];
+                expect(data.sessionCount).toBe(2);
+                expect(data.uniqueUserList).toBe('DOMAIN\\anna,OTHER\\svc');
+                // The summary, the list and one row for each session that is left
+                expect(data.datapointInfluxdb).toHaveLength(4);
+                if (influxVersion === 1) {
+                    expect(data.datapointInfluxdb[0].fields).toEqual({
+                        session_count: 2,
+                        session_user_id_list: 'DOMAIN\\anna,OTHER\\svc',
+                    });
+                }
+
+                const metric = 'butlersos_user_session_summary_total';
+                const [toNewRelic] = mockPostProxySessionsToNewRelic.mock.calls[0];
+                expect(toNewRelic.datapointNewRelic[metric].value).toBe(2);
+                const [toPrometheus] = mockSaveUserSessionMetricsToPrometheus.mock.calls[0];
+                expect(toPrometheus.datapointPrometheus[metric].value).toBe(2);
+
+                const [, , toMqtt] = mockPostUserSessionsToMQTT.mock.calls[0];
+                expect(JSON.parse(toMqtt).map(({ UserId }) => UserId)).toEqual([
+                    'svc',
+                    'anna',
+                    'svc',
+                    'svc',
+                ]);
+            }
+        );
+
         test('should handle missing certificates', async () => {
             certUtils.getCertificates.mockReturnValueOnce({ cert: undefined });
 

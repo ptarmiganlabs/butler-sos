@@ -609,7 +609,8 @@ Butler-SOS:
         # Items below are mandatory if enableSessionExtract=true
         pollingInterval: 30000 # How often (milliseconds) should session data be polled?
         excludeUser: # Optional blacklist of users that should be disregarded when it comes to session monitoring.
-            # Blacklist is only applied to data in InfluxDB. All session data will be sent to MQTT.
+            # Applied to session details, session counts and user lists sent to InfluxDB, Prometheus and New Relic.
+            # All sessions are sent to MQTT, also those of the users listed here.
             # - directory: LAB
             #   userId: testuser1
             # - directory: LAB
