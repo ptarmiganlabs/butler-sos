@@ -1,3 +1,5 @@
+import { DateTime } from 'luxon';
+
 import globals from '../../../globals.js';
 
 const sessionAppPrefix = 'SessionApp';
@@ -9,70 +11,34 @@ const MIN_TIMESTAMP_LENGTH = 15;
  * This function takes the server start time from the engine healthcheck API
  * and calculates how long the server has been running, returning a formatted string.
  *
- * @param {string} serverStarted - The server start time in format "YYYYMMDDThhmmss"
- * @returns {string} A formatted string representing uptime (e.g. "5 days, 3h 45m 12s")
+ * The start time normally ends with its UTC offset. One without an offset is read as the local time
+ * of the host Butler SOS runs on.
+ *
+ * @param {string} serverStarted - The server start time, e.g. "20211109T153726.028+0200"
+ * @returns {string} A formatted string representing uptime (e.g. "5 days, 3h 45m 12s"), or an empty
+ *     string if the start time can't be read. A start time in the future gives an uptime of zero.
  */
 export function getFormattedTime(serverStarted) {
     // Handle invalid or empty input
-    if (
-        !serverStarted ||
-        typeof serverStarted !== 'string' ||
-        serverStarted.length < MIN_TIMESTAMP_LENGTH
-    ) {
+    if (typeof serverStarted !== 'string' || serverStarted.length < MIN_TIMESTAMP_LENGTH) {
         return '';
     }
 
-    const dateTime = Date.now();
-    const timestamp = Math.floor(dateTime);
-
-    const str = serverStarted;
-    const year = str.substring(0, 4);
-    const month = str.substring(4, 6);
-    const day = str.substring(6, 8);
-    const hour = str.substring(9, 11);
-    const minute = str.substring(11, 13);
-    const second = str.substring(13, 15);
-
-    // Validate date components
-    if (
-        isNaN(year) ||
-        isNaN(month) ||
-        isNaN(day) ||
-        isNaN(hour) ||
-        isNaN(minute) ||
-        isNaN(second)
-    ) {
+    const started = DateTime.fromISO(serverStarted);
+    if (!started.isValid) {
         return '';
     }
 
-    const dateTimeStarted = new Date(year, month - 1, day, hour, minute, second);
+    // Worked out from the elapsed time alone, so that the host's time zone has no part in it.
+    // The clocks of the two servers can differ, so a start time can be slightly in the future.
+    const elapsedSeconds = Math.max(0, Math.floor((Date.now() - started.toMillis()) / 1000));
 
-    // Check if the date is valid
-    if (isNaN(dateTimeStarted.getTime())) {
-        return '';
-    }
+    const days = Math.floor(elapsedSeconds / 86400);
+    const hours = Math.floor((elapsedSeconds % 86400) / 3600);
+    const minutes = String(Math.floor((elapsedSeconds % 3600) / 60)).padStart(2, '0');
+    const seconds = String(elapsedSeconds % 60).padStart(2, '0');
 
-    const timestampStarted = Math.floor(dateTimeStarted);
-
-    const diff = timestamp - timestampStarted;
-
-    // Create a new JavaScript Date object based on the timestamp
-    // multiplied by 1000 so that the argument is in milliseconds, not seconds.
-    const date = new Date(diff);
-
-    const days = Math.trunc(diff / (1000 * 60 * 60 * 24));
-
-    // Hours part from the timestamp
-    const hours = date.getHours();
-
-    // Minutes part from the timestamp
-    const minutes = `0${date.getMinutes()}`;
-
-    // Seconds part from the timestamp
-    const seconds = `0${date.getSeconds()}`;
-
-    // Will display time in 10:30:23 format
-    return `${days} days, ${hours}h ${minutes.substr(-2)}m ${seconds.substr(-2)}s`;
+    return `${days} days, ${hours}h ${minutes}m ${seconds}s`;
 }
 
 /**

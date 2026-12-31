@@ -6,52 +6,6 @@ import { logError } from './log-error.js';
 import { getConfigArray } from './util/config-utils.js';
 import { newRelicAccountsForLog } from './util/new-relic-accounts.js';
 
-// const sessionAppPrefix = 'SessionApp';
-
-/**
- * Calculates and formats the uptime of a Qlik Sense engine.
- *
- * This function takes the server start time from the engine healthcheck API
- * and calculates how long the server has been running, returning a formatted string.
- *
- * @param {string} serverStarted - The server start time in format "YYYYMMDDThhmmss"
- * @returns {string} A formatted string representing uptime (e.g. "5 days, 3h 45m 12s")
- */
-function getFormattedTime(serverStarted) {
-    const dateTime = Date.now();
-    const timestamp = Math.floor(dateTime);
-
-    const str = serverStarted;
-    const year = str.substring(0, 4);
-    const month = str.substring(4, 6);
-    const day = str.substring(6, 8);
-    const hour = str.substring(9, 11);
-    const minute = str.substring(11, 13);
-    const second = str.substring(13, 15);
-    const dateTimeStarted = new Date(year, month - 1, day, hour, minute, second);
-    const timestampStarted = Math.floor(dateTimeStarted);
-
-    const diff = timestamp - timestampStarted;
-
-    // Create a new JavaScript Date object based on the timestamp
-    // multiplied by 1000 so that the argument is in milliseconds, not seconds.
-    const date = new Date(diff);
-
-    const days = Math.trunc(diff / (1000 * 60 * 60 * 24));
-
-    // Hours part from the timestamp
-    const hours = date.getHours();
-
-    // Minutes part from the timestamp
-    const minutes = `0${date.getMinutes()}`;
-
-    // Seconds part from the timestamp
-    const seconds = `0${date.getSeconds()}`;
-
-    // Will display time in 10:30:23 format
-    return `${days} days, ${hours}h ${minutes.substr(-2)}m ${seconds.substr(-2)}s`;
-}
-
 /**
  * How each kind of data is sent to New Relic, and how a failed post is reported.
  *
@@ -177,9 +131,6 @@ async function postToNewRelicAccount(kind, account, url, payload, headers) {
  * @returns {Promise<void>} Promise that resolves when data has been posted to New Relic
  */
 export async function postHealthMetricsToNewRelic(_host, body, tags) {
-    // Calculate server uptime
-    const formattedTime = getFormattedTime(body.started);
-
     // Build tags structure that will be passed to InfluxDB
     globals.logger.debug(
         `HEALTH METRICS NEW RELIC: Health data: Tags sent to InfluxDB: ${JSON.stringify(tags)}`
