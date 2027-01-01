@@ -30,6 +30,8 @@ import { processQixPerfEvent } from './handlers/qix-perf-handler.js';
  *
  * Each log event type is processed by a specialized handler function, then categorized
  * (if enabled), and finally forwarded to configured destinations (MQTT, InfluxDB, New Relic).
+ * An event that matches a categorisation rule with the action "drop" is counted as received and
+ * rejected, but not forwarded.
  *
  * Proxy session IDs work as the users' session cookies, so they are hashed before anything is
  * logged or forwarded: in the texts here, and the proxy session ID field in its handlers.
@@ -136,8 +138,26 @@ export async function messageEventHandler(message, _remote) {
                     `LOG EVENT: Categorised log event as ${JSON.stringify(categoryResult)}`
                 );
 
-                // Add the categories to the log event object
-                msgObj.category = categoryResult.category;
+                // A rule says that this event should not go any further
+                if (categoryResult?.actionTaken === 'dropped') {
+                    globals.logger.debug(
+                        `LOG EVENT: Dropped a log event from ${msgObj.source}, as it matches a categorisation rule with the action "drop"`
+                    );
+
+                    // Count it as rejected, if rejected events are counted. Not performance events:
+                    // their counts say what the performance monitor's own filters leave out.
+                    if (msgObj.source !== 'qseow-qix-perf') {
+                        await globals.rejectedEvents?.addRejectedLogEvent({
+                            source: msgObj.source,
+                        });
+                    }
+
+                    return;
+                }
+
+                // Add the categories to the log event object. There is no result if the event could
+                // not be categorised, which is already logged. The event is still sent on.
+                msgObj.category = categoryResult?.category ?? [];
             }
 
             globals.logger.debug(`LOG EVENT (json): ${JSON.stringify(msgObj, null, 2)}`);

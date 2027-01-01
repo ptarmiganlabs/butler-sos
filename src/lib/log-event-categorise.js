@@ -2,6 +2,45 @@ import globals from '../globals.js';
 import { logError } from './log-error.js';
 import { getConfigArray } from './util/config-utils.js';
 
+// How a log message is compared with a filter's value, by the filter's type
+const FILTER_TYPES = new Map([
+    ['sw', (message, value) => message.startsWith(value)],
+    ['ew', (message, value) => message.endsWith(value)],
+    ['so', (message, value) => message.includes(value)],
+]);
+
+/**
+ * Makes a word from a rule comparable. The configuration check accepts these words in any case, and with
+ * spaces around them, but leaves them as they are written. It can be skipped, so a word can be missing.
+ *
+ * @param {string} [word] - A log level, an action or a filter type
+ * @returns {string} The word in lower case, without spaces around it
+ */
+const normalised = (word) =>
+    String(word ?? '')
+        .trim()
+        .toLowerCase();
+
+/**
+ * Checks if a log message matches one of a rule's filters. Warns if the filter's type is not recognised.
+ *
+ * @param {string} logMessage - The log message of the log event
+ * @param {{type: string, value: string}} filter - The filter
+ * @returns {boolean} True if the message matches the filter
+ */
+const matchesFilter = (logMessage, filter) => {
+    const isMatch = FILTER_TYPES.get(normalised(filter.type));
+
+    if (!isMatch) {
+        globals.logger.warn(
+            `LOG EVENT CATEGORISATION: Filter type '${filter.type}' is not recognised`
+        );
+        return false;
+    }
+
+    return isMatch(logMessage, filter.value);
+};
+
 /**
  * Categorizes log events based on configured rules.
  *
@@ -23,10 +62,10 @@ import { getConfigArray } from './util/config-utils.js';
  * logs an error message and returns null.
  *
  * @param {string} logLevel - The log level of the log event
- * @param {string} logMessage - The log message of the log event
- * @returns {object} An object with category and actionTaken properties
+ * @param {string} [logMessage] - The log message of the log event. QIX performance events have none.
+ * @returns {object | null} An object with category and actionTaken properties, or null on errors
  */
-export function categoriseLogEvent(logLevel, logMessage) {
+export function categoriseLogEvent(logLevel, logMessage = '') {
     const logEventCategory = [];
 
     try {
@@ -39,60 +78,25 @@ export function categoriseLogEvent(logLevel, logMessage) {
             'Butler-SOS.logEvents.categorise.rules'
         )) {
             // Check if the log event matches any of the rule's log levels (which are found in the array 'logLevel' property)
-            // Make the check case insensitive
-            if (rule.logLevel.map((x) => x.toLowerCase()).includes(logLevel.toLowerCase())) {
-                // Check if the log event message matches any of the rule's filters
-                // The rule filters are found in the 'filter' property, which is an array of objects with the following properties:
-                // - type: The type of the filter. Possible values are 'sw', 'ew', 'so'
-                // - value: The value of the filter
-                // Make the check case sensitive
+            if (!rule.logLevel.map(normalised).includes(normalised(logLevel))) continue;
 
-                for (const filter of rule.filter) {
-                    // More than one filter may match
-                    if (filter.type === 'sw') {
-                        if (logMessage.startsWith(filter.value)) {
-                            // If action is 'drop', then drop the log event
-                            if (rule.action === 'drop') {
-                                return { category: [], actionTaken: 'dropped' };
-                            }
-                            match = true;
-                            // Deep copy the categories from the rule to the log event
-                            logEventCategory.push(...rule.category);
-                            break;
-                        }
-                    }
-                    if (filter.type === 'ew') {
-                        if (logMessage.endsWith(filter.value)) {
-                            // If action is 'drop', then drop the log event
-                            if (rule.action === 'drop') {
-                                return { category: [], actionTaken: 'dropped' };
-                            }
-                            match = true;
-                            // Deep copy the categories from the rule to the log event
-                            logEventCategory.push(...rule.category);
-                            break;
-                        }
-                    }
-                    if (filter.type === 'so') {
-                        if (logMessage.includes(filter.value)) {
-                            // If action is 'drop', then drop the log event
-                            if (rule.action === 'drop') {
-                                return { category: [], actionTaken: 'dropped' };
-                            }
-                            match = true;
-                            // Deep copy the categories from the rule to the log event
-                            logEventCategory.push(...rule.category);
-                            break;
-                        }
-                    }
+            // Check if the log event message matches any of the rule's filters
+            // The rule filters are found in the 'filter' property, which is an array of objects with the following properties:
+            // - type: The type of the filter. Possible values are 'sw', 'ew', 'so'
+            // - value: The value of the filter
+            // Make the check of the value case sensitive
+            for (const filter of rule.filter) {
+                if (!matchesFilter(logMessage, filter)) continue;
 
-                    // Warn if the filter type is not recognised
-                    if (!['sw', 'ew', 'so'].includes(filter.type)) {
-                        globals.logger.warn(
-                            `LOG EVENT CATEGORISATION: Filter type '${filter.type}' is not recognised`
-                        );
-                    }
+                // If action is 'drop', then drop the log event
+                if (normalised(rule.action) === 'drop') {
+                    return { category: [], actionTaken: 'dropped' };
                 }
+
+                // One matching filter is enough. Copy the categories from the rule to the log event.
+                match = true;
+                logEventCategory.push(...rule.category);
+                break;
             }
         }
 
