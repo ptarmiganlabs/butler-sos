@@ -16,8 +16,9 @@ Sites where both of these are true:
 1. **More than one New Relic account is listed as a destination** for the same data, under
    `Butler-SOS.uptimeMonitor.storeNewRelic.destinationAccount`,
    `Butler-SOS.userEvents.sendToNewRelic.destinationAccount` or
-   `Butler-SOS.logEvents.sendToNewRelic.destinationAccount`. Health metrics and proxy session
-   metrics use the user events list.
+   `Butler-SOS.logEvents.sendToNewRelic.destinationAccount`. In Butler SOS 15.9.2 and earlier,
+   health metrics and proxy session metrics use the user events list. In later versions,
+   they have [a list of their own](new-relic-accounts-for-metrics.md).
 2. **Sending to an account other than the last one failed**, because of a revoked or wrong insert
    key, a network problem or a timeout.
 

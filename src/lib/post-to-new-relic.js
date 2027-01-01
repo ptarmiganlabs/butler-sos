@@ -5,6 +5,7 @@ import globals from '../globals.js';
 import { logError } from './log-error.js';
 import { getConfigArray } from './util/config-utils.js';
 import { newRelicAccountsForLog } from './util/new-relic-accounts.js';
+import { getNewRelicMetricAccounts } from './util/new-relic-metric-accounts.js';
 
 /**
  * How each kind of data is sent to New Relic, and how a failed post is reported.
@@ -361,10 +362,7 @@ export async function postHealthMetricsToNewRelic(_host, body, tags) {
             `HEALTH METRICS NEW RELIC: Complete New Relic config=${JSON.stringify(newRelicAccountsForLog(nrAccounts))}`
         );
 
-        for (const accountName of getConfigArray(
-            globals.config,
-            'Butler-SOS.userEvents.sendToNewRelic.destinationAccount'
-        )) {
+        for (const accountName of getNewRelicMetricAccounts(globals.config)) {
             globals.logger.debug(
                 `HEALTH METRICS NEW RELIC: Current loop New Relic config=${JSON.stringify(
                     accountName
@@ -514,10 +512,7 @@ export async function postProxySessionsToNewRelic(userSessions) {
             `PROXY SESSIONS NEW RELIC: Complete New Relic config=${JSON.stringify(newRelicAccountsForLog(nrAccounts))}`
         );
 
-        for (const accountName of getConfigArray(
-            globals.config,
-            'Butler-SOS.userEvents.sendToNewRelic.destinationAccount'
-        )) {
+        for (const accountName of getNewRelicMetricAccounts(globals.config)) {
             globals.logger.debug(
                 `PROXY SESSIONS NEW RELIC: Current loop New Relic config=${JSON.stringify(
                     accountName

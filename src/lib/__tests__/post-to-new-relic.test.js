@@ -1339,6 +1339,108 @@ describe('post-to-new-relic', () => {
         );
     });
 
+    // #1539: health metrics and proxy sessions were sent to the accounts in the user events' list,
+    // and the metrics' own list was not read.
+    describe('sends each kind of data to the accounts in its own list (#1539)', () => {
+        const METRIC_LIST = 'Butler-SOS.newRelic.metric.destinationAccount';
+        const USER_EVENT_LIST = 'Butler-SOS.userEvents.sendToNewRelic.destinationAccount';
+        const settingsForAll = {
+            'Butler-SOS.newRelic.metric.url': 'https://metric-api.newrelic.com/metric/v1',
+            'Butler-SOS.newRelic.event.url': 'https://insights-collector.newrelic.com/',
+            'Butler-SOS.newRelic.metric.dynamic.proxy.sessions.enable': true,
+            'Butler-SOS.serversToMonitor.pollingInterval': 5000,
+            'Butler-SOS.userSessions.pollingInterval': 5000,
+            'Butler-SOS.thirdPartyToolsCredentials.newRelic': [
+                { accountName: 'metrics', accountId: '1', insertApiKey: 'KEY-METRICS' },
+                { accountName: 'events', accountId: '2', insertApiKey: 'KEY-EVENTS' },
+            ],
+        };
+
+        /**
+         * Runs a posting function and returns the keys of the accounts it sent to.
+         *
+         * @param {() => Promise<void>} run - Calls the posting function.
+         * @param {Record<string, unknown>} lists - The account lists in the config file.
+         * @returns {Promise<string[]>} The keys, in the order of the posts.
+         */
+        const keysSentTo = async (run, lists) => {
+            const settings = { ...settingsForAll, ...lists };
+            globals.config.get.mockImplementation((path) => settings[path]);
+            const keys = [];
+            axios.post.mockImplementation(async (_url, _payload, { headers }) => {
+                keys.push(headers['Api-Key']);
+                return { status: 202, statusText: 'Accepted' };
+            });
+
+            await run();
+
+            expect(globals.logger.error).not.toHaveBeenCalled();
+            return keys;
+        };
+
+        const metricFunctions = [
+            {
+                name: 'postHealthMetricsToNewRelic',
+                run: () =>
+                    newRelic.postHealthMetricsToNewRelic(
+                        'server1.example.com',
+                        { apps: { active_docs: [], loaded_docs: [], in_memory_docs: [] } },
+                        {}
+                    ),
+            },
+            {
+                name: 'postProxySessionsToNewRelic',
+                run: () =>
+                    newRelic.postProxySessionsToNewRelic({
+                        host: 'host1.example.com',
+                        virtualProxy: 'default',
+                        sessionCount: 1,
+                        datapointNewRelic: {
+                            butlersos_user_session_summary_total: { value: 1, attributes: {} },
+                        },
+                    }),
+            },
+        ];
+
+        test.each(metricFunctions)("$name uses the metrics' own list", async ({ run }) => {
+            const lists = { [METRIC_LIST]: ['metrics'], [USER_EVENT_LIST]: ['events'] };
+
+            expect(await keysSentTo(run, lists)).toEqual(['KEY-METRICS']);
+        });
+
+        test.each(metricFunctions)(
+            '$name needs no account in the user events list',
+            async ({ run }) => {
+                const lists = { [METRIC_LIST]: ['metrics'], [USER_EVENT_LIST]: null };
+
+                expect(await keysSentTo(run, lists)).toEqual(['KEY-METRICS']);
+            }
+        );
+
+        test.each(metricFunctions)(
+            "$name still uses the user events' list when the metrics' own is empty",
+            async ({ run }) => {
+                const lists = { [METRIC_LIST]: null, [USER_EVENT_LIST]: ['events'] };
+
+                expect(await keysSentTo(run, lists)).toEqual(['KEY-EVENTS']);
+            }
+        );
+
+        test('postUserEventToNewRelic still uses the user events list', async () => {
+            const lists = { [METRIC_LIST]: ['metrics'], [USER_EVENT_LIST]: ['events'] };
+            const run = () =>
+                newRelic.postUserEventToNewRelic({
+                    userId: 'testuser',
+                    userDirectory: 'DOMAIN',
+                    session: { sessionId: 'session123', virtualProxy: 'header' },
+                    source: { engine: true, proxy: false, repository: false },
+                    ts_iso: '2024-01-01T12:00:00.000Z',
+                });
+
+            expect(await keysSentTo(run, lists)).toEqual(['KEY-EVENTS']);
+        });
+    });
+
     // #1696: a proxy session id works as the user's session cookie, so the debug lines leave it
     // out. It is still sent to New Relic as before.
     describe('never logs proxy session ids (#1696)', () => {
