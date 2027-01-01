@@ -4,6 +4,10 @@ import { HttpError } from '@influxdata/influxdb-client';
 import globals from '../../../globals.js';
 import { getAuditDestinationNames } from '../shared/helpers.js';
 import { getAuditInfluxClient } from './shared/client.js';
+import {
+    AUDIT_FIELDS_BESIDE_STATIC_TAG,
+    AUDIT_FIELDS_REPLACED_BY_STATIC_TAG,
+} from './shared/field-names.js';
 
 /**
  * Returns true if the audit events API is enabled.
@@ -38,6 +42,56 @@ function isAuditDestinationEnabled() {
 function getAuditInfluxConfig() {
     const key = 'Butler-SOS.auditEvents.destination.influxdb.metadata';
     return globals.config.has(key) ? globals.config.get(key) : null;
+}
+
+/**
+ * Says what goes wrong when a static tag has the name of an audit field, and what to do about it.
+ *
+ * InfluxDB 3 has one column for the name, which stays what it was first stored as, a tag or a field.
+ * It refuses every event that has the other. That goes for a column that the tag left behind too, so
+ * a new name for the tag can be what makes InfluxDB 3 refuse events. InfluxDB 1 and 2 store both.
+ *
+ * @param {string} name The name that the tag and the field share.
+ * @param {number} version InfluxDB major version.
+ * @returns {string} What goes wrong and what to do, in a few sentences.
+ */
+function describeStaticTagClash(name, version) {
+    const replaced = AUDIT_FIELDS_REPLACED_BY_STATIC_TAG.includes(name);
+    const valueNotStored = "The audit events' own value is not stored.";
+    const rename = 'Give the tag another name.';
+
+    if (version === 3) {
+        const consequence = replaced
+            ? `${valueNotStored} If InfluxDB already has the field, it refuses all audit events.`
+            : 'InfluxDB 3 cannot store both, and refuses audit events because of it.';
+        return `${consequence} ${rename} If InfluxDB refuses audit events after that, also set 'measurementName' to a new name.`;
+    }
+
+    return replaced
+        ? `${valueNotStored} ${rename}`
+        : `Both are stored, but queries that use the name can fail or find the wrong value. ${rename}`;
+}
+
+/**
+ * Logs a warning for each static tag that has the same name as an audit field.
+ *
+ * @param {object} cfg Audit InfluxDB destination configuration.
+ * @returns {void}
+ */
+function warnStaticTagsNamedLikeFields(cfg) {
+    const fieldNames = [...AUDIT_FIELDS_BESIDE_STATIC_TAG, ...AUDIT_FIELDS_REPLACED_BY_STATIC_TAG];
+
+    // Tags without a name or a value are not stored
+    const staticTags = Array.isArray(cfg.staticTags) ? cfg.staticTags : [];
+    const tagNames = new Set(
+        staticTags.filter((tag) => tag?.name && tag?.value).map((tag) => String(tag.name))
+    );
+
+    for (const name of fieldNames.filter((fieldName) => tagNames.has(fieldName))) {
+        globals.logger.warn(
+            `AUDIT INFLUX INIT: The static tag "${name}" in 'Butler-SOS.auditEvents.destination.influxdb.metadata.staticTags' has the same name as a field that Butler SOS stores for audit events. ${describeStaticTagClash(name, cfg.version)}`
+        );
+    }
 }
 
 /**
@@ -204,6 +258,8 @@ async function ensureInfluxV2BucketExists(cfg) {
  * - v1: create database + retention policy if missing
  * - v2: create bucket if missing
  * - v3: never auto-created
+ *
+ * It also warns about static tags that have the same name as an audit field.
  */
 export async function initAuditInfluxDestination() {
     if (!isAuditApiEnabled()) return;
@@ -219,6 +275,8 @@ export async function initAuditInfluxDestination() {
         );
         return;
     }
+
+    warnStaticTagsNamedLikeFields(cfg);
 
     if (cfg.version === 1) {
         await ensureInfluxV1DatabaseExists(cfg);
