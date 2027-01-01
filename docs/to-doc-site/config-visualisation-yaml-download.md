@@ -38,12 +38,16 @@ had an error such as `Invalid Unicode escape sequence`. This is fixed too.
 
 ---
 
-## Masked values are also masked in the file
+## Values masked on the page are also masked in the file
 
-`Butler-SOS.configVisualisation.obfuscate` works as before, for the page and for the file. When it is
-`true`, its default, passwords, tokens and other sensitive values are masked with `**********` in the
-downloaded file too. Such a file is useful as documentation, or when you ask for help, but Butler SOS
-can't run with it until you have filled in the masked values.
+`Butler-SOS.configVisualisation.obfuscate` works as before, and the same way for the page and the file.
+When it is `true`, as in the configuration template, settings that are known to hold passwords, tokens and
+other credentials are replaced with `**********` in the downloaded file too. Butler SOS can't run with such
+a file until you have filled in the masked values.
+
+**Look through the file before you share it,** for example when you ask for help, and remove what others
+should not see. Some values, such as host names and the heartbeat address, still show their first
+characters. Values that are not known to be sensitive, such as tags and descriptions, are shown in full.
 
 When it is `false`, the file holds every credential in the configuration. Store it as safely as the
 configuration file itself.
