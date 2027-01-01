@@ -203,30 +203,107 @@ describe('config-file-verify', () => {
             );
         });
 
-        test('warns about the userEvents account list when only newRelic.enable is on', async () => {
-            // Health metrics and proxy sessions read this list while gated on newRelic.enable,
-            // not on userEvents.sendToNewRelic.enable. Keying the warning to the matching name
-            // alone left the two largest consumers silent.
-            mockCfg.get.mockImplementation((key) => {
-                if (key === 'Butler-SOS.appNames.enableAppNameExtract') return false;
-                if (key === 'Butler-SOS.influxdbConfig.enable') return false;
-                if (key === 'Butler-SOS.anonTelemetry') return false;
-                if (key === 'Butler-SOS.systemInfo.enable') return false;
-                if (key === 'Butler-SOS.serversToMonitor.serverTagsDefinition') return [];
-                if (key === 'Butler-SOS.serversToMonitor.servers') return [{ serverName: 'S1' }];
-                if (key === 'Butler-SOS.newRelic.enable') return true;
-                if (key === 'Butler-SOS.userEvents.sendToNewRelic.enable') return false;
-                if (key === 'Butler-SOS.userEvents.sendToNewRelic.destinationAccount') return null;
-                return null;
+        // #1539: health metrics and proxy sessions are sent to the metrics' own accounts, or to the
+        // user events' accounts while the metrics' own list is empty.
+        describe('the New Relic accounts for health metrics and proxy sessions', () => {
+            const METRIC_LIST = 'Butler-SOS.newRelic.metric.destinationAccount';
+            const USER_EVENT_LIST = 'Butler-SOS.userEvents.sendToNewRelic.destinationAccount';
+
+            /**
+             * Checks a config and returns the warnings about New Relic.
+             *
+             * @param {Record<string, unknown>} settings - The New Relic settings, by path.
+             * @returns {Promise<string[]>} The warnings.
+             */
+            const newRelicWarnings = async (settings) => {
+                const config = {
+                    'Butler-SOS.appNames.enableAppNameExtract': false,
+                    'Butler-SOS.influxdbConfig.enable': false,
+                    'Butler-SOS.anonTelemetry': false,
+                    'Butler-SOS.systemInfo.enable': false,
+                    'Butler-SOS.serversToMonitor.serverTagsDefinition': [],
+                    'Butler-SOS.serversToMonitor.servers': [{ serverName: 'S1' }],
+                    ...settings,
+                };
+                mockCfg.get.mockImplementation((key) => config[key] ?? null);
+
+                const result = await verifyAppConfig(mockCfg);
+
+                expect(result.valid).toBe(true);
+                return mockConsoleWarn.mock.calls
+                    .map(([message]) => message)
+                    .filter((message) => message.includes('New Relic'));
+            };
+
+            test('warns when neither list has an account', async () => {
+                const warnings = await newRelicWarnings({
+                    'Butler-SOS.newRelic.enable': true,
+                    [METRIC_LIST]: null,
+                    [USER_EVENT_LIST]: null,
+                });
+
+                expect(warnings).toEqual([
+                    `VERIFY CONFIG FILE WARNING: Health metrics and/or proxy sessions are set to be sent to New Relic, but ${METRIC_LIST} is empty. No data will be sent to New Relic.`,
+                ]);
             });
 
-            await verifyAppConfig(mockCfg);
+            test("warns when the user events' list is used instead of the metrics' own", async () => {
+                const warnings = await newRelicWarnings({
+                    'Butler-SOS.newRelic.enable': true,
+                    [METRIC_LIST]: [],
+                    [USER_EVENT_LIST]: ['account1'],
+                });
 
-            expect(mockConsoleWarn).toHaveBeenCalledWith(
-                expect.stringContaining(
-                    'Butler-SOS.userEvents.sendToNewRelic.destinationAccount is empty'
-                )
+                expect(warnings).toEqual([
+                    `VERIFY CONFIG FILE WARNING: ${METRIC_LIST} is empty, so health metrics and/or proxy sessions are sent to the New Relic accounts in ${USER_EVENT_LIST}. This is deprecated. Add the accounts to ${METRIC_LIST}.`,
+                ]);
+            });
+
+            test.each([
+                ['other accounts', ['account1'], ['account2']],
+                ['one account more', ['account1', 'account2'], ['account1']],
+                ['one account less', ['account1'], ['account1', 'account2']],
+            ])(
+                "warns when the metrics' own list has %s than the user events' list",
+                async (_name, metricAccounts, userEventAccounts) => {
+                    const warnings = await newRelicWarnings({
+                        'Butler-SOS.newRelic.enable': true,
+                        [METRIC_LIST]: metricAccounts,
+                        [USER_EVENT_LIST]: userEventAccounts,
+                    });
+
+                    expect(warnings).toEqual([
+                        `VERIFY CONFIG FILE WARNING: Health metrics and/or proxy sessions are sent to the New Relic accounts in ${METRIC_LIST}. Butler SOS 15.9.2 and earlier sent them to the accounts in ${USER_EVENT_LIST}, which are not the same. Check that ${METRIC_LIST} has the right accounts.`,
+                    ]);
+                }
             );
+
+            test.each([
+                ['the same accounts in another order', true, ['a', 'b'], ['b', 'a']],
+                ["no account in the user events' list", true, ['a'], null],
+                ['New Relic turned off for metrics', false, null, ['a']],
+            ])('gives no warning with %s', async (_name, enable, metricAccounts, eventAccounts) => {
+                const warnings = await newRelicWarnings({
+                    'Butler-SOS.newRelic.enable': enable,
+                    [METRIC_LIST]: metricAccounts,
+                    [USER_EVENT_LIST]: eventAccounts,
+                });
+
+                expect(warnings).toEqual([]);
+            });
+
+            test('warns about user events alone when only their own list is empty', async () => {
+                const warnings = await newRelicWarnings({
+                    'Butler-SOS.newRelic.enable': true,
+                    'Butler-SOS.userEvents.sendToNewRelic.enable': true,
+                    [METRIC_LIST]: ['account1'],
+                    [USER_EVENT_LIST]: null,
+                });
+
+                expect(warnings).toEqual([
+                    `VERIFY CONFIG FILE WARNING: User events are set to be sent to New Relic, but ${USER_EVENT_LIST} is empty. No data will be sent to New Relic.`,
+                ]);
+            });
         });
 
         test.each([

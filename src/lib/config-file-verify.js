@@ -11,6 +11,10 @@ import {
     getConfigArray,
     normalizeNullableArrays,
 } from './util/config-utils.js';
+import {
+    METRIC_ACCOUNTS_PATH,
+    USER_EVENT_ACCOUNTS_PATH,
+} from './util/new-relic-metric-accounts.js';
 import { redactSensitivePatterns } from './secret-patterns.js';
 import {
     createPositionLocator,
@@ -452,51 +456,71 @@ function reportEmptyServers(cfg, log) {
 }
 
 /**
+ * Warns when the New Relic accounts that health metrics and proxy sessions are sent to are not the
+ * ones the administrator may expect.
+ *
+ * Up to 15.9.2 these metrics were sent to the accounts in the user events' list, and the metrics'
+ * own list was not read (issue #1539). `getNewRelicMetricAccounts` now decides: the metrics' own
+ * list, or the user events' list while the metrics' own is empty.
+ *
+ * @param {object} cfg - The configuration object.
+ * @param {{warn: (message: string) => void}} log - Where warnings go.
+ */
+function warnNewRelicMetricAccounts(cfg, log) {
+    const enablePath = 'Butler-SOS.newRelic.enable';
+    if (!cfg.has(enablePath) || cfg.get(enablePath) !== true) return;
+
+    const metricAccounts = new Set(getConfigArray(cfg, METRIC_ACCOUNTS_PATH));
+    const userEventAccounts = new Set(getConfigArray(cfg, USER_EVENT_ACCOUNTS_PATH));
+
+    if (metricAccounts.size === 0 && userEventAccounts.size === 0) {
+        log.warn(
+            `VERIFY CONFIG FILE WARNING: Health metrics and/or proxy sessions are set to be sent to New Relic, but ${METRIC_ACCOUNTS_PATH} is empty. No data will be sent to New Relic.`
+        );
+    } else if (metricAccounts.size === 0) {
+        log.warn(
+            `VERIFY CONFIG FILE WARNING: ${METRIC_ACCOUNTS_PATH} is empty, so health metrics and/or proxy sessions are sent to the New Relic accounts in ${USER_EVENT_ACCOUNTS_PATH}. This is deprecated. Add the accounts to ${METRIC_ACCOUNTS_PATH}.`
+        );
+    } else if (
+        // With no accounts for user events, no metrics were sent before, so none have moved.
+        userEventAccounts.size > 0 &&
+        metricAccounts.symmetricDifference(userEventAccounts).size > 0
+    ) {
+        log.warn(
+            `VERIFY CONFIG FILE WARNING: Health metrics and/or proxy sessions are sent to the New Relic accounts in ${METRIC_ACCOUNTS_PATH}. Butler SOS 15.9.2 and earlier sent them to the accounts in ${USER_EVENT_ACCOUNTS_PATH}, which are not the same. Check that ${METRIC_ACCOUNTS_PATH} has the right accounts.`
+        );
+    }
+}
+
+/**
  * Warns when data is set to be sent to New Relic but the list of destination accounts is empty.
  *
  * @param {object} cfg - The configuration object.
  * @param {{warn: (message: string) => void}} log - Where warnings go.
  */
 function warnEmptyNewRelicAccounts(cfg, log) {
-    // Each destination-account list is keyed to the enable flags that actually cause it to be
-    // READ, not to the flag that shares its name. Those are not the same thing:
-    // `userEvents.sendToNewRelic.destinationAccount` is read by three functions, and only one of
-    // them is gated on `userEvents.sendToNewRelic.enable` —
-    //   - postUserEventToNewRelic       gated on userEvents.sendToNewRelic.enable
-    //   - postHealthMetricsToNewRelic   gated on newRelic.enable (healthmetrics.js)
-    //   - postProxySessionsToNewRelic   gated on newRelic.enable + metric.dynamic.proxy.sessions
-    // An earlier version of this warning keyed it to the matching name only, so the two largest
-    // consumers stayed silent — exactly the case the warning exists to catch.
-    //
-    // Note also that `Butler-SOS.newRelic.metric.destinationAccount` is required by the schema
-    // and read by no production code; health and proxy metrics use the userEvents list instead.
-    // That routing looks wrong but predates this change, so it is left alone here rather than
-    // silently rerouted under anyone's running configuration.
-    for (const { enablePaths, accountPath, label } of [
+    warnNewRelicMetricAccounts(cfg, log);
+
+    for (const { enablePath, accountPath, label } of [
         {
-            enablePaths: [
-                'Butler-SOS.userEvents.sendToNewRelic.enable',
-                'Butler-SOS.newRelic.enable',
-            ],
-            accountPath: 'Butler-SOS.userEvents.sendToNewRelic.destinationAccount',
-            label: 'User events, health metrics and/or proxy sessions',
+            enablePath: 'Butler-SOS.userEvents.sendToNewRelic.enable',
+            accountPath: USER_EVENT_ACCOUNTS_PATH,
+            label: 'User events',
         },
         {
-            enablePaths: ['Butler-SOS.logEvents.sendToNewRelic.enable'],
+            enablePath: 'Butler-SOS.logEvents.sendToNewRelic.enable',
             accountPath: 'Butler-SOS.logEvents.sendToNewRelic.destinationAccount',
             label: 'Log events',
         },
         {
-            enablePaths: ['Butler-SOS.uptimeMonitor.storeNewRelic.enable'],
+            enablePath: 'Butler-SOS.uptimeMonitor.storeNewRelic.enable',
             accountPath: 'Butler-SOS.uptimeMonitor.storeNewRelic.destinationAccount',
             label: 'Uptime monitor data',
         },
     ]) {
-        const anyEnabled = enablePaths.some(
-            (enablePath) => cfg.has(enablePath) && cfg.get(enablePath) === true
-        );
+        const enabled = cfg.has(enablePath) && cfg.get(enablePath) === true;
 
-        if (anyEnabled && getConfigArray(cfg, accountPath).length === 0) {
+        if (enabled && getConfigArray(cfg, accountPath).length === 0) {
             log.warn(
                 `VERIFY CONFIG FILE WARNING: ${label} are set to be sent to New Relic, but ${accountPath} is empty. No data will be sent to New Relic.`
             );
