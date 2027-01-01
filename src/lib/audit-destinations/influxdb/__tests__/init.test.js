@@ -520,4 +520,98 @@ describe('audit influx init', () => {
         expect(getAuditInfluxClient).not.toHaveBeenCalled();
         expect(logger.info).toHaveBeenCalled();
     });
+
+    describe('static tags with the name of an audit field', () => {
+        /**
+         * Runs the initialization with static tags, without an InfluxDB client.
+         *
+         * @param {number} version InfluxDB major version.
+         * @param {unknown} staticTags The `staticTags` setting.
+         * @returns {Promise<string[]>} The warnings about static tags.
+         */
+        async function warningsFor(version, staticTags) {
+            const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+            const { config } = createConfigStub({
+                'Butler-SOS.auditEvents.enable': true,
+                'Butler-SOS.auditEvents.destination.enable': true,
+                'Butler-SOS.auditEvents.destination.type': 'influxdb',
+                'Butler-SOS.auditEvents.destination.influxdb.metadata': { version, staticTags },
+            });
+
+            jest.unstable_mockModule('../../../../globals.js', () => ({
+                default: { config, logger, getErrorMessage },
+            }));
+            jest.unstable_mockModule('../shared/client.js', () => ({
+                getAuditInfluxClient: jest.fn(),
+            }));
+            jest.unstable_mockModule('@influxdata/influxdb-client-apis', () =>
+                createInfluxApisMock({})
+            );
+            jest.unstable_mockModule('@influxdata/influxdb-client', () => ({ HttpError }));
+
+            const { initAuditInfluxDestination } = await import('../init.js');
+            await initAuditInfluxDestination();
+
+            return logger.warn.mock.calls
+                .map(([message]) => message)
+                .filter((message) => message.includes('static tag'));
+        }
+
+        const both =
+            'Both are stored, but queries that use the name can fail or find the wrong value.';
+        const notStored = "The audit events' own value is not stored.";
+        const rename = 'Give the tag another name.';
+        // On InfluxDB 3 a new name for the tag can be what starts the refusals
+        const rename3 = `${rename} If InfluxDB refuses audit events after that, also set 'measurementName' to a new name.`;
+
+        test.each([
+            [1, 'sheetName', `${both} ${rename}`],
+            [2, 'sheetName', `${both} ${rename}`],
+            [
+                3,
+                'sheetName',
+                `InfluxDB 3 cannot store both, and refuses audit events because of it. ${rename3}`,
+            ],
+            [1, 'bookmarkName', `${notStored} ${rename}`],
+            [2, 'bookmarkName', `${notStored} ${rename}`],
+            [
+                3,
+                'bookmarkName',
+                `${notStored} If InfluxDB already has the field, it refuses all audit events. ${rename3}`,
+            ],
+        ])('v%i warns about the tag %s, and says: %s', async (version, name, text) => {
+            const warnings = await warningsFor(version, [
+                { name: 'env', value: 'prod' },
+                { name, value: 'mine' },
+            ]);
+
+            expect(warnings).toHaveLength(1);
+            expect(warnings[0]).toBe(
+                `AUDIT INFLUX INIT: The static tag "${name}" in 'Butler-SOS.auditEvents.destination.influxdb.metadata.staticTags' has the same name as a field that Butler SOS stores for audit events. ${text}`
+            );
+        });
+
+        test('warns once for each name', async () => {
+            const warnings = await warningsFor(3, [
+                { name: 'sheetId', value: 'a' },
+                { name: 'visible', value: 'b' },
+                { name: 'sheetId', value: 'c' },
+            ]);
+
+            expect(warnings).toHaveLength(2);
+            expect(warnings[0]).toContain('"sheetId"');
+            expect(warnings[1]).toContain('"visible"');
+        });
+
+        test.each([
+            ['no setting', undefined],
+            ['an empty setting', null],
+            ['an empty list', []],
+            ['other names, also in another case', [{ name: 'sheetname', value: 'a' }, null]],
+            ['a tag without a value, which is not stored', [{ name: 'sheetName', value: '' }]],
+            ['a tag without a name', [{ value: 'sheetName' }]],
+        ])('does not warn with %s', async (_, staticTags) => {
+            expect(await warningsFor(3, staticTags)).toEqual([]);
+        });
+    });
 });

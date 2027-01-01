@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+
 import { jest, describe, test, expect, beforeEach } from '@jest/globals';
 
 const mockGlobals = {
@@ -81,6 +83,105 @@ describe('audit-destinations/influxdb/shared/mapping', () => {
         expect(model.tags.region).toBe('eu-north-1');
         expect(model.tags.missingValue).toBeUndefined();
         expect(model.tags['']).toBeUndefined();
+    });
+
+    describe('the lists of field names', () => {
+        // Has every value that Butler SOS stores as a field
+        const envelope = {
+            type: 'event.bookmark',
+            timestamp: '2025-01-01T00:00:00.000Z',
+            payload: {
+                context: { sheetId: 'sheet-1', sheetName: 'Sheet 1' },
+                event: {
+                    objectId: 'obj-1',
+                    duration: 1234,
+                    visible: true,
+                    enteredAt: '2025-01-01T00:00:00.000Z',
+                    leftAt: '2025-01-01T00:00:01.000Z',
+                    enterSelectionTxnId: 'txn-1',
+                    leaveSelectionTxnId: 'txn-2',
+                    dataStateId: 17,
+                    screenshotUrl: 'https://example.com/a.png',
+                    printMs: 200,
+                    id: 'bookmark-1',
+                    name: 'Bookmark 1',
+                    objectData: { objectType: 'barchart' },
+                },
+            },
+        };
+        const unsupportedVisualization = {
+            type: 'event.unsupported.visualization',
+            payload: { event: { title: 'Chart 1' } },
+        };
+        const extras = {
+            selectionDetails: [{ field: 'Region' }],
+            screenshot: { savedPaths: ['/a.png'] },
+        };
+
+        /**
+         * Sets the static tags in the config.
+         *
+         * @param {string[]} names Names of the static tags.
+         * @returns {void}
+         */
+        function useStaticTags(names) {
+            const key = 'Butler-SOS.auditEvents.destination.influxdb.metadata.staticTags';
+            const tags = names.map((name) => ({ name, value: 'mine' }));
+            mockGlobals.config.has.mockImplementation((k) => k === key);
+            mockGlobals.config.get.mockImplementation((k) => (k === key ? tags : '1'));
+        }
+
+        // A field is written only when the event has its value, so an envelope that lacks a new field
+        // would not show that the field is missing from the lists. The code does.
+        test('have every field that the code of the mapping names', async () => {
+            const names = await import('../field-names.js');
+            const code = fs.readFileSync(new URL('../mapping.js', import.meta.url), 'utf8');
+
+            const named = [...code.matchAll(/\bfields\.(\w+) = /g)].map((match) => match[1]);
+            expect(named.toSorted()).toEqual(names.AUDIT_FIELDS_BESIDE_STATIC_TAG.toSorted());
+
+            // The others are written in one loop, the only place that does not name its field
+            expect(code.match(/\bfields\[/g)).toHaveLength(1);
+            const loop = /of Object\.entries\(\{ ([\w, ]+) \}\)\) \{\s+if \(.*\) fields\[/.exec(
+                code
+            );
+            expect(loop[1].split(', ').toSorted()).toEqual(
+                names.AUDIT_FIELDS_REPLACED_BY_STATIC_TAG.toSorted()
+            );
+        });
+
+        test('have every field that is written, and no other', async () => {
+            const mapping = await import('../mapping.js');
+            const names = await import('../field-names.js');
+
+            const written = [
+                ...Object.keys(mapping.buildAuditInfluxPointModel(envelope, extras).fields),
+                ...Object.keys(mapping.buildAuditInfluxPointModel(unsupportedVisualization).fields),
+            ];
+
+            expect(written.toSorted()).toEqual(
+                [
+                    ...names.AUDIT_FIELDS_BESIDE_STATIC_TAG,
+                    ...names.AUDIT_FIELDS_REPLACED_BY_STATIC_TAG,
+                ].toSorted()
+            );
+        });
+
+        test('tell which fields are left out when a static tag has the name', async () => {
+            const mapping = await import('../mapping.js');
+            const names = await import('../field-names.js');
+            useStaticTags([
+                ...names.AUDIT_FIELDS_BESIDE_STATIC_TAG,
+                ...names.AUDIT_FIELDS_REPLACED_BY_STATIC_TAG,
+            ]);
+
+            const { fields } = mapping.buildAuditInfluxPointModel(envelope, extras);
+
+            expect(Object.keys(fields).toSorted()).toEqual(
+                names.AUDIT_FIELDS_BESIDE_STATIC_TAG.toSorted()
+            );
+            expect(mapping.buildAuditInfluxPointModel(unsupportedVisualization).fields).toEqual({});
+        });
     });
 
     test('maps visibility/duration fields and does not emit empty-string tags', async () => {
