@@ -318,6 +318,24 @@ describe('the answer from QRS', () => {
         );
     });
 
+    test.each(['svc:Vinter-2026', 'svc:Vinter@2026', 'svc:Vinter\n2026'])(
+        'the counter leaves out %j before the host',
+        async (userAndPassword) => {
+            // Only --skip-config-verification lets such a host through.
+            config['Butler-SOS.appNames.hostIP'] = `${userAndPassword}@${HOST}`;
+            answerWith(500);
+
+            await getAppNames();
+
+            expect(incrementError).toHaveBeenCalledWith(
+                'APP_NAMES_EXTRACT',
+                HOST,
+                { host: HOST },
+                expect.anything()
+            );
+        }
+    );
+
     test('a redirect is not followed', async () => {
         answerWith(302, '', { Location: `http://${HOST}:${port}/elsewhere` });
 

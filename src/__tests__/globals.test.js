@@ -654,7 +654,7 @@ describe('globals', () => {
                 // The old lines showed "Q154***".
                 expect(logged).not.toContain('Q154');
                 expect(settings.logger.info).toHaveBeenCalledWith(
-                    `INFLUXDB3 METRICS INIT:   Token: set, ${token.length} characters`
+                    `INFLUXDB3 METRICS INIT:   The token is set, ${token.length} characters`
                 );
             } finally {
                 exitSpy.mockRestore();

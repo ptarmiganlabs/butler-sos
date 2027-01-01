@@ -135,7 +135,9 @@ export function handleUnhandledRejection(reason) {
         // Must not throw. Last resort so the rejection is never silently swallowed.
         try {
             console.error(
-                `Unhandled promise rejection (logging failed: ${handlerErr?.message}): ${err?.message}`
+                redactSensitivePatterns(
+                    `Unhandled promise rejection (logging failed: ${handlerErr?.message}): ${err?.message}`
+                )
             );
         } catch {
             // Nothing further we can safely do.
@@ -173,7 +175,7 @@ export async function handleUncaughtException(err) {
         try {
             detail = formatError(err);
         } catch {
-            detail = err?.message ?? 'unformattable error';
+            detail = redactSensitivePatterns(String(err?.message ?? 'unformattable error'));
         }
 
         reportToLoggerAndStderr(`FATAL: Uncaught exception – writing crash dump… ${detail}`);

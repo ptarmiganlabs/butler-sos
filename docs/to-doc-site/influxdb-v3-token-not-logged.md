@@ -6,7 +6,7 @@ four characters, followed by `***`. It now shows only whether a token is set, an
 characters it has.
 
 ```text
-info: INFLUXDB3 METRICS INIT:   Token: set, 88 characters
+info: INFLUXDB3 METRICS INIT:   The token is set, 88 characters
 ```
 
 Before, the same line read:
@@ -14,6 +14,8 @@ Before, the same line read:
 ```text
 info: INFLUXDB3 METRICS INIT:   Token: apiv***
 ```
+
+Butler SOS 15.6.1 to 15.9.2 write the same thing as `Token: set, 88 characters`.
 
 ---
 
@@ -39,4 +41,5 @@ credential.
 
 A token that was cut short while copying it into the config file is a common reason for InfluxDB
 to refuse writes. The length lets you compare the token in the config file with the one InfluxDB
-gave you, without showing any of it. `Token: not set` means the setting is empty.
+gave you, without showing any of it. `The token is not set` means that
+the setting is empty.

@@ -59,14 +59,11 @@ let explainedProblem = null;
  * @returns {Promise<void>}
  */
 async function trackAppNamesFailure(hostname, err = null) {
-    await globals.errorTracker.incrementError(
-        'APP_NAMES_EXTRACT',
-        hostname || '',
-        {
-            host: hostname || '',
-        },
-        err
-    );
+    // The host names the counter, in the log and in InfluxDB. With --skip-config-verification it can
+    // be an address with a password in it, as in user:password@host.
+    const host = String(hostname ?? '').replace(/^.*@/s, '');
+
+    await globals.errorTracker.incrementError('APP_NAMES_EXTRACT', host, { host }, err);
 }
 
 /**

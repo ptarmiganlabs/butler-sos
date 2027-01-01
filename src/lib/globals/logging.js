@@ -2,19 +2,23 @@ import winston from 'winston';
 import 'winston-daily-rotate-file';
 import upath from 'path';
 import { resolveConfiguredDir } from '../resolve-configured-dir.js';
+import { redactSensitivePatterns } from '../secret-patterns.js';
 import { supportsColour } from '../util/terminal-colour.js';
 
 /**
- * Writes one log entry as a line: its time, level and message.
+ * Writes one log entry as a line: its time, level and message, with the credentials in the message
+ * masked.
  *
- * Every logger Butler SOS sets up writes its lines this way.
+ * Every logger Butler SOS sets up writes its lines this way, so this is where a credential is
+ * caught whatever part of Butler SOS, or an extension to it, logged it. Code that logs a value it
+ * knows to be secret should still leave it out: the masking goes by how the text looks.
  *
  * @param {{timestamp?: unknown, level: string, message?: unknown}} info - The entry, as winston
  *     hands it over.
  * @returns {string} The line.
  */
 function logLine(info) {
-    return `${asText(info.timestamp)} ${info.level}: ${asText(info.message)}`;
+    return `${asText(info.timestamp)} ${info.level}: ${redactSensitivePatterns(asText(info.message))}`;
 }
 
 /**
