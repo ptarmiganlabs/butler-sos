@@ -22,6 +22,26 @@ const normalised = (word) =>
         .toLowerCase();
 
 /**
+ * Checks if a log message matches one of a rule's filters. Warns if the filter's type is not recognised.
+ *
+ * @param {string} logMessage - The log message of the log event
+ * @param {{type: string, value: string}} filter - The filter
+ * @returns {boolean} True if the message matches the filter
+ */
+const matchesFilter = (logMessage, filter) => {
+    const isMatch = FILTER_TYPES.get(normalised(filter.type));
+
+    if (!isMatch) {
+        globals.logger.warn(
+            `LOG EVENT CATEGORISATION: Filter type '${filter.type}' is not recognised`
+        );
+        return false;
+    }
+
+    return isMatch(logMessage, filter.value);
+};
+
+/**
  * Categorizes log events based on configured rules.
  *
  * This function analyzes log events from Qlik Sense services and categorizes them
@@ -66,17 +86,7 @@ export function categoriseLogEvent(logLevel, logMessage = '') {
             // - value: The value of the filter
             // Make the check of the value case sensitive
             for (const filter of rule.filter) {
-                const isMatch = FILTER_TYPES.get(normalised(filter.type));
-
-                // Warn if the filter type is not recognised
-                if (!isMatch) {
-                    globals.logger.warn(
-                        `LOG EVENT CATEGORISATION: Filter type '${filter.type}' is not recognised`
-                    );
-                    continue;
-                }
-
-                if (!isMatch(logMessage, filter.value)) continue;
+                if (!matchesFilter(logMessage, filter)) continue;
 
                 // If action is 'drop', then drop the log event
                 if (normalised(rule.action) === 'drop') {
