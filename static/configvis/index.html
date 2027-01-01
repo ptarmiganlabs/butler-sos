@@ -336,22 +336,12 @@
             </div>
         </div>
 
-        <script>
-            // Function that gets data from handlebars template butlerConfigYamlObfuscated and returns it
-            function getYamlFromHandlebars() {
-                try {
-                    const yamlData = `{{butlerConfigYaml}}`;
-                    return yamlData;
-                } catch (error) {
-                    console.error(
-                        'There was a problem getting YAML config data from Handlebars template:',
-                        error
-                    );
-                }
-            }
+        <!-- The YAML as JSON text. It is read below as it is, with no HTML or JavaScript escapes to undo. -->
+        <script id="configYaml" type="application/json">{{{butlerConfigYamlJson}}}</script>
 
+        <script>
             document.getElementById('downloadYaml').addEventListener('click', function () {
-                var butlerConfigYaml = getYamlFromHandlebars();
+                var butlerConfigYaml = JSON.parse(document.getElementById('configYaml').textContent);
 
                 var blob = new Blob([butlerConfigYaml], { type: 'text/yaml' });
                 var url = URL.createObjectURL(blob);

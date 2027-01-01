@@ -260,10 +260,18 @@ export async function setupConfigVisServer(logger, config) {
                 // Get config as HTML encoded JSON string
                 const butlerSosConfigJsonEncoded = JSON.stringify(newConfig);
 
+                // The YAML for the download button, as JSON in a script element. The page inserts it as
+                // it is, so no "<" may be left in it: "</script>" would end the element.
+                const butlerConfigYamlJson = JSON.stringify(butlerConfigYaml).replaceAll(
+                    '<',
+                    String.raw`\u003c`
+                );
+
                 // Compile handlebars template and replace variables
                 const renderedText = compileTemplate(fileResult.content, {
                     butlerSosConfigJsonEncoded,
                     butlerConfigYaml,
+                    butlerConfigYamlJson,
                 });
 
                 // Log only the page's length. With obfuscate off, the page holds every secret in
