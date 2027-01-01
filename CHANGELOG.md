@@ -1,5 +1,33 @@
 # Changelog
 
+## [15.9.3](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.9.2...butler-sos-v15.9.3) (2027-01-01)
+
+
+### Bug Fixes
+
+* calculate the uptime of Sense servers correctly in all time zones ([3577f5e](https://github.com/ptarmiganlabs/butler-sos/commit/3577f5e5cc63704e304aef570cf4ba405cb106a9))
+* keep MQTT tags out of the log events stored in InfluxDB ([148ab17](https://github.com/ptarmiganlabs/butler-sos/commit/148ab17b6df30058756fb8064a54365b3864df00))
+* leave excluded users out of the session totals ([d11c0bd](https://github.com/ptarmiganlabs/butler-sos/commit/d11c0bd44337f150dad66f26793d55a436fc2255))
+* make categorisation rules drop the log events they should ([00efb4a](https://github.com/ptarmiganlabs/butler-sos/commit/00efb4a8b2752a2f3fa8d67c92843c5b3f27e348))
+* save the YAML unchanged from the config visualisation page ([c746288](https://github.com/ptarmiganlabs/butler-sos/commit/c746288505eab976eacb923c8098026a9950aada))
+* send New Relic metrics to the accounts in their own list ([12d9034](https://github.com/ptarmiganlabs/butler-sos/commit/12d9034062cac8d20908692bd8e154163d1bc0b8))
+* warn when a static tag has the name of an audit field ([2734788](https://github.com/ptarmiganlabs/butler-sos/commit/2734788c6ed4c95eb6640d36fe49f20eb038af14))
+
+
+### Miscellaneous
+
+* **deps:** bump ws from 8.23.1 to 8.23.4 in /tools/session-monitor ([fc060ee](https://github.com/ptarmiganlabs/butler-sos/commit/fc060eea6f4a54d4fbfe18a7ed430ad9875e0715))
+
+
+### Refactoring
+
+* move the matching of log event filters to its own function ([b96bae2](https://github.com/ptarmiganlabs/butler-sos/commit/b96bae2de9117fedc2f068435c67ab6f5bcc8f3b))
+
+
+### Documentation
+
+* say that a downloaded configuration should be checked before sharing ([24ddb37](https://github.com/ptarmiganlabs/butler-sos/commit/24ddb3700845e95e48795c6a42363984bf39d3f2))
+
 ## [15.9.2](https://github.com/ptarmiganlabs/butler-sos/compare/butler-sos-v15.9.1...butler-sos-v15.9.2) (2026-12-31)
 
 
