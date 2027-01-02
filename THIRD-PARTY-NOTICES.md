@@ -1069,9 +1069,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## @isaacs/nonrecursive-glob-match 1.1.0
+## @isaacs/nonrecursive-glob-match 1.1.13
 
 - License: BlueOak-1.0.0
+- Source: https://github.com/isaacs/nonrecursive-glob-match
 
 LICENSE.md:
 
@@ -4650,7 +4651,7 @@ programs and associated documentation files created by the
 Original Author, when distributed with the Software.
 ```
 
-## brace-expansion 5.0.12
+## brace-expansion 5.1.6
 
 - License: MIT
 - Source: https://github.com/juliangruber/brace-expansion
@@ -7000,7 +7001,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## glob 14.0.6
+## glob 14.0.9
 
 - License: BlueOak-1.0.0
 - Source: https://github.com/isaacs/node-glob
@@ -8544,7 +8545,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## minimatch 11.0.10
+## minimatch 11.0.27
 
 - License: BlueOak-1.0.0
 - Source: https://github.com/isaacs/minimatch
