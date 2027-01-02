@@ -7001,7 +7001,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## glob 14.0.6
+## glob 14.0.9
 
 - License: BlueOak-1.0.0
 - Source: https://github.com/isaacs/node-glob
